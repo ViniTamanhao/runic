@@ -30,12 +30,35 @@ impl Theme {
             paper: pair(0xfcfbf7, 0x191e20),
             ink: pair(0x242b2e, 0xe9e7df),
             secondary: pair(0x566465, 0xb2bfbd),
-            syntax: pair(0x818985, 0x899895),
+            syntax: pair(0x626e69, 0x94a5a2),
             code: pair(0x864628, 0xf4b589),
             wash: pair(0xf0efea, 0x262e31),
             accent,
             caret: accent,
             selection: accent.alpha(if dark { 0.28 } else { 0.19 }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writing_colors_have_readable_contrast() {
+        // Rune stores linear sRGB.
+        let luminance = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        for dark in [false, true] {
+            let t = Theme::new(dark);
+            for bg in [t.paper, t.wash] {
+                for fg in [t.ink, t.secondary, t.accent, t.syntax, t.code] {
+                    let (a, b) = (luminance(fg), luminance(bg));
+                    assert!(
+                        (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                        "{fg:?} on {bg:?}"
+                    );
+                }
+            }
         }
     }
 }

@@ -80,6 +80,11 @@ fn incomplete_input_and_every_utf8_prefix() {
     let input = "- [ ] **é**\r\n\n[東京](a)\n\n~~~\n*unclosed";
     for end in (0..=input.len()).filter(|&i| input.is_char_boundary(i)) {
         let doc = Document::parse(&input[..end]);
+        for marker in doc.syntax() {
+            assert!(doc.source().get(marker.range.clone()).is_some());
+            let owner = &doc.elements()[marker.owner].range;
+            assert!(owner.start <= marker.range.start && marker.range.end <= owner.end);
+        }
         for e in doc.elements() {
             assert!(doc.source().get(e.range.clone()).is_some());
         }

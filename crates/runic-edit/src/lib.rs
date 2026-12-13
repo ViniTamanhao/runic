@@ -58,10 +58,9 @@ fn decorations(edit: &TextEdit, mode: Mode, t: Theme) -> (Vec<Span>, Vec<LineFil
         let end = content_end(e);
         let span = Span::new(start, end);
         spans.push(match e.kind {
-            Kind::Heading(level) if hybrid => {
-                span.size(Theme::HEADING[level as usize - 1]).weight(700.)
-            }
-            Kind::Heading(_) => span.bold().color(t.accent),
+            // Rune follows input events, not arbitrary metric changes.
+            // Keep shaping identical when switching presentation.
+            Kind::Heading(level) => span.size(Theme::HEADING[level as usize - 1]).weight(700.),
             Kind::Strong => span.bold(),
             Kind::Emphasis => span.italic(),
             Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
@@ -92,28 +91,34 @@ fn decorations(edit: &TextEdit, mode: Mode, t: Theme) -> (Vec<Span>, Vec<LineFil
             Kind::Item | Kind::List { .. } | Kind::Paragraph => continue,
         });
     }
-    if hybrid {
-        let (lo, hi) = edit.range();
-        for marker in doc.syntax() {
-            let mut owner = &doc.elements()[marker.owner];
-            if matches!(owner.kind, Kind::TaskMarker { .. })
-                && let Some(parent) = owner.parent
-            {
+    let (lo, hi) = edit.range();
+    for marker in doc.syntax() {
+        let mut owner = &doc.elements()[marker.owner];
+        if matches!(owner.kind, Kind::TaskMarker { .. }) {
+            // Loose lists can wrap the marker in a paragraph.
+            while let Some(parent) = owner.parent {
                 owner = &doc.elements()[parent];
+                if owner.kind == Kind::Item {
+                    break;
+                }
             }
-            // A collapsed caret touches either edge. A selection needs
-            // actual overlap. Exclude trailing block newlines.
-            let start = owner.range.start;
-            let end = content_end(owner);
-            let active = edit.focused
-                && if lo == hi {
-                    (start..=end).contains(&lo)
-                } else {
-                    lo < end && hi > start
-                };
-            let color = if active { t.accent } else { t.syntax };
-            spans.push(Span::new(marker.range.start, marker.range.end).color(color));
         }
+        // A collapsed caret touches either edge. A selection needs
+        // actual overlap. Exclude trailing block newlines.
+        let start = owner.range.start;
+        let end = content_end(owner);
+        let active = edit.focused
+            && if lo == hi {
+                (start..=end).contains(&lo)
+            } else {
+                lo < end && hi > start
+            };
+        let color = if !hybrid || active {
+            t.accent
+        } else {
+            t.syntax
+        };
+        spans.push(Span::new(marker.range.start, marker.range.end).color(color));
     }
     (spans, fills)
 }
@@ -121,6 +126,33 @@ fn decorations(edit: &TextEdit, mode: Mode, t: Theme) -> (Vec<Span>, Vec<LineFil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_accents_every_marker_and_hybrid_tracks_block_scope() {
+        let mut e = TextEdit::new("> > one\n> > two\n\n~~~rs\nlet x = 1;\n~~~\n");
+        let t = Theme::new(true);
+        e.focused = true;
+        let colors = |e: &TextEdit, mode| {
+            let spans = decorations(e, mode, t).0;
+            let markers = Document::parse(&e.text).syntax().len();
+            spans[spans.len() - markers..]
+                .iter()
+                .map(|s| s.color.unwrap())
+                .collect::<Vec<_>>()
+        };
+        e.set_caret(e.text.find("two").unwrap());
+        assert_eq!(colors(&e, Mode::Source), vec![t.accent; 6]);
+        assert_eq!(
+            colors(&e, Mode::Hybrid),
+            [t.accent, t.accent, t.accent, t.accent, t.syntax, t.syntax]
+        );
+        e.set_caret(e.text.find("let").unwrap());
+        assert_eq!(
+            colors(&e, Mode::Hybrid),
+            [t.syntax, t.syntax, t.syntax, t.syntax, t.accent, t.accent]
+        );
+    }
+
     #[test]
     fn completing_and_moving_markup_refreshes_source_spans() {
         let mut edit = TextEdit::new("é **x");
@@ -132,8 +164,8 @@ mod tests {
         edit.insert("東京\r\n");
         let start = "東京\r\né ".len();
         assert_eq!(
-            decorations(&edit, Mode::Source, t).0,
-            [Span::new(start, start + 5).bold()]
+            decorations(&edit, Mode::Source, t).0[0],
+            Span::new(start, start + 5).bold()
         );
         let _field = editor(&edit, |state: &mut TextEdit| state);
         assert_eq!(edit.range(), ("東京\r\n".len(), "東京\r\n".len()));
