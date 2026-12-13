@@ -1,15 +1,19 @@
 # Architecture
 
-One Cargo workspace shares tool versions, the dependency graph and Rune's root patches. The allowed local dependency direction is `runic-app → runic-edit → runic-markdown`.
+The local dependency direction is `runic-app → runic-edit → runic-markdown`. Cargo uses Rune's Git revision and root patches. The submodule provides matching source and the pin checker. Dev builds omit debug symbols for size. Use `CARGO_PROFILE_DEV_DEBUG=1` when debugging.
 
-| Crate | Responsibility | Boundary |
-| --- | --- | --- |
-| runic-app | Linux entry point, sample buffer, chrome, scroll viewport and runtime integration tests | Owns the window and binds editing state. Keep Markdown interpretation out. |
-| runic-edit | Reusable Rune field, typography, Return behavior and mapping source ranges to visual spans | No app state, storage, window creation or document navigation. |
-| runic-markdown | Compute UTF-8 byte ranges from borrowed source | No Rune types, typography, events or file access. Currently dependency-free. |
+## Ownership and updates
 
-The two UI crates depend on Rune's facade. The reusable field currently requires Rune. Only the Markdown logic is toolkit-independent. Rune's `TextEdit` is the single source of text and selection state. The app passes it to the field and supplies mutable access through `on_edit`. The view recomputes decorations from the current string, so toggling focus never requires serializing rich text back into Markdown.
+- **runic-app** owns a single Rune `TextEdit`, sample data, Linux window, chrome and scrolling viewport. Its runtime tests exercise the real view.
+- **runic-edit** builds a plain multiline field with `editor(edit, access)`. The host passes an immutable reference for rendering and a function returning the same mutable edit from host state for Rune callbacks. This keeps selection, composition and history on the original model. The field enables newline insertion and handles [CRLF paste](rune.md). It has no window or persistence policy.
+- **runic-markdown** exposes `Document::parse(&str)`, a borrowed snapshot with `source()`, `elements()` and `at(byte)`. It has no Rune dependency. The source is authoritative even for incomplete syntax, escapes, entities, HTML and other unrepresented text.
 
-The linear scan and per-view allocations suit a small probe. Measure large-document edits before adopting caching, a second buffer or a different text structure. Keep parser ranges in source coordinates so display transforms stay at the UI boundary.
+Each view rebuild parses the current committed string and maps semantic ranges to Rune spans. The snapshot drops after span construction. Nothing serializes a tree, updates a second buffer or resets the caret. Rebuilding the whole parse handles nonlocal changes such as closing a fence or adding a link definition. It also costs work on selection-only rebuilds. See [measurements](rune.md) before choosing caching or incremental parsing.
 
-Cargo uses the Git dependency. The submodule provides the matching source and pin checker. Debug symbols are disabled in the dev profile to reduce build size. Use `CARGO_PROFILE_DEV_DEBUG=1` when debugging.
+## Parser and source coordinates
+
+We chose pulldown-cmark 0.13.6 with default features disabled and task lists enabled. Its CommonMark offset iterator supplies balanced events with original byte ranges. We discard decoded text and keep selected structures in one vector. This requires only unicase in addition to the parser and existing locked packages. A full AST such as Comrak's would give richer traversal but require adapting line and column positions to Rune bytes. A Tree-sitter grammar could support incremental updates and finer delimiter tokens at the cost of maintaining an edit-aware tree and grammar integration. These are design comparisons. Only pulldown-cmark was measured.
+
+`Element` contains a `Kind`, half-open UTF-8 byte range and optional parent index into this snapshot. Entries are in parser order. For example, at the first byte of 東 in `**a *東京***`, the matching elements are paragraph, strong and emphasis. Slice the original source with `element.range.clone()`. Ranges include syntax and may include trailing line endings or intervening block prefixes. Tight lists can omit paragraph events. List starts distinguish bullets from ordered lists. Task markers carry checked state.
+
+`at` scans for enclosing elements from outermost to innermost. It returns no matches inside a multibyte scalar, at EOF or beyond. This is byte containment, with no caret affinity policy. Indices and ranges apply only to one parse. The model does not expose individual delimiter tokens or resolved link targets. Future contextual display needs additional mapping and hit testing. All delimiters remain visible in v0.0.2.
