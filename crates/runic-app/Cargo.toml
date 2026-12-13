@@ -1,0 +1,10 @@
+[package]
+name = "runic-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rune.workspace = true
+runic-edit = { path = "../runic-edit" }

@@ -1,0 +1,24 @@
+[tools]
+python = "3.14.0"
+rust = { version = "1.99.1", components = "rustfmt,clippy" }
+
+[tasks.build]
+run = "cargo build --workspace --locked"
+
+[tasks.run]
+run = "cargo run --locked -p runic-app --"
+
+[tasks.fmt]
+run = "cargo fmt --all"
+
+[tasks.format-check]
+run = "cargo fmt --all -- --check"
+
+[tasks.lint]
+run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+
+[tasks.test]
+run = "cargo test --workspace --locked"
+
+[tasks.pins]
+run = "python scripts/check_pins.py"
