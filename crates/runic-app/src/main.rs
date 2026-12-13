@@ -36,15 +36,14 @@ fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
                 .scroll(ScrollSpec::default())
                 .fill(theme.card)
                 .child(
-                    editor(edit)
+                    editor(edit, |state: &mut TextEdit| state)
                         .key("editor")
                         .label("Markdown source")
                         .w_full()
                         .grow(1.0)
                         .padding(36.0)
                         .color(theme.text)
-                        .caret(accent, accent.alpha(0.2))
-                        .on_edit(|edit: &mut TextEdit| edit),
+                        .caret(accent, accent.alpha(0.2)),
                 ),
         )
         .child(

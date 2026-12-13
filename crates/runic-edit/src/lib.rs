@@ -2,11 +2,21 @@
 use rune::{El, Span, TextEdit, TextStyle, text_input, tok};
 use runic_markdown::{Document, Kind};
 
-/// The host owns the edit and binds it with El::on_edit.
+/// The host supplies access to the same edit for input and paste.
 /// Decorations are derived from committed text, never the IME preedit.
-pub fn editor(edit: &TextEdit) -> El {
+pub fn editor<S: 'static>(edit: &TextEdit, access: fn(&mut S) -> &mut TextEdit) -> El {
     let document = Document::parse(&edit.text);
     text_input(edit, TextStyle::new(18.0, 400.0).lh(28.0))
+        .on_edit(access)
+        .on_input_paste(move |state: &mut S, content, _| {
+            // Rune's default paste sanitizes CRLF to LF. Raw insertion keeps
+            // clipboard bytes intact while still recording a Rune undo step.
+            if !content.text().contains('\r') {
+                return false;
+            }
+            access(state).insert(content.text());
+            true
+        })
         .return_inserts_newline(true)
         .spans(highlights(&document))
 }
@@ -51,7 +61,7 @@ mod tests {
         let start = "東京\r\né ".len();
         assert_eq!(highlights(&doc), [Span::new(start, start + 5).bold()]);
         assert_eq!(doc.at(start).last().unwrap().kind, Kind::Strong);
-        let _field = editor(&edit);
+        let _field = editor(&edit, |state: &mut TextEdit| state);
         assert_eq!(edit.range(), (cursor, cursor));
         assert_eq!(cursor, "東京\r\n".len());
     }
