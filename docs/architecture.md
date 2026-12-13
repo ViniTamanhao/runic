@@ -4,8 +4,8 @@ The local dependency direction is `runic-app → runic-edit → runic-markdown`.
 
 ## Ownership and updates
 
-- **runic-app** owns a single Rune `TextEdit`, sample data, Linux window, chrome and scrolling viewport. Its runtime tests exercise the real view.
-- **runic-edit** builds a plain multiline field with `editor(edit, access)`. The host passes an immutable reference for rendering and a function returning the same mutable edit from host state for Rune callbacks. This keeps selection, composition and history on the original model. The field enables newline insertion and handles [CRLF paste](rune.md). It has no window or persistence policy.
+- **runic-app** owns a single Rune `TextEdit`, presentation mode, sample data, Linux window, chrome and scrolling viewport. Its runtime tests exercise the real view.
+- **runic-edit** builds a plain multiline Rune field with `editor_with(edit, access, mode, theme)`. Choose `Mode::Hybrid` or `Mode::Source` and pass `Theme::new(dark)`. The two-argument `editor(edit, access)` uses Source and the light palette. The host passes an immutable reference for rendering and a function returning the same mutable edit from host state for Rune callbacks. This keeps selection, composition and history on the original model. The field enables newline insertion and handles [CRLF paste](rune.md). It has no window or persistence policy.
 - **runic-markdown** exposes `Document::parse(&str)`, a borrowed snapshot with `source()`, `elements()` and `at(byte)`. It has no Rune dependency. The source is authoritative even for incomplete syntax, escapes, entities, HTML and other unrepresented text.
 
 Each view rebuild parses the current committed string and maps semantic ranges to Rune spans. The snapshot drops after span construction. Nothing serializes a tree, updates a second buffer or resets the caret. Rebuilding the whole parse handles nonlocal changes such as closing a fence or adding a link definition. It also costs work on selection-only rebuilds. See [measurements](rune.md) before choosing caching or incremental parsing.
@@ -16,4 +16,10 @@ We chose pulldown-cmark 0.13.6 with default features disabled and task lists ena
 
 `Element` contains a `Kind`, half-open UTF-8 byte range and optional parent index into this snapshot. Entries are in parser order. For example, at the first byte of 東 in `**a *東京***`, the matching elements are paragraph, strong and emphasis. Slice the original source with `element.range.clone()`. Ranges include syntax and may include trailing line endings or intervening block prefixes. Tight lists can omit paragraph events. List starts distinguish bullets from ordered lists. Task markers carry checked state.
 
-`at` scans for enclosing elements from outermost to innermost. It returns no matches inside a multibyte scalar, at EOF or beyond. This is byte containment, with no caret affinity policy. Indices and ranges apply only to one parse. The model does not expose individual delimiter tokens or resolved link targets. Future contextual display needs additional mapping and hit testing. All delimiters remain visible in v0.0.2.
+`at` scans for enclosing elements from outermost to innermost. It returns no matches inside a multibyte scalar, at EOF or beyond. This is byte containment, with no caret affinity policy. Indices and ranges apply only to one parse.
+
+## Presentation and mapping
+
+`Document::syntax()` exposes `Syntax { owner, range }` in snapshot coordinates. Owners index elements. Marker ranges come from parser-confirmed structures and their original delimiters. The final label child event gives the start of a link suffix, avoiding a search for brackets in code. Ranges may arrive out of byte order. The model does not resolve targets for navigation.
+
+The field emits structural Rune spans and line fills, then color-only marker spans. Rune combines overlapping styles. The [visibility policy](design.md) lives in runic-edit. Both modes have identity mapping between committed source and displayed UTF-8 bytes outside IME composition. No zero-width concealment, replacement text or parallel editable state is involved. Rune shifts decorations for transient composition and uses the actual shaped layout for hit testing, wrapping, caret affinity and selection. The host changes only its mode on a toggle. This keeps presentation out of history and avoids reflow from revealing syntax.

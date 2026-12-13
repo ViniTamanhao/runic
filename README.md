@@ -2,7 +2,7 @@
 
 Runic.md is a native Linux Markdown editor in development. The goal is a small, responsive place to write in plain files you own, built with Rust and [Rune](https://github.com/anomalyco/rune).
 
-**v0.0.2 is an in-memory source editor. Closing the window discards edits.** Click the sample to type. Markdown stays visible while headings, emphasis, task markers, links and code are highlighted. There is no file I/O yet.
+**v0.0.3 edits in memory. Closing the window discards edits.** Click the sample to write. Hybrid mode styles Markdown as you type and accents the syntax around your caret or selection. Choose Source to accent every recognized marker. Both keep delimiters selectable, with the same typography and undo history. The page follows your system's light or dark appearance. See [design and visibility rules](docs/design.md).
 
 Use Enter for a new line, arrows to move, Shift+arrows to select, Backspace or Delete to erase, Ctrl+A to select all, Ctrl+C/X/V for the clipboard and Ctrl+Z / Ctrl+Shift+Z for undo and redo. Scroll with the wheel. See [Rune findings](docs/rune.md) for Unicode behavior and validation limits.
 
