@@ -23,25 +23,45 @@ Rune owns text, selection, history, grapheme navigation, clipboard requests, IME
 
 - **Paste**. With the stock field, select all, cut and paste `"a\r\nb"`. The clipboard contains CRLF but the field receives LF. [TextEdit::paste](../references/rune/crates/rune-edit/src/input/paste.rs) calls [sanitize_with](../references/rune/crates/rune-edit/src/replace.rs). Runic's `on_input_paste` uses Rune's undoable `insert` for plain text containing CR and delegates other pastes. The runtime regression `shortcuts_round_trip_raw_multiline_source` reproduces the failure if the hook is removed. This preserves what the host delivers. A clipboard provider may already have transformed the text. Rune also sanitizes new IME commits in [commit_composed](../references/rune/crates/rune-edit/src/input.rs).
 - **Deletion**. [prev_backspace](../references/rune/crates/rune-edit/src/replace.rs) treats emoji sequences and CRLF as units but lets a typist remove a combining accent separately. Forward Delete takes the whole grapheme. Runtime tests cover decomposed é, a flag and a skin-tone ZWJ emoji.
-- **Mapping**. Spans style the complete parser ranges including markup. Rune's span endpoints are u32. Very large files, bidirectional editing, font fallback and pointer placement during style changes need more validation.
+- **Mapping**. Spans style the source including markup. Marker colors override structural ink. Rune's span endpoints are u32. Very large files, bidirectional editing, font fallback and pointer placement during style changes need more validation.
+
+## Presentation and caret following
+
+Rune's [field spans](../references/rune/crates/rune/src/el/text/spans.rs) support concealment, atomic replacements, styled ranges and line fills. Zero-width ranges change advances and navigation. Runic uses only spans and line fills. [Hover motion](../references/rune/crates/rune/src/el/visuals/motion.rs) is confined to the two controls. Rune also supports blur, which this surface does not use.
+
+At ab451bd, changing font metrics alone can move the caret outside the viewport. To reproduce, change the Source heading arm to body-sized bold while leaving Hybrid at 32 points for H1. Run `mise exec -- cargo test --locked -p runic-app switching_modes_keeps_a_distant`. In 45 repetitions of a heading and body line, moving left near EOF then switching to Source and back put the caret at y=1208 with a viewport ending at y=320. Rune's [caret follow](../references/rune/crates/rune/src/runtime/selection/caret.rs) handles input changes and its explicit request is crate-private. Sharing metrics fixes the regression without a synthetic edit or scroll correction.
 
 ## Reproduce the checks on Linux
 
-After `mise run build`, inspect the source sample and replay artifacts.
+After `mise run build`, capture the two palettes and compare the same sample before and after a scripted mode change and selection.
 
 ```sh
-target/debug/runic-app --snap target/after.png --tree target/after.json --settle
+mkdir -p target/review
+capture_runic_view() {
+    name="$1"
+    shift
+    target/debug/runic-app --size 860x780 --scale 1 --settle \
+        --snap "target/review/$name.png" --tree "target/review/$name.json" "$@"
+}
+capture_runic_view light --theme light
+capture_runic_view dark --theme dark --prefer reduce-motion
+capture_runic_view source --theme light --script scripts/modes.json --at 0.35
+capture_runic_view active --theme dark --script scripts/modes.json --at 1
 mise run smoke
 mise exec -- cargo test --locked -p runic-markdown repeated_sections -- --nocapture
 mise exec -- cargo test --locked -p runic-app typing_in_a_long -- --nocapture
 ```
 
-The sample PNG shows a blue heading and task markers, purple monospace code, bold and italic text with delimiters visible. The script focuses the textbox, selects all, types Café, presses Enter and types `**Rune**`. The smoke test checks exact source, focus, caret, collapsed selection at byte 14 and PNG signature. It does not compare pixels.
+Inspected all four headless PNGs and trees. The field was centered at x=40 with width 780 and 481 source bytes throughout. The Source button was checked in the third tree. In the fourth, Shift+Right selected bytes 234..235 inside strong text and the item, task and strong markers were accented. Pointer coordinates in this visual script assume that viewport and local font metrics. Runtime drag tests derive their points from measured carets. Smoke selects all, types Café, presses Enter, types `**Rune**`, clicks both modes and checks the exact text, focus, caret, collapsed selection at byte 14 and PNG signature.
 
-Runtime tests use a memory clipboard and synthetic key and IME input. They cover selection restoration on undo, redo, paste, preedit and commit, wheel scrolling and caret bounds while adding and traversing lines. A short Fedora Wayland launch with `WAYLAND_DEBUG=client` showed Mesa attaching and committing window buffers. Native keyboard, system clipboard, IME, X11 and accessibility clients were not exercised interactively.
+A native Linux window ran `target/debug/runic-app --window-script scripts/edit.json` and logged `rune-script-done 0.98 0.980` before the timed launch ended. Rune injects events after the system message boundary. This confirms native startup and replay. Screenshots and tree assertions are headless. Physical keyboard, system clipboard, native IME, screen readers and separate X11 coverage remain unverified. Runtime tests use a memory clipboard and synthetic key and IME events.
 
-One local debug run parsed 107,500 bytes (2,500 Markdown sections) in about 43 ms. Four keystrokes with runtime frames in the middle of a 10,000-byte styled document took about 88 ms total after setup. These are diagnostic samples without timing assertions or release performance guarantees. Full reparsing and layout may exceed a 60 Hz frame budget. Profile before adding display transformations.
+## Performance samples
+
+Local debug timings include about 54 ms for parsing 107,500 bytes with 2,500 sections. Four keystrokes and runtime frames near the middle of 10,000 bytes took about 108 ms versus 92 ms in the v0.0.2 baseline. Four subsequent Left keys and frames took about 91 ms. These single runs are diagnostic. They exceed a 60 Hz budget on average and do not predict release latency.
+
+Each view rebuild still parses committed text, allocates element and marker vectors, reserves span capacity and lets Rune flatten overlapping styles. Selection-only rebuilds pay this cost too. Color changes keep glyph metrics stable, but Rune may still measure or shape. A cached snapshot would need reliable invalidation even for direct edits to the public text string. Profile optimized builds before adding a cache, incremental parser or layout machinery.
 
 ## Earlier feasibility probe
 
-v0.0.1 concealed the first simple double-asterisk pair per line when unfocused. Focus revealed all syntax and could reflow the field. That probe was removed in v0.0.2. A future hybrid mode must verify source/display mapping, selection, copy, accessibility, IME and hit testing across transformed ranges.
+v0.0.1 concealed the first simple double-asterisk pair per line when unfocused. Focus revealed all syntax and could reflow the field. v0.0.2 removed that probe. v0.0.3 uses [contextual color](design.md) to preserve individual caret stops.

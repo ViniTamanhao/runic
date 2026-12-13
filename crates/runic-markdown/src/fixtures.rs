@@ -80,6 +80,11 @@ fn incomplete_input_and_every_utf8_prefix() {
     let input = "- [ ] **é**\r\n\n[東京](a)\n\n~~~\n*unclosed";
     for end in (0..=input.len()).filter(|&i| input.is_char_boundary(i)) {
         let doc = Document::parse(&input[..end]);
+        for marker in doc.syntax() {
+            assert!(doc.source().get(marker.range.clone()).is_some());
+            let owner = &doc.elements()[marker.owner].range;
+            assert!(owner.start <= marker.range.start && marker.range.end <= owner.end);
+        }
         for e in doc.elements() {
             assert!(doc.source().get(e.range.clone()).is_some());
         }
@@ -102,4 +107,37 @@ fn repeated_sections_keep_late_offsets() {
         doc.at(source.rfind('東').unwrap()).last().unwrap().kind,
         Strong
     );
+}
+
+#[test]
+fn syntax_is_bound_to_parsed_structures() {
+    for (source, expected) in [
+        (
+            "> ## [**é *東京***](url) ###\r\n",
+            vec![">", "##", "###", "[", "**", "**", "*", "*", "](url)"],
+        ),
+        (
+            "3. [X] done\n4) later\n- item",
+            vec!["3.", "[X]", "4)", "-"],
+        ),
+        ("~~~rs\n**literal**\n~~~\n", vec!["~~~", "~~~"]),
+        ("\nTitle\r\n===\r\n\r\n---", vec!["===", "---"]),
+        (
+            "[a `]` b](a(b)) [](x) <https://example.org>",
+            vec!["[", "`", "`", "](a(b))", "[", "](x)", "<", ">"],
+        ),
+        ("**open [a]( \\*x\\* ``a`b``", vec!["``", "``"]),
+    ] {
+        let doc = Document::parse(source);
+        let tokens: Vec<_> = doc
+            .syntax()
+            .iter()
+            .map(|s| {
+                let owner = &doc.elements()[s.owner].range;
+                assert!(owner.start <= s.range.start && s.range.end <= owner.end);
+                &source[s.range.clone()]
+            })
+            .collect();
+        assert_eq!(tokens, expected, "{source}");
+    }
 }

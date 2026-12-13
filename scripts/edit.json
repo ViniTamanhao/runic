@@ -3,5 +3,7 @@
   {"t": 0.2, "type": "key", "name": "a", "cmd": true},
   {"t": 0.3, "type": "type", "text": "Café", "every": 0.02},
   {"t": 0.5, "type": "key", "name": "Enter"},
-  {"t": 0.6, "type": "type", "text": "**Rune**", "every": 0.02}
+  {"t": 0.6, "type": "type", "text": "**Rune**", "every": 0.02},
+  {"t": 0.8, "type": "click", "key": "source"},
+  {"t": 0.9, "type": "click", "key": "hybrid"}
 ]
