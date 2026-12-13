@@ -17,21 +17,31 @@ Cargo does not inherit dependency patches. Pin `rune` and the root patches for `
 
 For an explicitly approved upgrade, fetch dev in the submodule, inspect the proposed commit and check it out detached. Compare its toolchain, patch table, features, examples and API changes. Update every Git line together, regenerate the lock with Cargo, review transitive changes and stage the gitlink with `git add references/rune`. Update this record. Run `mise run check` and repeat the native and visual checks. The pin task compares the index and checkout to the manifest, then invokes Rune's own checker against the lock and patch list.
 
-## Local validation on Fedora Linux
+## Editing contract at ab451bd
 
-- The native binary opened under Wayland. A short `WAYLAND_DEBUG=client` launch showed Mesa attaching and committing window buffers. Native interaction, X11 and accessibility clients were not manually tested.
-- Runtime tests click the field, enter Unicode and newlines, move left and up, extend a selection, replace it, and wheel-scroll a long document. Separate tests exercise byte ranges across CRLF and incomplete delimiters.
-- The preview PNG showed bold São Paulo and café with hidden delimiters. A runtime test checks that the element text changes on focus while the source remains identical. Replay selects all, types Café, presses Enter and types `**Rune**`. The software Vulkan smoke test checks the focused textbox, exact text, caret presence, collapsed selection at byte 14 and PNG signature. It does not compare pixels.
+Rune owns text, selection, history, grapheme navigation, clipboard requests, IME preedit, layout and caret following. Runic enables Enter to insert LF and supplies per-view spans in committed source bytes. Rune shifts spans around preedit. No concealment or rich editing is enabled.
 
-Reproduce from the root after `mise run build` and inspect both images and JSON files.
+- **Paste**. With the stock field, select all, cut and paste `"a\r\nb"`. The clipboard contains CRLF but the field receives LF. [TextEdit::paste](../references/rune/crates/rune-edit/src/input/paste.rs) calls [sanitize_with](../references/rune/crates/rune-edit/src/replace.rs). Runic's `on_input_paste` uses Rune's undoable `insert` for plain text containing CR and delegates other pastes. The runtime regression `shortcuts_round_trip_raw_multiline_source` reproduces the failure if the hook is removed. This preserves what the host delivers. A clipboard provider may already have transformed the text. Rune also sanitizes new IME commits in [commit_composed](../references/rune/crates/rune-edit/src/input.rs).
+- **Deletion**. [prev_backspace](../references/rune/crates/rune-edit/src/replace.rs) treats emoji sequences and CRLF as units but lets a typist remove a combining accent separately. Forward Delete takes the whole grapheme. Runtime tests cover decomposed é, a flag and a skin-tone ZWJ emoji.
+- **Mapping**. Spans style the complete parser ranges including markup. Rune's span endpoints are u32. Very large files, bidirectional editing, font fallback and pointer placement during style changes need more validation.
+
+## Reproduce the checks on Linux
+
+After `mise run build`, inspect the source sample and replay artifacts.
 
 ```sh
-target/debug/runic-app --snap target/preview.png --tree target/preview.json --settle
+target/debug/runic-app --snap target/after.png --tree target/after.json --settle
 mise run smoke
+mise exec -- cargo test --locked -p runic-markdown repeated_sections -- --nocapture
+mise exec -- cargo test --locked -p runic-app typing_in_a_long -- --nocapture
 ```
 
-## Hybrid feasibility
+The sample PNG shows a blue heading and task markers, purple monospace code, bold and italic text with delimiters visible. The script focuses the textbox, selects all, types Café, presses Enter and types `**Rune**`. The smoke test checks exact source, focus, caret, collapsed selection at byte 14 and PNG signature. It does not compare pixels.
 
-The single-field experiment works for simple emphasis. Rune applies bold spans in model bytes and conceals the two delimiters when unfocused. Return needs explicit newline insertion. Focusing reveals all syntax and can reflow lines. The probe examines only the first two double-asterisk tokens per line and ignores Markdown context, so code, escapes and nested markup can be styled incorrectly.
+Runtime tests use a memory clipboard and synthetic key and IME input. They cover selection restoration on undo, redo, paste, preedit and commit, wheel scrolling and caret bounds while adding and traversing lines. A short Fedora Wayland launch with `WAYLAND_DEBUG=client` showed Mesa attaching and committing window buffers. Native keyboard, system clipboard, IME, X11 and accessibility clients were not exercised interactively.
 
-Upstream documents source-based copy and undo with visible-only accessibility text for concealed input. Verify those contracts in Runic before relying on them. Test pointer placement during reflow, caret-local reveal, grapheme clusters, bidirectional text, font fallback and IME composition. No evidence yet establishes large-file responsiveness or the cost of rebuilding transformed text. Keep these questions open until measured.
+One local debug run parsed 107,500 bytes (2,500 Markdown sections) in about 43 ms. Four keystrokes with runtime frames in the middle of a 10,000-byte styled document took about 88 ms total after setup. These are diagnostic samples without timing assertions or release performance guarantees. Full reparsing and layout may exceed a 60 Hz frame budget. Profile before adding display transformations.
+
+## Earlier feasibility probe
+
+v0.0.1 concealed the first simple double-asterisk pair per line when unfocused. Focus revealed all syntax and could reflow the field. That probe was removed in v0.0.2. A future hybrid mode must verify source/display mapping, selection, copy, accessibility, IME and hit testing across transformed ranges.

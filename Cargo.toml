@@ -3,11 +3,12 @@ members = ["crates/runic-app", "crates/runic-edit", "crates/runic-markdown"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 rust-version = "1.99.1"
 
 [workspace.dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false }
 rune = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031", default-features = false, features = ["embedded-fonts", "x11", "png", "wayland-csd-frame", "wayland-csd-title"] }
 
 [profile.dev]
