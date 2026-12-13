@@ -32,7 +32,7 @@ fn click(rt: &mut Runtime<TextEdit>) {
 }
 
 #[test]
-fn preview_and_source_share_one_buffer() {
+fn source_stays_visible_across_focus() {
     let source = "See **café**.";
     let mut rt = runtime(source);
     let visible = |rt: &Runtime<TextEdit>| {
@@ -43,7 +43,7 @@ fn preview_and_source_share_one_buffer() {
             .text
             .unwrap()
     };
-    assert_eq!(visible(&rt), "See café.");
+    assert_eq!(visible(&rt), source);
     assert_eq!(rt.state.text, source);
     click(&mut rt);
     assert_eq!(visible(&rt), source);

@@ -1,12 +1,11 @@
 use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, col, row, text, tok};
 use runic_edit::editor;
 
-const SAMPLE: &str = "The train to **São Paulo**\n\nAt 06:40 the windows turned gold. Someone across the aisle was drawing the hills, one line for each ridge.\n\nI wrote down three things to remember.\n\n01   The first cup of **café** at the station.\n02   A blue bicycle leaning against a yellow wall.\n03   The quiet just before the doors opened.";
+const SAMPLE: &str = "# The train to São Paulo\n\nAt `06:40` the windows turned gold. Someone across the aisle was drawing the hills, one line for each ridge.\n\nI wrote down three things to remember.\n\n- [x] The first cup of **café** at the station.\n- [ ] A *blue* bicycle leaning against a yellow wall.\n- [ ] The quiet just before the doors opened.";
 
 fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
     let theme = tok::theme(false);
     let accent = tok::accent(0, false);
-    let mode = if edit.focused { "Source" } else { "Preview" };
     col()
         .w_full()
         .h_full()
@@ -53,7 +52,7 @@ fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
                 .w_full()
                 .padding(16.0)
                 .child(
-                    text(mode)
+                    text("Markdown source")
                         .font(TextStyle::new(13.0, 600.0))
                         .color(accent)
                         .grow(1.0),
