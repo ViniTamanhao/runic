@@ -18,3 +18,7 @@ In Source, all identified markers use the accent. Hybrid adds underlined links, 
 [Theme](../crates/runic-edit/src/theme.rs) defines two palettes and shared measurements. The app follows Rune's system appearance. Warm paper or charcoal surrounds a centered field capped at 780 points including two 36-point gutters. The body uses 18-point type on a 28-point line. Heading sizes descend from 32 to 18 points with stronger weight. Paragraph gaps come from authored blank lines. Code uses Rune's monospace face and warm copper ink. Teal marks the caret, translucent selection and active controls. Tests check opaque ink, syntax, code, secondary text and accent against paper and code backgrounds at 4.5:1 or higher.
 
 The mode controls use a 120 ms hover fill transition, instant under reduced motion. Text updates have no animation. Blur adds no useful separation on a single writing surface.
+
+## Hybrid preview
+
+Rune headless captures at 860 × 780 points show the [light page](images/hybrid-light.png) and a [selection in dark mode](images/hybrid-dark.png). In the dark example the selection inside **café** activates the emphasis and its containing task. See [capture instructions](rune.md#reproduce-the-checks-on-linux).
