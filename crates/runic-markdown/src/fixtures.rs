@@ -103,3 +103,36 @@ fn repeated_sections_keep_late_offsets() {
         Strong
     );
 }
+
+#[test]
+fn syntax_is_bound_to_parsed_structures() {
+    for (source, expected) in [
+        (
+            "> ## [**é *東京***](url) ###\r\n",
+            vec![">", "##", "###", "[", "**", "**", "*", "*", "](url)"],
+        ),
+        (
+            "3. [X] done\n4) later\n- item",
+            vec!["3.", "[X]", "4)", "-"],
+        ),
+        ("~~~rs\n**literal**\n~~~\n", vec!["~~~", "~~~"]),
+        ("\nTitle\r\n===\r\n\r\n---", vec!["===", "---"]),
+        (
+            "[a `]` b](a(b)) [](x) <https://example.org>",
+            vec!["[", "`", "`", "](a(b))", "[", "](x)", "<", ">"],
+        ),
+        ("**open [a]( \\*x\\* ``a`b``", vec!["``", "``"]),
+    ] {
+        let doc = Document::parse(source);
+        let tokens: Vec<_> = doc
+            .syntax()
+            .iter()
+            .map(|s| {
+                let owner = &doc.elements()[s.owner].range;
+                assert!(owner.start <= s.range.start && s.range.end <= owner.end);
+                &source[s.range.clone()]
+            })
+            .collect();
+        assert_eq!(tokens, expected, "{source}");
+    }
+}

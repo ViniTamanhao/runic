@@ -1,6 +1,8 @@
 //! CommonMark structure over borrowed, unmodified UTF-8 source.
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use std::ops::Range;
+mod syntax;
+pub use syntax::Syntax;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -32,6 +34,7 @@ pub struct Element {
 pub struct Document<'a> {
     source: &'a str,
     elements: Vec<Element>,
+    syntax: Vec<Syntax>,
 }
 
 impl<'a> Document<'a> {
@@ -39,8 +42,11 @@ impl<'a> Document<'a> {
         let mut elements = Vec::new();
         let mut parents = Vec::new();
         let mut parent = None;
+        let mut syntax = Vec::new();
+        let mut last_end = 0;
         let parser = Parser::new_ext(source, Options::ENABLE_TASKLISTS);
         for (event, range) in parser.into_offset_iter() {
+            let previous_end = std::mem::replace(&mut last_end, range.end);
             let container = matches!(event, Event::Start(_));
             let kind = match event {
                 Event::Start(tag) => {
@@ -60,7 +66,23 @@ impl<'a> Document<'a> {
                         _ => continue,
                     }
                 }
-                Event::End(_) => {
+                Event::End(tag) => {
+                    // The final child event ends at the label boundary, even
+                    // for nested formatting or a literal ] inside inline code.
+                    if tag == pulldown_cmark::TagEnd::Link && source[range.clone()].starts_with('[')
+                    {
+                        let from = if previous_end == range.end {
+                            range.start + 1
+                        } else {
+                            previous_end
+                        };
+                        if source.as_bytes().get(from) == Some(&b']') && from < range.end {
+                            syntax.push(Syntax {
+                                owner: parent.unwrap(),
+                                range: from..range.end,
+                            });
+                        }
+                    }
                     parent = parents.pop().expect("balanced parser events");
                     continue;
                 }
@@ -74,11 +96,22 @@ impl<'a> Document<'a> {
                 range,
                 parent,
             });
+            let owner = elements.len() - 1;
+            syntax::markers(source, owner, &elements, &mut syntax);
             if container {
                 parent = Some(elements.len() - 1);
             }
         }
-        Self { source, elements }
+        Self {
+            source,
+            elements,
+            syntax,
+        }
+    }
+
+    /// Original marker bytes, including link suffixes. Not a complete token stream.
+    pub fn syntax(&self) -> &[Syntax] {
+        &self.syntax
     }
 
     pub fn source(&self) -> &'a str {
