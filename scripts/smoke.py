@@ -1,0 +1,30 @@
+"""Exercise the debug binary's actual Rune command line and element tree."""
+import json
+from pathlib import Path
+import subprocess
+
+out = Path("target/smoke")
+out.mkdir(parents=True, exist_ok=True)
+png = out / "editor.png"
+tree = out / "tree.json"
+for artifact in (png, tree):
+    artifact.unlink(missing_ok=True)
+
+subprocess.run([
+    "cargo", "run", "--locked", "-p", "runic-app", "--",
+    "--script", "scripts/edit.json", "--at", "1",
+    "--tree", tree, "--snap", png,
+], check=True)
+
+elements = json.loads(tree.read_text(encoding="utf-8"))["elements"]
+editor, = [e for e in elements if e.get("key") == "editor"]
+expected = "Café\n**Rune**"
+end = len(expected.encode())
+if not (
+    editor["role"] == "textbox" and editor["focused"] and editor["caret"]
+    and editor["text"] == expected and editor["selection"] == [end, end]
+):
+    raise SystemExit(f"Unexpected editor after replay: {editor}")
+if not png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+    raise SystemExit("Missing PNG signature")
+print(f"Verified scripted input and caret in {tree}, rendered {png}")

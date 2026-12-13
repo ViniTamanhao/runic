@@ -1,0 +1,31 @@
+name: Linux
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Install Linux runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 mesa-vulkan-drivers
+      - name: Install mise and pinned tools
+        run: |
+          curl -fsSL https://mise.run -o "$RUNNER_TEMP/mise-install"
+          MISE_VERSION=2026.12.7 sh "$RUNNER_TEMP/mise-install"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mise" trust
+          "$HOME/.local/bin/mise" install
+      - name: Check workspace and render with Mesa
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -f "$VK_DRIVER_FILES"
+          mise run check

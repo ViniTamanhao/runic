@@ -22,3 +22,16 @@ run = "cargo test --workspace --locked"
 
 [tasks.pins]
 run = "python scripts/check_pins.py"
+
+[tasks.smoke]
+run = "python scripts/smoke.py"
+
+[tasks.check]
+run = [
+  { task = "pins" },
+  { task = "format-check" },
+  { task = "lint" },
+  { task = "build" },
+  { task = "test" },
+  { task = "smoke" },
+]
