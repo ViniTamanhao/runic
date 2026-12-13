@@ -1,0 +1,27 @@
+# Runic.md
+
+Runic.md is a native Linux Markdown editor in development. The goal is a small, responsive place to write in plain files you own, built with Rust and [Rune](https://github.com/anomalyco/rune).
+
+**v0.0.1 is an in-memory playground. Closing the window discards edits.** There is no file I/O yet. Click the sample to reveal its Markdown source, type across lines, select with Shift and the arrow keys, or resize the window and scroll. The preview experiment styles only the first simple `**pair**` on each line.
+
+## Run on Linux
+
+Use Git, a C linker (GCC), curl, [mise](https://mise.jdx.dev/) (tested with 2026.12.7), and a working Vulkan driver. On Ubuntu 24.04 the following includes Mesa software rendering for headless runs.
+
+```sh
+sudo apt-get install git build-essential curl libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 mesa-vulkan-drivers
+```
+
+From the repository root, review `mise.toml` before trusting it. The initial install and build need network access. Cargo fetches its own copy of Rune.
+
+```sh
+git submodule update --init references/rune
+mise trust
+mise install
+mise run check
+mise run run
+```
+
+The last command opens a desktop window. For individual steps use `mise run` with `pins`, `fmt` (writes), `format-check`, `lint`, `build`, `test` or `smoke`. The smoke test writes a PNG and element tree under `target/smoke/` without opening a window.
+
+Read the [vision](docs/vision.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md), [Rune findings](docs/rune.md) and [contributor guide](docs/contributing.md). Agents must follow [AGENTS.md](AGENTS.md).

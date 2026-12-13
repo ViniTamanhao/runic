@@ -1,0 +1,9 @@
+# Engineering rules for Runic.md
+
+- Read [architecture](docs/architecture.md) and [contributing](docs/contributing.md). After the v0.0.1 bootstrap use descriptive topic branches, atomic Conventional Commits and focused PRs with test evidence and acceptance criteria. Never push without authorization.
+- Inspect the pinned source in `references/rune` before using unfamiliar APIs. Initialize the submodule if missing. Never fabricate framework APIs or assume upstream HEAD matches. Prefer existing Rune primitives over custom implementations.
+- Keep Rune source untouched. Reproduce framework limitations, record evidence and report them explicitly. Avoid speculative compatibility layers.
+- Never silently upgrade Rune, development tools or dependencies. Follow [Rune integration](docs/rune.md), maintain matching Git pins and gitlink, commit the lockfile and review dependency changes.
+- Keep Markdown semantics independent of the UI framework. Preserve source bytes and valid UTF-8 boundaries. Keep window and persistence policy out of runic-edit. Avoid unnecessary complexity, dependencies and abstractions.
+- Write regression tests for editing behavior. Verify UI changes with Rune headless snapshots, element trees and relevant scripted interactions. Inspect the results. Distinguish native validation from headless results.
+- Run `mise run fmt` and `mise run check` before handoff. Update docs when behavior, setup, boundaries or known limitations change. Report incomplete work, failed or skipped checks and technical limitations explicitly.
