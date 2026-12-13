@@ -1,65 +1,101 @@
-use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, col, row, text, tok};
-use runic_edit::editor;
+use rune::{AppSpec, Curve, Cx, El, ScrollSpec, TextEdit, col, row, text};
+use runic_edit::{Mode, Theme, editor_with};
 
-const SAMPLE: &str = "# The train to São Paulo\n\nAt `06:40` the windows turned gold. Someone across the aisle was drawing the hills, one line for each ridge.\n\nI wrote down three things to remember.\n\n- [x] The first cup of **café** at the station.\n- [ ] A *blue* bicycle leaning against a yellow wall.\n- [ ] The quiet just before the doors opened.";
+const SAMPLE: &str = r#"# The train to São Paulo
 
-fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
-    let theme = tok::theme(false);
-    let accent = tok::accent(0, false);
+At `06:40` the windows turned gold. Someone across the aisle was drawing the hills, one line for each ridge.
+
+> Every bend gave us a different morning.
+
+## Notes from the carriage
+- [x] The first cup of **café** at the station.
+- [ ] A *blue* bicycle leaning against a yellow wall.
+- [ ] The quiet just before the doors opened.
+
+---
+
+1. Sketch the [route](map.md) from memory.
+2. Add the last stop to the log.
+
+```toml
+arrival = "09:15"
+platform = 4
+```"#;
+
+struct App {
+    edit: TextEdit,
+    mode: Mode,
+}
+
+fn view(state: &App, cx: &mut Cx<App>) -> El {
+    let t = Theme::new(cx.system_dark());
+    let motion = Curve::linear(if cx.is_reduced_motion() {
+        0.
+    } else {
+        Theme::HOVER_SECONDS
+    });
+    let choice = |key: &'static str, name: &'static str, mode| {
+        let active = state.mode == mode;
+        row()
+            .key(key)
+            .role("button")
+            .label(name)
+            .checked(active)
+            .preserve_focus_on_press(true)
+            .px(12.)
+            .py(6.)
+            .radius(Theme::RADIUS)
+            .fill(if active {
+                t.accent.alpha(0.12)
+            } else {
+                t.paper
+            })
+            .hover_fill(t.accent.alpha(0.18))
+            .hover_motion(motion, motion)
+            .child(
+                text(name)
+                    .font(Theme::LABEL)
+                    .color(if active { t.accent } else { t.secondary }),
+            )
+            .on_press(move |s: &mut App| s.mode = mode)
+    };
     col()
         .w_full()
         .h_full()
-        .fill(theme.bg)
+        .fill(t.paper)
         .child(
             row()
                 .w_full()
-                .padding(20.0)
+                .px(22.)
+                .py(12.)
                 .center_y()
+                .gap(6.)
+                .child(text("Runic.md").font(Theme::LABEL).color(t.accent))
                 .child(
-                    text("Runic.md")
-                        .font(TextStyle::new(16.0, 600.0))
-                        .color(theme.text)
-                        .grow(1.0),
+                    text(" /  Unsaved")
+                        .font(Theme::LABEL)
+                        .color(t.secondary)
+                        .grow(1.),
                 )
-                .child(
-                    text("Playground   /   Unsaved")
-                        .font(TextStyle::new(13.0, 400.0))
-                        .color(theme.text_secondary),
-                ),
+                .child(choice("hybrid", "Hybrid", Mode::Hybrid))
+                .child(choice("source", "Source", Mode::Source)),
         )
         .child(
             col()
                 .key("page")
                 .w_full()
-                .grow(1.0)
-                .min_h(0.0)
+                .grow(1.)
+                .min_h(0.)
+                .items_center()
                 .scroll(ScrollSpec::default())
-                .fill(theme.card)
                 .child(
-                    editor(edit, |state: &mut TextEdit| state)
+                    editor_with(&state.edit, |s: &mut App| &mut s.edit, state.mode, t)
                         .key("editor")
                         .label("Markdown source")
                         .w_full()
-                        .grow(1.0)
-                        .padding(36.0)
-                        .color(theme.text)
-                        .caret(accent, accent.alpha(0.2)),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .padding(16.0)
-                .child(
-                    text("Markdown source")
-                        .font(TextStyle::new(13.0, 600.0))
-                        .color(accent)
-                        .grow(1.0),
-                )
-                .child(
-                    text(format!("{} bytes", edit.text.len()))
-                        .font(TextStyle::new(13.0, 400.0))
-                        .color(theme.text_secondary),
+                        .max_w(Theme::WIDTH)
+                        .grow(1.)
+                        .padding(Theme::GUTTER),
                 ),
         )
 }
@@ -67,8 +103,11 @@ fn view(edit: &TextEdit, _: &mut Cx<TextEdit>) -> El {
 fn main() {
     rune::run(AppSpec::new(
         "Runic.md",
-        (760.0, 560.0),
-        || TextEdit::new(SAMPLE),
+        (860., 720.),
+        || App {
+            edit: TextEdit::new(SAMPLE),
+            mode: Mode::Hybrid,
+        },
         view,
     ));
 }
