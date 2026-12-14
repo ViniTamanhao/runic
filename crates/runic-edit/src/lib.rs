@@ -11,9 +11,13 @@ use std::ops::Range;
 pub use theme::Theme;
 
 /// Presentation mode for the Markdown surface.
+///
+/// User-facing names are **Markdown** (`Mode::Source`) and **Live Preview** (`Mode::Hybrid`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
+    /// Raw Markdown editing with permanently accented syntax markers.
     Source,
+    /// Live Preview editing with contextual concealment of inactive syntax markers.
     #[default]
     Hybrid,
 }
@@ -71,7 +75,7 @@ impl Default for EditorConfig {
             editor_key: "editor".into(),
             query_key: "query".into(),
             scroll_viewport: Some("page".into()),
-            label: "Markdown source".into(),
+            label: "Markdown document".into(),
             placeholder: "Start writing…".into(),
             max_width: Some(Theme::WIDTH),
             padding: Theme::GUTTER,
@@ -605,6 +609,9 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 let Some(cmd) = Editor::shortcut_command(event) else {
                     return false;
                 };
+                if tx.key_repeat() {
+                    return true;
+                }
                 let changed = ed.execute(cmd);
                 if changed && let Some(cb) = on_change {
                     cb(state, tx);

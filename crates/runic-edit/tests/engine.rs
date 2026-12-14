@@ -1,7 +1,10 @@
 //! Integration tests exercising `runic-edit` strictly through its public API
 //! without depending on `runic-app`.
-use rune::{AppSpec, Cx, El, Env, Ime, Key, KeyEvent, Mods, Runtime, col, row, text};
-use runic_edit::{Command, Editor, EditorConfig, HistoryMode, Mode, Theme};
+use rune::{
+    AppSpec, Cx, El, Env, Ime, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime, col,
+    row, text,
+};
+use runic_edit::{Command, Editor, EditorConfig, HistoryMode, Kind, Mode, Theme};
 
 struct SingleHost {
     editor: Editor,
@@ -368,4 +371,254 @@ fn two_independent_editors_in_one_runtime_stay_isolated() {
             .child(text(ed.source()))
             .child(ed.view(|s: &mut Editor| s, t).build())
     });
+}
+
+#[test]
+fn repeated_formatting_shortcuts_toggle_in_both_modes_and_undo_cleanly() {
+    for mode in [Mode::Hybrid, Mode::Source] {
+        // 12 consecutive Ctrl+I toggles on "hello"
+        let mut rt = mount("hello");
+        rt.update(|s, tx| {
+            s.editor.set_mode(mode);
+            s.editor.focus(tx);
+            s.editor.set_selection(0, 5);
+        });
+        rt.frame(1. / 60.);
+
+        for step in 0..12 {
+            cmd(&mut rt, 'i', false);
+            assert_eq!(
+                rt.state.editor.selected_text(),
+                "hello",
+                "{mode:?} step {step}"
+            );
+            if step % 2 == 0 {
+                assert_eq!(rt.state.editor.source(), "*hello*", "{mode:?} step {step}");
+                let has_em = rt
+                    .state
+                    .editor
+                    .with_document(|d| d.elements().iter().any(|e| e.kind == Kind::Emphasis));
+                assert!(has_em, "{mode:?} step {step}: expected Emphasis");
+            } else {
+                assert_eq!(rt.state.editor.source(), "hello", "{mode:?} step {step}");
+            }
+        }
+        assert_eq!(rt.state.changes, 12);
+
+        // Single undo restores "*hello*" and selection; redo restores "hello"
+        cmd(&mut rt, 'z', false);
+        assert_eq!(rt.state.editor.source(), "*hello*");
+        assert_eq!(rt.state.editor.selected_text(), "hello");
+        cmd(&mut rt, 'z', true);
+        assert_eq!(rt.state.editor.source(), "hello");
+        assert_eq!(rt.state.editor.selected_text(), "hello");
+
+        // Nested bold + italic via keyboard shortcuts: **hello** -> ***hello*** -> **hello**
+        let mut rt = mount("**hello**");
+        rt.update(|s, tx| {
+            s.editor.set_mode(mode);
+            s.editor.focus(tx);
+            s.editor.set_selection(2, 7);
+        });
+        rt.frame(1. / 60.);
+        cmd(&mut rt, 'i', false);
+        assert_eq!(rt.state.editor.source(), "***hello***", "{mode:?}");
+        assert_eq!(rt.state.editor.selected_text(), "hello");
+        cmd(&mut rt, 'i', false);
+        assert_eq!(rt.state.editor.source(), "**hello**", "{mode:?}");
+        assert_eq!(rt.state.editor.selected_text(), "hello");
+
+        // Task list whole-line selection preserves "- [ ] " prefix across repeated Ctrl+I
+        let mut rt = mount("- [ ] Buy groceries");
+        rt.update(|s, tx| {
+            s.editor.set_mode(mode);
+            s.editor.focus(tx);
+        });
+        rt.frame(1. / 60.);
+        cmd(&mut rt, 'a', false);
+        for step in 0..4 {
+            cmd(&mut rt, 'i', false);
+            if step % 2 == 0 {
+                assert_eq!(
+                    rt.state.editor.source(),
+                    "- [ ] *Buy groceries*",
+                    "{mode:?}"
+                );
+            } else {
+                assert_eq!(rt.state.editor.source(), "- [ ] Buy groceries", "{mode:?}");
+            }
+        }
+
+        // Multi-paragraph selection toggles cleanly without accumulating delimiters
+        let mut rt = mount("one\n\ntwo");
+        rt.update(|s, tx| {
+            s.editor.set_mode(mode);
+            s.editor.focus(tx);
+        });
+        rt.frame(1. / 60.);
+        cmd(&mut rt, 'a', false);
+        for step in 0..4 {
+            cmd(&mut rt, 'i', false);
+            if step % 2 == 0 {
+                assert_eq!(rt.state.editor.source(), "*one*\n\n*two*", "{mode:?}");
+            } else {
+                assert_eq!(rt.state.editor.source(), "one\n\ntwo", "{mode:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn holding_formatting_shortcut_key_repeat_does_not_accumulate_or_toggle() {
+    let mut rt = mount("hello");
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_selection(0, 5);
+    });
+    rt.frame(1. / 60.);
+
+    let mods = Mods::CMD | Mods::CTRL;
+    let ev = KeyEvent {
+        key: Key::Command('i'),
+        mods,
+    };
+
+    // Initial press applies italic once.
+    rt.physical_key_input(
+        PhysicalInput::Key {
+            key: PhysicalKeyCode::KeyI,
+            mods,
+            pressed: true,
+            repeat: false,
+            text: None,
+            consumed_mods: Mods::NONE,
+        },
+        ev.clone(),
+        Some('i'),
+    );
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.editor.source(), "*hello*");
+    assert_eq!(rt.state.changes, 1);
+
+    // 10 OS key-repeat events while held must not toggle or accumulate or add undo steps.
+    for _ in 0..10 {
+        rt.physical_key_input(
+            PhysicalInput::Key {
+                key: PhysicalKeyCode::KeyI,
+                mods,
+                pressed: true,
+                repeat: true,
+                text: None,
+                consumed_mods: Mods::NONE,
+            },
+            ev.clone(),
+            Some('i'),
+        );
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.editor.source(), "*hello*");
+    assert_eq!(rt.state.changes, 1);
+
+    // Single undo reverts cleanly to "hello".
+    cmd(&mut rt, 'z', false);
+    assert_eq!(rt.state.editor.source(), "hello");
+}
+
+#[test]
+fn noop_formatting_commands_do_not_create_undo_or_notify_host() {
+    // Whitespace-only selection is a no-op for bold/italic.
+    let mut rt = mount("   ");
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_selection(0, 3);
+    });
+    rt.frame(1. / 60.);
+    cmd(&mut rt, 'i', false);
+    cmd(&mut rt, 'b', false);
+    assert_eq!(rt.state.editor.source(), "   ");
+    assert_eq!(rt.state.changes, 0);
+    assert!(!rt.state.editor.can_undo());
+
+    // Inside fenced code block is a no-op.
+    let fenced = "```rs\nlet x = 1;\n```";
+    let mut rt = mount(fenced);
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_selection(6, 15);
+    });
+    rt.frame(1. / 60.);
+    cmd(&mut rt, 'b', false);
+    assert_eq!(rt.state.editor.source(), fenced);
+    assert_eq!(rt.state.changes, 0);
+    assert!(!rt.state.editor.can_undo());
+
+    // Ctrl+K inside existing link selects destination URL without mutating text or history.
+    let mut rt = mount("see [docs](https://a.b)!");
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_caret(6);
+    });
+    rt.frame(1. / 60.);
+    cmd(&mut rt, 'k', false);
+    assert_eq!(rt.state.editor.selected_text(), "https://a.b");
+    assert_eq!(rt.state.changes, 0);
+    assert!(!rt.state.editor.can_undo());
+}
+
+#[test]
+fn mouse_selection_on_concealed_formatted_text_and_toggle_shortcut() {
+    let source = "See *hello* end";
+    let mut rt = mount(source);
+    // Unfocused Live Preview conceals the `*` markers.
+    assert_eq!(visible_text(&rt, "editor"), "See hello end");
+
+    // Measure caret x positions at the start and end of "hello" in concealed visual layout.
+    let ed_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("editor"))
+        .unwrap()
+        .rect;
+    let y = ed_rect[1] + Theme::GUTTER + Theme::BODY.line_px() * 0.5;
+
+    // Click inside "See" first to focus without activating *hello*.
+    rt.pointer_down(ed_rect[0] + Theme::GUTTER + 2., y);
+    rt.pointer_up(ed_rect[0] + Theme::GUTTER + 2., y);
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See hello end");
+
+    // Double-click or drag over "hello": locate "hello" visually by probing caret at byte 5 and 10
+    // after focusing, then drag across it.
+    rt.update(|s, _| s.editor.set_caret(5));
+    rt.frame(1. / 60.);
+    // Entering *hello* reveals its `*` delimiters immediately.
+    assert_eq!(visible_text(&rt, "editor"), source);
+    let x_start = caret_rect(&rt, "editor")[0];
+    rt.update(|s, _| s.editor.set_caret(10));
+    rt.frame(1. / 60.);
+    let x_end = caret_rect(&rt, "editor")[0];
+
+    // Drag from x_start to x_end to select "hello" with the mouse.
+    rt.pointer_down(x_start, y);
+    rt.frame(1. / 60.);
+    rt.pointer_move(x_end, y);
+    rt.frame(1. / 60.);
+    rt.pointer_up(x_end, y);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.editor.selected_text(), "hello");
+
+    // Press Ctrl+I -> removes italic formatting cleanly.
+    cmd(&mut rt, 'i', false);
+    assert_eq!(rt.state.editor.source(), "See hello end");
+    assert_eq!(rt.state.editor.selected_text(), "hello");
+
+    // Press Ctrl+I again -> re-applies italic formatting cleanly.
+    cmd(&mut rt, 'i', false);
+    assert_eq!(rt.state.editor.source(), "See *hello* end");
+    assert_eq!(rt.state.editor.selected_text(), "hello");
+
+    // Moving caret back to byte 0 re-conceals the `*` delimiters.
+    rt.update(|s, _| s.editor.set_caret(0));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See hello end");
 }
