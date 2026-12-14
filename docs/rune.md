@@ -13,7 +13,7 @@ Initialize [references/rune](../references/rune) before making UI changes. Read 
 
 ## Integration contract
 
-Cargo does not inherit dependency patches. Pin `rune` and the root patches for `winit`, `sctk-adwaita`, `parley_engine`, `wgpu-hal` and `naga` to the same upstream Git URL and full revision. Rune resolves its internal path dependencies in Cargo's checkout. No local fork is needed. Defaults are disabled to omit unrelated media and other integrations. The manifest opts into bundled fonts, PNG, X11 and Wayland decorations. Agent CLI flags are available in debug builds.
+Cargo does not inherit dependency patches. Pin `rune` and the root patches for `winit`, `sctk-adwaita`, `parley_engine`, `wgpu-hal` and `naga` to the same upstream Git URL and full revision. Rune resolves its internal path dependencies in Cargo's checkout. No local fork is needed. Defaults are disabled to omit unrelated media and other integrations. The manifest opts into bundled fonts, PNG, X11, Wayland decorations and native file dialogs. Agent CLI flags are available in debug builds.
 
 For an explicitly approved upgrade, fetch dev in the submodule, inspect the proposed commit and check it out detached. Compare its toolchain, patch table, features, examples and API changes. Update every Git line together, regenerate the lock with Cargo, review transitive changes and stage the gitlink with `git add references/rune`. Update this record. Run `mise run check` and repeat the native and visual checks. The pin task compares the index and checkout to the manifest, then invokes Rune's own checker against the lock and patch list.
 
@@ -27,36 +27,28 @@ Rune owns text, selection, history, grapheme navigation, clipboard requests, IME
 
 ## Presentation and caret following
 
-Rune's [field spans](../references/rune/crates/rune/src/el/text/spans.rs) support concealment, atomic replacements, styled ranges and line fills. Zero-width ranges change advances and navigation. Runic uses only spans and line fills. [Hover motion](../references/rune/crates/rune/src/el/visuals/motion.rs) is confined to the two controls. Rune also supports blur, which this surface does not use.
+Rune's [field spans](../references/rune/crates/rune/src/el/text/spans.rs) support concealment, atomic replacements, styled ranges and line fills. Zero-width ranges change advances and navigation. Runic uses only spans and line fills. [Hover motion](../references/rune/crates/rune/src/el/visuals/motion.rs) is confined to controls. Rune also supports blur, which this surface does not use.
 
 At ab451bd, changing font metrics alone can move the caret outside the viewport. To reproduce, change the Source heading arm to body-sized bold while leaving Hybrid at 32 points for H1. Run `mise exec -- cargo test --locked -p runic-app switching_modes_keeps_a_distant`. In 45 repetitions of a heading and body line, moving left near EOF then switching to Source and back put the caret at y=1208 with a viewport ending at y=320. Rune's [caret follow](../references/rune/crates/rune/src/runtime/selection/caret.rs) handles input changes and its explicit request is crate-private. Sharing metrics fixes the regression without a synthetic edit or scroll correction.
 
+## v0.1.0 integration
+
+The pinned [dialog implementation](../references/rune/crates/rune/src/file_dialog/tx.rs) uses asynchronous callbacks. The native-file-dialog feature enables the Linux XDG portal via zbus with session bus access. This added 37 locked packages, including target-specific dependencies. No shell helper or separate chooser crate was added to the app. Cancellation leaves the document intact. Errors appear inline. Tests resolve Rune requests through Runtime. Native chooser and physical keyboard interaction remain unverified.
+
+The root key preview handles application commands and yields editing events and composition to Rune. The [close hook](../references/rune/crates/rune/src/app/hooks.rs) and [quit hook](../references/rune/crates/rune/src/app/quit_request.rs) defer dirty exits. Find uses TextHighlight and [read_highlights_after_layout](../references/rune/crates/rune/src/el/tx/rects.rs) to scroll using shaped coordinates even with editor focus elsewhere.
+
 ## Reproduce the checks on Linux
 
-After `mise run build`, capture the two palettes and compare the same sample before and after a scripted mode change and selection.
-
 ```sh
-mkdir -p target/review
-capture_runic_view() {
-    name="$1"
-    shift
-    target/debug/runic-app --size 860x780 --scale 1 --settle \
-        --snap "target/review/$name.png" --tree "target/review/$name.json" "$@"
-}
-capture_runic_view light --theme light
-capture_runic_view dark --theme dark --prefer reduce-motion
-capture_runic_view source --theme light --script scripts/modes.json --at 0.35
-capture_runic_view active --theme dark --script scripts/modes.json --at 1
-mise run smoke
-mise exec -- cargo test --locked -p runic-markdown repeated_sections -- --nocapture
-mise exec -- cargo test --locked -p runic-app typing_in_a_long -- --nocapture
+mise run check
+mise exec -- target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme light --tree target/light.json --snap docs/images/runic-light.png
+mise exec -- target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme dark --script scripts/find.json --at 0.75 --tree target/dark.json --snap docs/images/runic-dark.png
+mise exec -- python scripts/native.py
 ```
 
-Inspected all four headless PNGs and trees. The field was centered at x=40 with width 780 and 481 source bytes throughout. The Source button was checked in the third tree. In the fourth, Shift+Right selected bytes 234..235 inside strong text and the item, task and strong markers were accented. Pointer coordinates in this visual script assume that viewport and local font metrics. Runtime drag tests derive their points from measured carets. Smoke selects all, types Café, presses Enter, types `**Rune**`, clicks both modes and checks the exact text, focus, caret, collapsed selection at byte 14 and PNG signature.
+The last command needs a desktop and writes only a temporary fixture. Native replay injects events after OS dispatch. It validated opening, editing and saving on Fedora Wayland. A separate native window completed the Find script. Screenshots are headless. Both inspected trees contained 481 editor bytes at x=40, width 780. Light focused the editor. Dark focused the query and showed result 2 of 12. Physical clipboard, IME, assistive technology, window-manager close and X11 need manual validation. See [performance](performance.md).
 
-A native Linux window ran `target/debug/runic-app --window-script scripts/edit.json` and logged `rune-script-done 0.98 0.980` before the timed launch ended. Rune injects events after the system message boundary. This confirms native startup and replay. Screenshots and tree assertions are headless. Physical keyboard, system clipboard, native IME, screen readers and separate X11 coverage remain unverified. Runtime tests use a memory clipboard and synthetic key and IME events.
-
-## Performance samples
+## v0.0.3 performance samples
 
 Local debug timings include about 54 ms for parsing 107,500 bytes with 2,500 sections. Four keystrokes and runtime frames near the middle of 10,000 bytes took about 108 ms versus 92 ms in the v0.0.2 baseline. Four subsequent Left keys and frames took about 91 ms. These single runs are diagnostic. They exceed a 60 Hz budget on average and do not predict release latency.
 

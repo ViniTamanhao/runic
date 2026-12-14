@@ -1,29 +1,62 @@
 # Runic.md
 
-Runic.md is a native Linux Markdown editor in development. The goal is a small, responsive place to write in plain files you own, built with Rust and [Rune](https://github.com/anomalyco/rune).
+Runic.md is an experimental native Linux editor for one Markdown file at a time. Write in ordinary UTF-8 text with no account, database or workspace. Hybrid mode quiets punctuation away from your caret while keeping every character selectable. Source accents every recognized marker. Switch freely without changing wrapping, undo history or the file.
 
-**v0.0.3 edits in memory. Closing the window discards edits.** Click the sample to write. Hybrid mode styles Markdown as you type and accents the syntax around your caret or selection. Choose Source to accent every recognized marker. Both keep delimiters selectable, with the same typography and undo history. The page follows your system's light or dark appearance. See [design and visibility rules](docs/design.md).
+**v0.1.0 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. No public release or project license yet.
 
-Use Enter for a new line, arrows to move, Shift+arrows to select, Backspace or Delete to erase, Ctrl+A to select all, Ctrl+C/X/V for the clipboard and Ctrl+Z / Ctrl+Shift+Z for undo and redo. Scroll with the wheel. See [Rune findings](docs/rune.md) for Unicode behavior and validation limits.
+[![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
+[![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
 
-## Run on Linux
+## Install and launch
 
-Use Git, a C linker (GCC), curl, [mise](https://mise.jdx.dev/) (tested with 2026.12.7), and a working Vulkan driver. On Ubuntu 24.04 the following includes Mesa software rendering for headless runs.
+Use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. The native test used the local Fedora libraries. See [measurements](docs/performance.md).
+
+From the directory containing your locally built archive and checksum, run
 
 ```sh
-sudo apt-get install git build-essential curl libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 mesa-vulkan-drivers
+sha256sum -c runic-0.1.0-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.1.0-linux-x86_64.tar.gz
+install -Dm755 runic-0.1.0-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.1.0-linux-x86_64/example.md
 ```
 
-From the repository root, review `mise.toml` before trusting it. The initial install and build need network access. Cargo fetches its own copy of Rune.
+Launch `runic` for an empty document or `runic notes.md` for an existing file. The dot beside the name marks unsaved edits. New, Open and Quit offer Cancel or Discard when edits are pending. Cancel and save first to keep them.
+
+## Keyboard
+
+| Action | Keys |
+| --- | --- |
+| New, Open, Save, Save As | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S |
+| Quit, discard at a pending prompt | Ctrl+Q, Ctrl+Shift+D |
+| Find, toggle case in Find | Ctrl+F, Ctrl+I |
+| Next, previous | F3 or Ctrl+G, add Shift for previous. Enter and Shift+Enter also work in Find |
+| Dismiss a prompt, error or Find | Esc |
+| Switch Source / Hybrid | Ctrl+E |
+| Light, dark | Ctrl+Shift+L, Ctrl+Shift+K |
+| Undo, redo | Ctrl+Z, Ctrl+Shift+Z |
+| Select all, copy, cut, paste | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V |
+| Move, select, erase, insert LF | Arrows, Shift+arrows, Backspace or Delete, Enter |
+
+Scroll with the wheel. Find uses literal, non-overlapping matches across source including markup. It folds Unicode case by default without normalizing accents. Closing Find from the query places the caret at the current match.
+
+## File safety and limitations
+
+- Existing line endings, spaces, BOM and Unicode survive unchanged. New lines use LF. Invalid UTF-8, NUL bytes and nonregular files including symlinks are rejected.
+- Save checks on-disk contents and identity at save time. Use Save As with a **new name** for conflicts, deleted files, hard links, read-only files and unsupported metadata. Check any reported recovery path before retrying. No autosave or crash journal.
+- Use local filesystems with Linux atomic rename exchange, no-replace and directory sync. Open descriptors held by other writers can continue writing an old inode. Avoid concurrent editing. See [storage decisions](docs/architecture.md).
+- Large documents and dense results can stall the UI. Native clipboard, IME, assistive technology and portal interaction need manual coverage. See [Rune findings](docs/rune.md).
+
+## Develop
+
+Install Git, a C linker, curl, mise and the runtime libraries. Review `mise.toml` before trusting it. Network access is needed for initial setup.
 
 ```sh
-git submodule update --init references/rune
 mise trust
 mise install
+mise exec -- git submodule update --init references/rune
 mise run check
 mise run run
+mise run package
 ```
 
-The last command opens a desktop window. For individual steps use `mise run` with `pins`, `fmt` (writes), `format-check`, `lint`, `build`, `test` or `smoke`. The smoke test writes a PNG and element tree under `target/smoke/` without opening a window.
-
-Read the [vision](docs/vision.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md), [Rune findings](docs/rune.md) and [contributor guide](docs/contributing.md). Agents must follow [AGENTS.md](AGENTS.md).
+The locked Rust build produces `target/release/runic`. Packaging writes the archive and SHA-256 under `target/dist/`. See [contributing](docs/contributing.md), [editor API](docs/editor-api.md), [architecture](docs/architecture.md), [design](docs/design.md), [vision](docs/vision.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).

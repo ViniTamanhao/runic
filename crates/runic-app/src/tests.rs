@@ -1,11 +1,14 @@
+use super::view::view;
 use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use runic_edit::Theme;
 
 fn runtime(source: &str) -> Runtime<App> {
     let mut rt = Runtime::new(
         App {
             edit: TextEdit::new(source),
             mode: Mode::Hybrid,
+            ..App::default()
         },
         view,
         (500.0, 320.0),
@@ -361,4 +364,123 @@ fn switching_modes_keeps_a_distant_caret_in_view() {
             "{mode:?}: {caret:?} outside {page:?}"
         );
     }
+}
+
+#[test]
+fn find_tracks_delimiters_and_preserves_history() {
+    let source = format!("**One**\n{}**one**", "line\n".repeat(80));
+    let mut rt = runtime(&source);
+    rt.frame(0.);
+    assert!(rt.state.edit.focused);
+    press(&mut rt, Key::Text("!".into()), false);
+    shortcut(&mut rt, 'f', false);
+    assert!(rt.state.find.as_ref().unwrap().query.focused);
+    press(&mut rt, Key::Text("**one**".into()), false);
+    assert_eq!(rt.state.find.as_ref().unwrap().hits.len(), 2);
+    press(&mut rt, Key::Enter, false);
+    rt.frame(0.);
+    assert_eq!(rt.state.find.as_ref().unwrap().index, 1);
+    assert!(rt.scroll_offset_f64("page").unwrap().1 > 100.);
+    shortcut(&mut rt, 'g', false);
+    assert_eq!(rt.state.find.as_ref().unwrap().index, 0);
+    press(&mut rt, Key::Function(3), true);
+    assert_eq!(rt.state.find.as_ref().unwrap().index, 1);
+    shortcut(&mut rt, 'i', false);
+    assert_eq!(rt.state.find.as_ref().unwrap().hits.len(), 1);
+    shortcut(&mut rt, 'e', false);
+    assert_eq!(rt.state.mode, Mode::Source);
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.find.is_none());
+    assert!(rt.state.edit.focused);
+    assert_eq!(rt.state.edit.text, format!("{source}!"));
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.state.edit.text, source);
+}
+
+#[test]
+fn file_shortcuts_and_confirmation() {
+    let mut rt = runtime("");
+    rt.frame(0.);
+    press(&mut rt, Key::Text("draft".into()), false);
+    assert!(rt.state.dirty());
+    shortcut(&mut rt, 'n', false);
+    assert!(matches!(rt.state.pending, Some(Action::New)));
+    press(&mut rt, Key::Escape, false);
+    assert_eq!(rt.state.edit.text, "draft");
+    shortcut(&mut rt, 'q', false);
+    assert!(matches!(rt.state.pending, Some(Action::Quit)));
+    press(&mut rt, Key::Escape, false);
+    shortcut(&mut rt, 's', true);
+    assert!(rt.file_dialog().is_some());
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.);
+    assert!(rt.state.dirty());
+    shortcut(&mut rt, 'o', false);
+    rt.resolve_file_dialog(Some("../../scripts/carriage.md".into()))
+        .unwrap();
+    rt.frame(0.);
+    assert!(matches!(rt.state.pending, Some(Action::Open(_))));
+    assert_eq!(rt.state.edit.text, "draft");
+    shortcut(&mut rt, 'd', true);
+    assert_eq!(
+        rt.state.edit.text,
+        include_str!("../../../scripts/carriage.md")
+    );
+    assert!(!rt.state.dirty());
+    shortcut(&mut rt, 'n', false);
+    assert!(rt.state.edit.text.is_empty());
+    assert!(rt.state.edit.focused);
+    shortcut(&mut rt, 'z', false);
+    assert!(rt.state.edit.text.is_empty());
+}
+
+#[test]
+fn save_and_external_conflict_keep_the_live_buffer() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("runic-flow-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("draft.md");
+    let mut rt = runtime("");
+    rt.frame(0.);
+    rt.paste("**test**\r\né");
+    rt.frame(0.);
+    shortcut(&mut rt, 's', false);
+    rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    rt.frame(0.);
+    assert!(!rt.state.dirty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "**test**\r\né");
+    press(&mut rt, Key::Text("!".into()), false);
+    assert!(rt.state.dirty());
+    shortcut(&mut rt, 'z', false);
+    assert!(!rt.state.dirty());
+    shortcut(&mut rt, 'z', true);
+    fs::write(&path, "external").unwrap();
+    shortcut(&mut rt, 's', false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    assert_eq!(rt.state.edit.text, "**test**\r\né!");
+    assert!(rt.state.dirty() && rt.state.error.is_some());
+    shortcut(&mut rt, 's', true);
+    let copy = dir.join("copy.md");
+    rt.resolve_file_dialog(Some(copy.clone())).unwrap();
+    rt.frame(0.);
+    assert_eq!(fs::read_to_string(copy).unwrap(), rt.state.edit.text);
+    assert!(!rt.state.dirty() && rt.state.error.is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn search_refreshes_after_raw_paste() {
+    let mut rt = runtime("**x**");
+    rt.frame(0.);
+    shortcut(&mut rt, 'f', false);
+    press(&mut rt, Key::Text("**".into()), false);
+    click(&mut rt);
+    shortcut(&mut rt, 'a', false);
+    rt.paste("other\r\n");
+    rt.frame(0.);
+    assert!(rt.state.find.as_ref().unwrap().hits.is_empty());
+    shortcut(&mut rt, 'k', true);
+    assert_eq!(rt.state.dark, Some(true));
+    shortcut(&mut rt, 'l', true);
+    assert_eq!(rt.state.dark, Some(false));
 }

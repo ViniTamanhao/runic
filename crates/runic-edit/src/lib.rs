@@ -1,4 +1,5 @@
 //! Hybrid Markdown in a single plain Rune field.
+pub mod search;
 mod theme;
 use rune::{El, LineFill, Span, TextEdit, text_input};
 use runic_markdown::{Document, Element, Kind};

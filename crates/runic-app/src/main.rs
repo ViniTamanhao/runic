@@ -1,115 +1,277 @@
-use rune::{AppSpec, Curve, Cx, El, ScrollSpec, TextEdit, col, row, text};
-use runic_edit::{Mode, Theme, editor_with};
+mod document;
+mod view;
+use document::Document;
+use rune::{AppSpec, CloseResponse, FileDialogOptions, Key, KeyEvent, QuitResponse, TextEdit, Tx};
+use runic_edit::{Mode, search};
+use std::{ops::Range, path::PathBuf};
 
-const SAMPLE: &str = r#"# The train to São Paulo
-
-At `06:40` the windows turned gold. Someone across the aisle was drawing the hills, one line for each ridge.
-
-> Every bend gave us a different morning.
-
-## Notes from the carriage
-- [x] The first cup of **café** at the station.
-- [ ] A *blue* bicycle leaning against a yellow wall.
-- [ ] The quiet just before the doors opened.
-
----
-
-1. Sketch the [route](map.md) from memory.
-2. Add the last stop to the log.
-
-```toml
-arrival = "09:15"
-platform = 4
-```"#;
-
-struct App {
-    edit: TextEdit,
-    mode: Mode,
+#[derive(Default)]
+struct Find {
+    query: TextEdit,
+    sensitive: bool,
+    hits: Vec<Range<usize>>,
+    index: usize,
 }
 
-fn view(state: &App, cx: &mut Cx<App>) -> El {
-    let t = Theme::new(cx.system_dark());
-    let motion = Curve::linear(if cx.is_reduced_motion() {
-        0.
-    } else {
-        Theme::HOVER_SECONDS
-    });
-    let choice = |key: &'static str, name: &'static str, mode| {
-        let active = state.mode == mode;
-        row()
-            .key(key)
-            .role("button")
-            .label(name)
-            .checked(active)
-            .preserve_focus_on_press(true)
-            .px(12.)
-            .py(6.)
-            .radius(Theme::RADIUS)
-            .fill(if active {
-                t.accent.alpha(0.12)
-            } else {
-                t.paper
-            })
-            .hover_fill(t.accent.alpha(0.18))
-            .hover_motion(motion, motion)
-            .child(
-                text(name)
-                    .font(Theme::LABEL)
-                    .color(if active { t.accent } else { t.secondary }),
-            )
-            .on_press(move |s: &mut App| s.mode = mode)
-    };
-    col()
-        .w_full()
-        .h_full()
-        .fill(t.paper)
-        .child(
-            row()
-                .w_full()
-                .px(22.)
-                .py(12.)
-                .center_y()
-                .gap(6.)
-                .child(text("Runic.md").font(Theme::LABEL).color(t.accent))
-                .child(
-                    text(" /  Unsaved")
-                        .font(Theme::LABEL)
-                        .color(t.secondary)
-                        .grow(1.),
-                )
-                .child(choice("hybrid", "Hybrid", Mode::Hybrid))
-                .child(choice("source", "Source", Mode::Source)),
-        )
-        .child(
-            col()
-                .key("page")
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .items_center()
-                .scroll(ScrollSpec::default())
-                .child(
-                    editor_with(&state.edit, |s: &mut App| &mut s.edit, state.mode, t)
-                        .key("editor")
-                        .label("Markdown source")
-                        .w_full()
-                        .max_w(Theme::WIDTH)
-                        .grow(1.)
-                        .padding(Theme::GUTTER),
-                ),
-        )
+enum Action {
+    New,
+    Open(PathBuf),
+    Quit,
+}
+
+#[derive(Default)]
+struct App {
+    edit: TextEdit,
+    doc: Document,
+    mode: Mode,
+    dark: Option<bool>,
+    find: Option<Find>,
+    pending: Option<Action>,
+    error: Option<String>,
+    picking: bool,
+}
+
+impl App {
+    fn dirty(&self) -> bool {
+        self.doc.dirty(&self.edit.text)
+    }
+
+    fn load(&mut self, path: Option<PathBuf>) {
+        let doc = match path {
+            Some(path) => match Document::open(path.clone()) {
+                Ok(doc) => doc,
+                Err(e) => {
+                    self.error = Some(format!("Cannot open {} · {e}", path.display()));
+                    return;
+                }
+            },
+            None => Document::default(),
+        };
+        self.edit = TextEdit::new(doc.saved.clone());
+        self.edit.set_caret(0);
+        self.doc = doc;
+        self.error = None;
+        self.find = None;
+    }
+
+    fn request(&mut self, action: Action, tx: &mut Tx) {
+        self.error = None;
+        self.pending = Some(action);
+        if !self.dirty() {
+            self.discard(tx);
+        }
+    }
+
+    fn discard(&mut self, tx: &mut Tx) {
+        let Some(action) = self.pending.take() else {
+            return;
+        };
+        match action {
+            Action::Quit => {
+                tx.quit();
+                return;
+            }
+            Action::Open(path) => self.load(Some(path)),
+            Action::New => self.load(None),
+        }
+        tx.scroll_to_instant("page", 0., 0.);
+        tx.focus("editor", false);
+    }
+
+    fn save_to(&mut self, path: PathBuf) {
+        self.pending = None;
+        self.error = self
+            .doc
+            .save(path.clone(), &self.edit.text)
+            .err()
+            .map(|e| format!("Cannot save {} · {e}", path.display()));
+    }
+
+    fn pick(&mut self, save: bool, tx: &mut Tx) {
+        if self.picking {
+            return;
+        }
+        self.picking = true;
+        self.pending = None;
+        let options = FileDialogOptions {
+            title: if save { "Save As" } else { "Open Markdown" }.into(),
+            directory: self
+                .doc
+                .path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .filter(|p| p.is_absolute())
+                .map(Into::into),
+            file_name: save.then(|| "Untitled.md".into()),
+            ..Default::default()
+        }
+        .filter("Markdown", &["md", "markdown", "mdown"])
+        .filter("All files", &["*"]);
+        let answer = move |s: &mut App, result: rune::FileDialogResult, tx: &mut Tx| {
+            s.picking = false;
+            match result {
+                Ok(Some(p)) if save => s.save_to(p),
+                Ok(Some(p)) => s.request(Action::Open(p), tx),
+                Ok(None) => (),
+                Err(e) => s.error = Some(format!("File dialog unavailable · {e}")),
+            }
+        };
+        if save {
+            tx.save_file(options, answer);
+        } else {
+            tx.open_file(options, answer);
+        }
+    }
+
+    fn save(&mut self, tx: &mut Tx) {
+        if let Some(path) = self.doc.path.clone() {
+            self.save_to(path);
+        } else {
+            self.pick(true, tx);
+        }
+    }
+
+    fn search(&mut self, tx: &mut Tx) {
+        self.pending = None;
+        let f = self.find.get_or_insert_with(Find::default);
+        f.query.set_selection(0, f.query.text.len());
+        tx.focus_when_shown("query", false);
+    }
+
+    fn refresh(&mut self, tx: &mut Tx) {
+        if let Some(f) = &mut self.find {
+            f.hits = search::matches(&self.edit.text, &f.query.text, f.sensitive);
+            f.index = 0;
+            if f.query.focused {
+                Self::reveal(tx);
+            }
+        }
+    }
+
+    fn reveal(tx: &mut Tx) {
+        tx.read_highlights_after_layout("page", ["current"], |_: &mut App, b, tx| {
+            if let (Some(rect), Some(hit)) = (b.viewport_rect, &b.highlights[0])
+                && (hit.top() < 0. || hit.bottom() > rect[3])
+            {
+                tx.scroll_to_instant(
+                    "page",
+                    0.,
+                    (b.scroll_offset[1] + hit.top() - rect[3] * 0.35).max(0.),
+                );
+            }
+        });
+    }
+
+    fn step(&mut self, back: bool, tx: &mut Tx) {
+        if let Some(f) = &mut self.find {
+            let n = f.hits.len();
+            if n > 0 {
+                f.index = (f.index + if back { n - 1 } else { 1 }) % n;
+                Self::reveal(tx);
+            }
+        } else {
+            self.search(tx);
+        }
+    }
+
+    fn escape(&mut self, tx: &mut Tx) {
+        if self.pending.take().is_some() {
+            tx.cancel_quit();
+        } else if self.error.take().is_none()
+            && let Some(f) = self.find.take()
+            && f.query.focused
+            && let Some(hit) = f.hits.get(f.index)
+        {
+            self.edit.set_caret(hit.start);
+        }
+        tx.focus("editor", false);
+    }
+
+    fn toggle(&mut self) {
+        self.mode = if self.mode == Mode::Source {
+            Mode::Hybrid
+        } else {
+            Mode::Source
+        };
+    }
+
+    fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.edit.is_composing() || self.find.as_ref().is_some_and(|f| f.query.is_composing()) {
+            return false;
+        }
+        let shift = event.mods.shift;
+        match event.key {
+            Key::Command('n') if !shift => self.request(Action::New, tx),
+            Key::Command('o') if !shift => self.pick(false, tx),
+            Key::Command('s') if shift => self.pick(true, tx),
+            Key::Command('s') => self.save(tx),
+            Key::Command('q') if !shift => self.request(Action::Quit, tx),
+            Key::Command('f') if !shift => self.search(tx),
+            Key::Command('e') if !shift => self.toggle(),
+            Key::Command('l') if shift => self.dark = Some(false),
+            Key::Command('k') if shift => self.dark = Some(true),
+            Key::Command('g') | Key::Function(3) => self.step(shift, tx),
+            Key::Command('d') if shift && self.pending.is_some() => self.discard(tx),
+            Key::Command('i') if self.find.as_ref().is_some_and(|f| f.query.focused) => {
+                self.case(tx)
+            }
+            Key::Enter if self.find.as_ref().is_some_and(|f| f.query.focused) => {
+                self.step(shift, tx)
+            }
+            Key::Escape
+                if self.find.is_some() || self.pending.is_some() || self.error.is_some() =>
+            {
+                self.escape(tx)
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn case(&mut self, tx: &mut Tx) {
+        if let Some(f) = &mut self.find {
+            f.sensitive = !f.sensitive;
+            self.refresh(tx);
+        }
+    }
+}
+
+fn initial() -> App {
+    let mut app = App::default();
+    let mut args = std::env::args_os().skip(1);
+    if let Some(path) = args.next() {
+        if path == "--" {
+            if let Some(file) = args.next() {
+                app.load(Some(file.into()));
+            }
+        } else if !path.as_encoded_bytes().starts_with(b"--") {
+            app.load(Some(path.into()));
+        }
+    }
+    app
 }
 
 fn main() {
-    rune::run(AppSpec::new(
-        "Runic.md",
-        (860., 720.),
-        || App {
-            edit: TextEdit::new(SAMPLE),
-            mode: Mode::Hybrid,
-        },
-        view,
-    ));
+    let mut spec = AppSpec::new("Runic.md", (860., 720.), initial, view::view);
+    spec.min_size = Some((580., 320.));
+    rune::App::new(spec)
+        .on_close_request(|s, tx| {
+            if s.dirty() {
+                s.request(Action::Quit, tx);
+                CloseResponse::Defer
+            } else {
+                CloseResponse::Close
+            }
+        })
+        .on_quit_request(|s, tx| {
+            if s.dirty() {
+                s.request(Action::Quit, tx);
+                QuitResponse::Defer
+            } else {
+                QuitResponse::Quit
+            }
+        })
+        .run();
 }
 
 #[cfg(test)]

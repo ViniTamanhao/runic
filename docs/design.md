@@ -19,6 +19,8 @@ In Source, all identified markers use the accent. Hybrid adds underlined links, 
 
 The mode controls use a 120 ms hover fill transition, instant under reduced motion. Text updates have no animation. Blur adds no useful separation on a single writing surface.
 
-## Hybrid preview
+## Shell and Find
 
-Rune headless captures at 860 × 780 points show the [light page](images/hybrid-light.png) and a [selection in dark mode](images/hybrid-dark.png). In the dark example the selection inside **café** activates the emphasis and its containing task. See [capture instructions](rune.md#reproduce-the-checks-on-linux).
+The header keeps the current filename and dirty dot visible alongside file commands, Find, modes and the action for switching appearance. Appearance starts from the desktop and an override lasts until exit. Find and confirmation rows appear only when requested. They share the page colors and leave the document in place. Find paints the active occurrence in teal and the other results in copper without changing advances.
+
+See the headless [light page](images/runic-light.png) and [dark search](images/runic-dark.png) at 860 × 780 points. [Capture procedure](rune.md#reproduce-the-checks-on-linux).

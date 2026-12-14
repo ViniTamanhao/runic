@@ -7,3 +7,6 @@
 - Keep Markdown semantics independent of the UI framework. Preserve source bytes and valid UTF-8 boundaries. Keep window and persistence policy out of runic-edit. Avoid unnecessary complexity, dependencies and abstractions.
 - Write regression tests for editing behavior. Follow [design](docs/design.md) for syntax visibility and preserve selection and caret geometry across mode changes. Verify UI changes with Rune headless snapshots, element trees and relevant scripted interactions. Inspect the results. Distinguish native validation from headless results.
 - Run `mise run fmt` and `mise run check` before handoff. Update docs when behavior, setup, boundaries or known limitations change. Report incomplete work, failed or skipped checks and technical limitations explicitly.
+- Keep paths, disk baselines and destructive-action consent in runic-app. Commit a saved baseline only after durable installation. Preserve racing writes and test failures in isolated fixtures.
+- Find ranges address committed source bytes. Keep query history separate and check offscreen navigation and focus in Runtime.
+- Validate packages with `mise run package`, checksum verification and a separate extraction. Record native and headless evidence independently.
