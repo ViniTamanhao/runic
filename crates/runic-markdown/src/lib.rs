@@ -1,4 +1,4 @@
-//! CommonMark structure over borrowed, unmodified UTF-8 source.
+#![doc = include_str!("../README.md")]
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use std::{borrow::Cow, ops::Range};
 pub mod format;
@@ -6,6 +6,7 @@ mod syntax;
 pub use format::{FormatCommand, TextChange};
 pub use syntax::Syntax;
 
+/// Recognized Markdown constructs. Heading levels start at one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Heading(u8),
@@ -23,6 +24,7 @@ pub enum Kind {
     ThematicBreak,
 }
 
+/// One parser-confirmed construct in a document snapshot.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Element {
     pub kind: Kind,
@@ -40,6 +42,7 @@ pub struct Document<'a> {
 }
 
 impl<'a> Document<'a> {
+    /// Parse borrowed UTF-8 without normalization, with task lists enabled.
     pub fn parse(source: &'a str) -> Self {
         let mut elements = Vec::new();
         let mut parents = Vec::new();
@@ -116,6 +119,7 @@ impl<'a> Document<'a> {
         &self.syntax
     }
 
+    /// Exact input, including markup and line endings.
     pub fn source(&self) -> &str {
         &self.source
     }

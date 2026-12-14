@@ -603,7 +603,7 @@ fn search_refreshes_after_raw_paste() {
     assert_eq!(rt.state.dark, Some(false));
 }
 
-#[path = "../../../scripts/workload.rs"]
+#[path = "../../runic-edit/src/workload.rs"]
 mod workload;
 
 #[test]

@@ -698,3 +698,13 @@ fn closing_find_removes_reveal_and_retains_query_for_reopen() {
     assert_eq!(rt.state.editor.search().matches().len(), 2);
     assert_eq!(rt.state.editor.revision(), 0);
 }
+
+#[test]
+fn cached_document_allows_nested_read_only_inspection() {
+    let editor = Editor::new("**日**");
+    editor.with_document(|doc| {
+        assert_eq!(doc.source(), editor.source());
+        assert_eq!(editor.concealed_ranges().len(), 2);
+        editor.with_document(|again| assert!(std::ptr::eq(doc, again)));
+    });
+}

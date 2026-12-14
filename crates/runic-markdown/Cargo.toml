@@ -1,10 +1,15 @@
 [package]
 name = "runic-markdown"
+description = "Source-preserving Markdown structure, syntax ranges and formatting transformations"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
+repository.workspace = true
+documentation = "https://github.com/ViniTamanhao/runic/blob/main/crates/runic-markdown/README.md"
+readme = "README.md"
+include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE"]
 
 [dependencies]
 pulldown-cmark.workspace = true

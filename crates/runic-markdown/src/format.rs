@@ -2,6 +2,7 @@
 use crate::{Document, Element, Kind};
 use std::ops::Range;
 
+/// Markdown operations accepted by [`apply`]. Heading levels are 1 through 6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormatCommand {
     ToggleBold,
@@ -12,6 +13,7 @@ pub enum FormatCommand {
     ToggleTask,
 }
 
+/// A replacement against the original snapshot, possibly selection-only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextChange {
     /// Byte range in the original source to replace.

@@ -14,34 +14,42 @@ pub struct SearchState {
 }
 
 impl SearchState {
+    /// Whether the host should render the query input.
     pub fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Committed query, retained across close and reopen.
     pub fn query(&self) -> &str {
         &self.query.text
     }
 
+    /// Whether the visible query field holds focus.
     pub fn is_query_focused(&self) -> bool {
         self.open && self.query.focused
     }
 
+    /// Whether the query has uncommitted IME text.
     pub fn is_composing(&self) -> bool {
         self.open && self.query.is_composing()
     }
 
+    /// Whether matching is exact.
     pub fn case_sensitive(&self) -> bool {
         self.sensitive
     }
 
+    /// Ordered committed byte ranges. Empty when closed.
     pub fn matches(&self) -> &[Range<usize>] {
         &self.hits
     }
 
+    /// Zero-based active result, if any.
     pub fn current_index(&self) -> Option<usize> {
         (!self.hits.is_empty()).then_some(self.index)
     }
 
+    /// Active result in committed source bytes.
     pub fn current_match(&self) -> Option<Range<usize>> {
         self.hits.get(self.index).cloned()
     }
