@@ -2,6 +2,7 @@
 use super::{Element, Kind};
 use std::ops::Range;
 
+/// A marker range belonging to a recognized element.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Syntax {
     /// Index in Document::elements().

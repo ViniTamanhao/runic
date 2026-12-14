@@ -1,12 +1,12 @@
 # Embedding Runic
 
-These interfaces are experimental and pre-1.0. Use the workspace Rune revision and root patches in [Cargo.toml](../Cargo.toml). `runic-edit` has no dependency on `runic-app`.
+These interfaces are experimental and pre-1.0. Start with the [external manifest and setup](external-integration.md). `runic-edit` has no dependency on `runic-app`.
 
 ## Minimal host
 
 ```rust
 use rune::{AppSpec, Cx, El, Tx, col};
-use runic_edit::{Command, Editor, Mode, Theme};
+use runic_edit::{Editor, Theme};
 
 struct Host {
     editor: Editor,
@@ -47,7 +47,7 @@ See the complete standalone example in [embed.rs](../crates/runic-edit/examples/
 
 ## Public `Editor` API
 
-- **Creation & configuration**: `Editor::new(source)`, `Editor::with_config(source, EditorConfig)`, `config()`, `set_config(config)`, `set_theme(Option<Theme>)`, `theme(system_dark)`.
+- **Creation & configuration**: `EditorConfig::named(name)`, `Editor::new(source)`, `Editor::with_config(source, EditorConfig)`, `config()`, `set_config(config)`, `set_theme(Option<Theme>)`, `theme(system_dark)`.
 - **Authoritative source & replacement**: `source() -> &str`, `is_empty()`, `revision() -> u64`, `replace_document(source, HistoryMode::Reset | HistoryMode::Record)`.
 - **Selection & editing**: `selection() -> Selection`, `selected_text() -> &str`, `set_caret(byte)`, `set_selection(anchor, focus)`, `insert(text)`, `is_focused()`, `is_composing()`, `focus(tx)`.
 - **History**: `undo() -> bool`, `redo() -> bool`, `can_undo()`, `can_redo()`.
@@ -67,5 +67,33 @@ See the complete standalone example in [embed.rs](../crates/runic-edit/examples/
 
 - Keep the same `Editor` value across view rebuilds and supply the same accessor closure to `view` and `search_input`.
 - Multiple `Editor` instances can coexist in the same application without sharing document buffers, selection, undo history, parse caches or search state (give each instance distinct `EditorConfig::{editor_key, query_key, scroll_viewport}`).
-- `on_change` and `revision()` fire only on committed content changes (typing, paste, undo/redo, formatting commands, document replacement) — never on mode switches, theme toggles, search or caret movement.
 - `runic_markdown::Document::parse(source)` and `runic_markdown::format::apply(doc, anchor, focus, command)` remain available directly for UI-independent Markdown inspection and transformation.
+
+## Change observation in 0.1.4
+
+Use `revision()` as the common signal. It starts at zero per editor and advances
+once per committed change, wrapping at the u64 limit. Compare before and after
+a call, or sample once per frame if intermediate changes can be coalesced.
+
+| Operation | Revision | View callback |
+| --- | --- | --- |
+| Typing, deletion, paste, IME commit, formatting shortcut, keyboard undo/redo | +1 if bytes change | Once per mutation |
+| Direct insert, execute, Record or Reset replacement, undo, redo | +1 if bytes change | None |
+| Selection, preedit, mode, theme, Find, repeated key suppression, no-op | Unchanged | None |
+
+Rune supplies host state and a transaction during interactive input. A direct
+method call has neither. The callback observes updated search results and
+revision. Avoid counting the same edit through both mechanisms. Compare
+`source()` with the saved baseline for dirty state, since undo can restore the
+saved bytes at a higher revision.
+
+Source positions are UTF-8 byte offsets. Selection keeps direction, and its
+ordered range excludes the end. Setters clamp to the preceding scalar boundary.
+For user-facing selections choose whole graphemes. Display offsets can collapse
+several source positions into one. Never persist a display offset as a source position.
+
+**Migration from 0.1.3.** No method signatures changed. Equal-byte Record now
+preserves selection and history. Reset always clears search and history and
+moves to byte zero, even when revision stays unchanged. An identical insertion
+can collapse selection. Closing Find clears active ranges while retaining the query.
+Hosts that relied on transitive Rune features must request them explicitly.

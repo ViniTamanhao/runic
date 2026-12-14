@@ -10,4 +10,25 @@
 | v0.1.2 | Editor engine consolidation | Self-contained `runic-edit::Editor` engine, pure `runic-markdown::format` commands & shortcuts, genuine contextual concealment via Rune `El::conceal` & `DisplayMap`, standalone `embed` example, `runic-app` refactored onto public API, 57 passing tests and Linux x86_64 release package. |
 | v0.1.3 | Editing refinement | Genuine semantic formatting toggles (no delimiter accumulation across nested, multi-paragraph, mixed, task/list/blockquote/heading and repeated shortcuts), `Tx::key_repeat()` guard, **Live Preview** / **Markdown** user-facing mode terminology, 65 passing workspace tests, headless & native Wayland validation and Linux x86_64 release package. |
 
-Next candidates after v0.1.3: complete the human [desktop checklist](manual-testing.md) (physical IME, clipboard, screen reader, X11), investigate incremental parsing/viewport-scoped layout for 1 MiB+ documents, and begin application-level capabilities (e.g. directory/workspace navigation or multi-document tabs) built cleanly on `runic-edit::Editor`.
+## Release candidate
+
+**v0.1.4 · External Engine Integration** closes dedicated pre-alpha engine
+development after approval, merge, green CI and release-tag validation.
+The independent host, Git pin, dependency separation and revision contract
+are implemented. The release remains pending. Verify the tag in a fresh
+consumer before starting v0.2.0. Retain single-file persistence and recovery
+tests as acceptance criteria when designing multi-document ownership.
+
+## Planned phases
+
+| Series | Direction |
+| --- | --- |
+| v0.1.x | Editor foundation and pre-alpha stabilization through 0.1.4 |
+| v0.2.x | Workspace experience and early alpha |
+| v0.3.x | Visual identity and customization |
+| v0.4.x | Third-party synchronization |
+| v0.5.x | Public beta and stabilization |
+| v1.0.0 | Stable application and mature editor API |
+
+Physical desktop testing and large-document profiling remain open across phases.
+Registry distribution and a stable API are separate future decisions.

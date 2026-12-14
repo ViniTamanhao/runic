@@ -1,4 +1,22 @@
-# v0.1.2 measurements
+# v0.1.4 comparison
+
+One optimized Fedora 45 run using the same workloads and toolchain below.
+The 1,050,042-byte fixture compared with v0.1.2 (milliseconds) gave
+
+| Version | Mount | Insert | Left | Search | Parse | Decorate | Cached repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.1.2 | 1145.78 | 33.90 | 22.79 | 7.64 | 10.11 | 2.86 | 1.13 |
+| 0.1.4 | 1104.78 | 33.40 | 23.07 | 8.07 | 10.39 | 2.30 | 1.12 |
+
+Small differences on a shared desktop do not establish a trend. Full layout
+and reparsing still exceed the 60 Hz budget. Revision observation adds no
+document snapshot. Insert compares the selection and replacement compares
+incoming bytes. Programmatic undo/redo still clone the prior text for exact
+comparison. Views still recompute presentation per editor. The fixture lock
+contains 350 packages versus 408 for the suite, including other targets.
+These counts describe resolution, not linked code or memory use.
+
+## v0.1.2 measurements
 
 Fedora 45, Wayland, Ryzen 5 5500, Rust 1.99.1, Rune `ab451bd`. Command:
 
@@ -6,7 +24,7 @@ Fedora 45, Wayland, Ryzen 5 5500, Rust 1.99.1, Rune `ab451bd`. Command:
 mise exec -- cargo test --release --workspace --locked -j 2 profile_workloads -- --ignored --nocapture --test-threads=1
 ```
 
-[scripts/workload.rs](../scripts/workload.rs) repeats nested quote/list emphasis, links, inline code, `café` and Japanese text plus 1,680-byte lines (1,320, 12,672 and 127,512 non-overlapping matches). Times below are milliseconds, **v0.1.1 → v0.1.2** (single optimized runs on a shared desktop).
+[crates/runic-edit/src/workload.rs](../crates/runic-edit/src/workload.rs) repeats nested quote/list emphasis, links, inline code, `café` and Japanese text plus 1,680-byte lines (1,320, 12,672 and 127,512 non-overlapping matches). Times below are milliseconds, **v0.1.1 → v0.1.2** (single optimized runs on a shared desktop).
 
 ## Parse and presentation (`runic-edit`)
 

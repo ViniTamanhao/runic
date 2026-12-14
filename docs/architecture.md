@@ -10,6 +10,21 @@ The local dependency direction is `runic-app → runic-edit → runic-markdown`.
 
 Each `Editor` maintains one private `ParseCache`. Each render or formatting call compares its cached source key byte for byte with Rune's committed text. On mismatch it drops old vectors before a full reparse. Matching bytes imply the same Markdown structure even with a different history; spans, line fills, concealed ranges and highlights are recomputed from current focus, selection, theme, mode and search state in $O(N)$ time.
 
+## External hosts
+
+The independent [consumer](../examples/external) owns a workspace, lockfile and
+two scroll containers. `EditorConfig::named` derives three stable keys per name.
+The field key also scopes match and caret geometry. Search and document rendering
+share the editor palette. Closing Find drops active ranges and retains query text.
+Nested read-only inspection shares the immutable parse snapshot.
+
+The host handles focus routing and window shortcuts. Rune supplies a host and
+transaction only during view events. Interactive edits update revision and
+search before calling the view callback. Direct editor calls use the same
+revision counter without dispatching a callback. See [semantics](editor-api.md).
+Resetting a document remains a lifecycle operation even on identical bytes.
+The desktop app keeps explicit load and recovery transitions separate from edits.
+
 ## Parser and source coordinates
 
 We use `pulldown-cmark` 0.13.6 with default features disabled and task lists enabled. Its CommonMark offset iterator supplies balanced events with original UTF-8 byte ranges. `Element` contains a `Kind`, half-open UTF-8 byte range and optional parent index into the snapshot. `at(byte)` scans for enclosing elements from outermost to innermost and returns no matches inside a multibyte scalar, at EOF or beyond.

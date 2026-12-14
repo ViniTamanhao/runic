@@ -1,4 +1,21 @@
-# Distribution review for v0.1.1
+# Distribution review for v0.1.4
+
+Both MIT libraries keep `publish = false`. Cargo package file lists limit the
+payload to library source, tests, examples, README, license and Cargo metadata.
+The public sparse index returned HTTP 404 for both names on 2026-12-14.
+Recheck ownership and availability before any publication. No names were reserved.
+
+- `cargo package --offline -p runic-markdown` produced and verified a local
+  package. Its parser is a registry dependency. Review the final archive and
+  authorize publishing separately before changing the publication guard.
+- `cargo package -p runic-edit` rejects the Git-only Rune requirement.
+  Cargo would remove the Git location when packaging a versioned dependency.
+  A matching registry release of Rune and its patched graph must be available
+  and validated first. Publish compatible Markdown first if authorized.
+  The path dependency also requires exactly 0.1.4. Use the tested
+  [Git setup](external-integration.md) while these constraints remain.
+- `runic-app` is distributed as a local Linux archive with notices.
+  Applications embedding either library must audit their own feature graph.
 
 Runic is licensed under [MIT](../LICENSE). Retain its copyright and permission notice. Third-party components retain their own licenses. Review the binary and its notices before distributing this experimental build.
 

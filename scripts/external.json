@@ -1,0 +1,11 @@
+[
+  {"t": 0.1, "focus_key": "Notes-editor"},
+  {"t": 0.2, "type": "key", "name": "e", "cmd": true},
+  {"t": 0.3, "type": "key", "name": "f", "cmd": true},
+  {"t": 0.4, "type": "type", "text": "Ctrl", "every": 0.02},
+  {"t": 0.6, "type": "key", "name": "Enter"},
+  {"t": 0.7, "focus_key": "Draft-editor"},
+  {"t": 0.8, "type": "key", "name": "f", "cmd": true},
+  {"t": 0.9, "type": "type", "text": "train", "every": 0.02},
+  {"t": 1.1, "type": "key", "name": "Enter"}
+]

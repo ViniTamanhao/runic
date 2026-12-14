@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 · External Engine Integration · release candidate
+
+- Added a separately locked Rune application with independent editors, search and history, headless CI and a [Git integration guide](docs/external-integration.md).
+- Added `EditorConfig::named` and applied editor theme overrides to Find. Hosts now select their own Rune features including fonts, decorations, X11 and dialogs.
+- Fixed equal-byte revision increments, lingering syntax reveal after closing Find and nested read-only inspection of the parse cache. See [migration notes](docs/editor-api.md).
+- Added library metadata, MIT notices and tested Rustdoc examples. This concludes dedicated pre-alpha engine work subject to review and release.
+
 ## 0.1.3 · Editing Refinement · experimental, unpublished
 
 - Fixed Markdown formatting commands (`Ctrl+B`, `Ctrl+I`, `` Ctrl+` ``) to operate as genuine semantic toggles that never accumulate delimiters on repeated execution, including nested bold+italic (`***hello***`), multi-paragraph selections, mixed formatted/unformatted selections, overlapping delimiter selections, alternate `_`/`__` delimiters, and whitespace-only selections (safe no-op).

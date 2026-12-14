@@ -1,4 +1,4 @@
-//! Self-contained, embeddable Markdown editor engine built on Rune.
+#![doc = include_str!("../README.md")]
 mod presentation;
 pub mod search;
 mod theme;
@@ -34,7 +34,9 @@ pub enum HistoryMode {
 /// Primary selection in committed UTF-8 source byte coordinates.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Selection {
+    /// Fixed end of the selection.
     pub anchor: usize,
+    /// Moving end of the selection (caret).
     pub focus: usize,
 }
 
@@ -60,13 +62,33 @@ impl Selection {
 /// Layout and identity configuration for an [`Editor`] instance.
 #[derive(Clone, Debug)]
 pub struct EditorConfig {
+    /// Stable Rune key for the editable field.
     pub editor_key: String,
+    /// Distinct Rune key for the search input.
     pub query_key: String,
+    /// Key of the host scroll container, or None to disable explicit following.
     pub scroll_viewport: Option<String>,
+    /// Accessible name for the document field.
     pub label: String,
+    /// Hint shown when the document is empty.
     pub placeholder: String,
+    /// Maximum field width in points, including padding. None fills available width.
     pub max_width: Option<f32>,
+    /// Inset on all four sides in points.
     pub padding: f32,
+}
+
+impl EditorConfig {
+    /// Derive field, query and scroll keys from one stable, unique name.
+    /// Attach the returned scroll key to the surrounding Rune scroll container.
+    pub fn named(name: &str) -> Self {
+        Self {
+            editor_key: format!("{name}-editor"),
+            query_key: format!("{name}-query"),
+            scroll_viewport: Some(format!("{name}-page")),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for EditorConfig {
@@ -129,30 +151,36 @@ impl Editor {
         &self.edit.text
     }
 
+    /// Whether committed source contains zero bytes.
     pub fn is_empty(&self) -> bool {
         self.edit.text.is_empty()
     }
 
-    /// Monotonically increasing counter incremented on committed content changes.
-    /// Presentation-only changes (mode, theme, search, caret movement) do not increment it.
+    /// Per-editor counter starting at zero, wrapping after u64::MAX.
+    /// Compare before and after a host command to observe committed byte changes.
+    /// Undoing back to a saved source advances this too. Compare bytes for dirty state.
+    /// Selection, preedit, mode, theme and search never advance it.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// Replace the document contents with explicit history semantics.
+    /// Reset clears search and history even for equal bytes. Record preserves
+    /// selection on equal bytes and otherwise moves the caret to the end.
     pub fn replace_document(&mut self, source: impl Into<String>, history: HistoryMode) {
+        let source = source.into();
+        let changed = self.source() != source;
         match history {
             HistoryMode::Reset => {
                 self.edit.replace_text(source);
                 self.edit.set_caret(0);
                 self.search.reset();
             }
-            HistoryMode::Record => {
-                self.edit.replace_text_recorded(source);
-                self.search.refresh(&self.edit.text);
-            }
+            HistoryMode::Record if changed => self.edit.replace_text_recorded(source),
+            HistoryMode::Record => return,
         }
-        self.revision = self.revision.wrapping_add(1);
+        if changed {
+            self.committed();
+        }
     }
 
     /// Current primary selection in committed UTF-8 source bytes.
@@ -195,15 +223,24 @@ impl Editor {
         if text.is_empty() && self.selection().is_collapsed() {
             return;
         }
+        let changed = self.selected_text() != text;
         self.edit.insert(text);
+        if changed {
+            self.committed();
+        }
+    }
+
+    fn committed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.search.refresh(&self.edit.text);
     }
 
+    /// Whether the document field has Rune focus.
     pub fn is_focused(&self) -> bool {
         self.edit.focused
     }
 
+    /// Whether an IME preedit is active in the document.
     pub fn is_composing(&self) -> bool {
         self.edit.is_composing()
     }
@@ -213,8 +250,7 @@ impl Editor {
         let before = self.edit.text.clone();
         self.edit.undo();
         if self.edit.text != before {
-            self.revision = self.revision.wrapping_add(1);
-            self.search.refresh(&self.edit.text);
+            self.committed();
             true
         } else {
             false
@@ -226,22 +262,24 @@ impl Editor {
         let before = self.edit.text.clone();
         self.edit.redo();
         if self.edit.text != before {
-            self.revision = self.revision.wrapping_add(1);
-            self.search.refresh(&self.edit.text);
+            self.committed();
             true
         } else {
             false
         }
     }
 
+    /// Whether Rune has a recorded undo step.
     pub fn can_undo(&self) -> bool {
         self.edit.history_len().0 > 0
     }
 
+    /// Whether Rune has a recorded redo step.
     pub fn can_redo(&self) -> bool {
         self.edit.history_len().1 > 0
     }
 
+    /// Current presentation mode, initially Live Preview.
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -259,6 +297,7 @@ impl Editor {
         }
     }
 
+    /// Switch mode and return the new mode.
     pub fn toggle_mode(&mut self) -> Mode {
         self.mode = if self.mode == Mode::Source {
             Mode::Hybrid
@@ -268,24 +307,29 @@ impl Editor {
         self.mode
     }
 
+    /// Switch mode and request post-layout caret following.
     pub fn toggle_mode_and_follow(&mut self, tx: &mut Tx) -> Mode {
         let next = self.toggle_mode();
         self.follow_caret(tx);
         next
     }
 
+    /// Read field identity and layout settings.
     pub fn config(&self) -> &EditorConfig {
         &self.config
     }
 
+    /// Replace field settings. Keep keys stable while mounted.
     pub fn set_config(&mut self, config: EditorConfig) {
         self.config = config;
     }
 
+    /// Override the palette for this editor and its Find input. None restores host colors.
     pub fn set_theme(&mut self, theme: Option<Theme>) {
         self.theme_override = theme;
     }
 
+    /// Resolve the override or the light/dark system palette.
     pub fn theme(&self, system_dark: bool) -> Theme {
         self.theme_override
             .unwrap_or_else(|| Theme::new(system_dark))
@@ -321,8 +365,7 @@ impl Editor {
             e.insert(&replacement);
             e.set_selection(anchor, focus);
         });
-        self.revision = self.revision.wrapping_add(1);
-        self.search.refresh(&self.edit.text);
+        self.committed();
         true
     }
 
@@ -363,14 +406,17 @@ impl Editor {
         self.focus(tx);
     }
 
+    /// Open search without moving focus, replace the query and select the first result.
     pub fn set_search_query(&mut self, query: impl Into<String>) {
         self.search.set_query(query, &self.edit.text);
     }
 
+    /// Choose exact matching or Unicode case folding.
     pub fn set_search_case_sensitive(&mut self, sensitive: bool) {
         self.search.set_case_sensitive(sensitive, &self.edit.text);
     }
 
+    /// Change case sensitivity and reveal the result if Find is focused.
     pub fn toggle_search_case(&mut self, tx: &mut Tx) {
         self.search.toggle_case(&self.edit.text);
         if self.search.is_query_focused() {
@@ -378,10 +424,12 @@ impl Editor {
         }
     }
 
+    /// Advance with wraparound, or open Find when closed.
     pub fn next_match(&mut self, tx: &mut Tx) {
         self.step_search(false, tx);
     }
 
+    /// Step backwards with wraparound, or open Find when closed.
     pub fn prev_match(&mut self, tx: &mut Tx) {
         self.step_search(true, tx);
     }
@@ -523,6 +571,7 @@ impl Editor {
 
     /// Build the Rune text input for this editor's search query.
     pub fn search_input<S: 'static>(&self, access: fn(&mut S) -> &mut Editor, theme: Theme) -> El {
+        let theme = self.theme_override.unwrap_or(theme);
         text_input(&self.search.query, Theme::LABEL)
             .key(self.config.query_key.clone())
             .label("Find in document")
@@ -566,8 +615,9 @@ pub struct EditorView<'a, S: 'static> {
 }
 
 impl<'a, S: 'static> EditorView<'a, S> {
-    /// Register a callback invoked whenever committed document contents change
-    /// (typing, paste, undo/redo, or formatting commands).
+    /// Observe edits routed through this view, once after revision and search update.
+    /// Direct method calls have no host or transaction. Use [`Editor::revision`]
+    /// for those, including toolbar commands and document replacement.
     pub fn on_change(mut self, f: fn(&mut S, &mut Tx)) -> Self {
         self.on_change = Some(f);
         self
@@ -620,8 +670,7 @@ impl<'a, S: 'static> EditorView<'a, S> {
             })
             .on_input_change(move |state: &mut S, tx| {
                 let ed = access(state);
-                ed.revision = ed.revision.wrapping_add(1);
-                ed.search.refresh(&ed.edit.text);
+                ed.committed();
                 if ed.search.is_query_focused() {
                     ed.reveal_search_match(tx);
                 }
@@ -668,7 +717,6 @@ impl<'a, S: 'static> EditorView<'a, S> {
 }
 
 #[cfg(test)]
-#[path = "../../../scripts/workload.rs"]
 mod workload;
 
 #[cfg(test)]

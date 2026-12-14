@@ -456,6 +456,14 @@ fn formatting_commands_update_dirty_and_recovery_while_presentation_does_not() {
     assert!(!rt.state.dirty());
     assert!(rt.state.recovery.due.is_none());
 
+    let saved_revision = rt.state.editor.revision();
+    shortcut(&mut rt, 'a', false);
+    rt.paste("hello");
+    rt.frame(0.);
+    assert_eq!(rt.state.editor.revision(), saved_revision);
+    assert!(!rt.state.dirty());
+    assert!(rt.state.recovery.due.is_none());
+
     // Select "hello" and press Ctrl+B -> dirty + recovery scheduled.
     shortcut(&mut rt, 'a', false);
     shortcut(&mut rt, 'b', false);
@@ -595,7 +603,7 @@ fn search_refreshes_after_raw_paste() {
     assert_eq!(rt.state.dark, Some(false));
 }
 
-#[path = "../../../scripts/workload.rs"]
+#[path = "../../runic-edit/src/workload.rs"]
 mod workload;
 
 #[test]

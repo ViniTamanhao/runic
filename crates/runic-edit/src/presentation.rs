@@ -11,13 +11,19 @@ pub(crate) struct ParseCache(RefCell<Option<Document<'static>>>);
 
 impl ParseCache {
     pub(crate) fn with_doc<R>(&self, source: &str, f: impl FnOnce(&Document<'_>) -> R) -> R {
-        let mut entry = self.0.borrow_mut();
-        if entry.as_ref().is_none_or(|d| d.source() != source) {
+        if self
+            .0
+            .borrow()
+            .as_ref()
+            .is_none_or(|d| d.source() != source)
+        {
+            let mut entry = self.0.borrow_mut();
             // Release old vectors before allocating the next full parse.
             *entry = None;
             *entry = Some(Document::parse(source).into_owned());
         }
-        f(entry.as_ref().unwrap())
+        // A public with_document callback can inspect presentation recursively.
+        f(self.0.borrow().as_ref().unwrap())
     }
 
     #[cfg(test)]
