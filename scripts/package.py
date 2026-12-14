@@ -19,7 +19,10 @@ archive = out / f"{name}.tar.gz"
 files = {"runic": Path("target/release/runic"), "example.md": Path("scripts/carriage.md"),
          "licenses/Rune": Path("references/rune/LICENSE"), "Cargo.lock": Path("Cargo.lock")}
 files["README.md"] = Path("README.md")
-files["DISTRIBUTION.md"] = Path("docs/distribution.md")
+files["CHANGELOG.md"] = Path("CHANGELOG.md")
+for path in [*Path("docs").glob("*.md"), *Path("docs/images").glob("*.png")]:
+    if path.name != "pull-request.md":
+        files[path.as_posix()] = path
 files["licenses/Rune-NOTICES.md"] = Path("references/rune/THIRD_PARTY_NOTICES.md")
 for font in ("Inter", "IBMPlexMono"):
     path = Path(f"references/rune/crates/rune/assets/{font}-LICENSE.txt")
