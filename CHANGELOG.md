@@ -6,7 +6,7 @@
 - Preserve displaced files through directory sync, compare SELinux labels and explain partial saves.
 - Restore editing focus after dialogs and add native failure and interruption replays.
 - Reuse unchanged Markdown metadata. Keep Hybrid markers visible after reproducing skipped source positions with concealment.
-- Inventory Linux package notices and add a desktop checklist. Project licensing remains undecided.
+- Inventory Linux package notices and add a desktop checklist. License Runic under MIT and include LICENSE in the Linux archive.
 
 ## 0.1.0 · First usable editor · experimental, unpublished
 

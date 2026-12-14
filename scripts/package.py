@@ -19,6 +19,7 @@ archive = out / f"{name}.tar.gz"
 files = {"runic": Path("target/release/runic"), "example.md": Path("scripts/carriage.md"),
          "licenses/Rune": Path("references/rune/LICENSE"), "Cargo.lock": Path("Cargo.lock")}
 files["README.md"] = Path("README.md")
+files["LICENSE"] = Path("LICENSE")
 files["CHANGELOG.md"] = Path("CHANGELOG.md")
 for path in [*Path("docs").glob("*.md"), *Path("docs/images").glob("*.png")]:
     if path.name != "pull-request.md":

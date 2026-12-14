@@ -2,7 +2,7 @@
 
 Runic.md is an experimental native Linux editor for one Markdown file at a time. Write in ordinary UTF-8 text with no account, database or workspace. Hybrid mode quiets punctuation away from your caret while keeping every character selectable. Source accents every recognized marker. Switch freely without changing wrapping, undo history or the file.
 
-**v0.1.1 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. No public release or project license yet.
+**v0.1.1 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)

@@ -1,8 +1,6 @@
 # Distribution review for v0.1.1
 
-Experimental local evaluation only. Runic has no project license. Do not publish, upload an archive or assume the third-party permissions cover Runic. Maintainer approval, contributor rights review and a final review of the binary and its notices remain outstanding.
-
-I recommend MIT for the maintainer to consider. Its short notice fits the reusable editor and matches Rune. [MIT](https://opensource.org/license/mit) permits proprietary reuse subject to retaining its notices. It has no express patent grant. [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) adds explicit patent terms and more conditions around modifications and notices. Dual licensing offers both choices at a higher maintenance cost. None has been applied.
+Runic is licensed under [MIT](../LICENSE). Retain its copyright and permission notice. Third-party components retain their own licenses. Review the binary and its notices before distributing this experimental build.
 
 ## Local archive audit
 
