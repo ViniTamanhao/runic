@@ -2,17 +2,9 @@ mod document;
 mod recovery;
 mod view;
 use document::Document;
-use rune::{AppSpec, CloseResponse, FileDialogOptions, Key, KeyEvent, QuitResponse, TextEdit, Tx};
-use runic_edit::{Mode, search};
-use std::{ops::Range, path::PathBuf};
-
-#[derive(Default)]
-struct Find {
-    query: TextEdit,
-    sensitive: bool,
-    hits: Vec<Range<usize>>,
-    index: usize,
-}
+use rune::{AppSpec, CloseResponse, FileDialogOptions, Key, KeyEvent, QuitResponse, Tx};
+use runic_edit::{Editor, HistoryMode};
+use std::path::PathBuf;
 
 enum Action {
     New,
@@ -22,23 +14,19 @@ enum Action {
 
 #[derive(Default)]
 struct App {
-    edit: TextEdit,
+    editor: Editor,
     doc: Document,
-    mode: Mode,
     dark: Option<bool>,
-    find: Option<Find>,
     pending: Option<Action>,
     error: Option<String>,
     picking: bool,
     recovery: recovery::Recovery,
-    cache: runic_edit::ParseCache,
 }
 
 impl App {
     fn changed(&mut self, tx: &mut Tx) {
         self.pending = None;
         self.recovery.offer = None;
-        self.refresh(tx);
         if !self.dirty() {
             self.cleanup();
         } else if let Some(due) = self.recovery.schedule(tx.clock()) {
@@ -48,7 +36,7 @@ impl App {
 
     fn poll(&mut self, now: f64, _: &mut Tx) -> bool {
         if self.recovery.due.is_some_and(|due| now >= due)
-            && let Err(e) = self.recovery.write(&self.doc, &self.edit.text)
+            && let Err(e) = self.recovery.write(&self.doc, self.editor.source())
         {
             self.error = Some(format!("Draft update failed · {e}. Save your edits now."));
             return true;
@@ -75,10 +63,9 @@ impl App {
                 "Original changed or unavailable. Recovered edits are unsaved. Use Save As with a new name.".into()
             });
             self.doc = doc;
-            self.edit = TextEdit::new(text);
-            self.find = None;
+            self.editor.replace_document(text, HistoryMode::Reset);
             self.pending = None;
-            tx.focus("editor", false);
+            self.editor.focus(tx);
             tx.scroll_to_instant("page", 0., 0.);
         }
     }
@@ -89,11 +76,11 @@ impl App {
         {
             self.error = Some(format!("Draft recovery · {e}"));
         }
-        tx.focus("editor", false);
+        self.editor.focus(tx);
     }
 
     fn dirty(&self) -> bool {
-        self.doc.dirty(&self.edit.text)
+        self.doc.dirty(self.editor.source())
     }
 
     fn load(&mut self, path: Option<PathBuf>) {
@@ -110,11 +97,10 @@ impl App {
         if !self.cleanup() {
             return;
         }
-        self.edit = TextEdit::new(doc.saved.clone());
-        self.edit.set_caret(0);
+        self.editor
+            .replace_document(doc.saved.clone(), HistoryMode::Reset);
         self.doc = doc;
         self.error = None;
-        self.find = None;
     }
 
     fn request(&mut self, action: Action, tx: &mut Tx) {
@@ -144,13 +130,13 @@ impl App {
             Action::New => self.load(None),
         }
         tx.scroll_to_instant("page", 0., 0.);
-        tx.focus("editor", false);
+        self.editor.focus(tx);
     }
 
     fn save_to(&mut self, path: PathBuf) {
         self.pending = None;
         self.error = None;
-        match self.doc.save(path.clone(), &self.edit.text) {
+        match self.doc.save(path.clone(), self.editor.source()) {
             Ok(()) => {
                 self.cleanup();
             }
@@ -158,7 +144,7 @@ impl App {
                 let status = if !self.dirty() {
                     "No unsaved changes from baseline.".to_owned()
                 } else {
-                    match self.recovery.write(&self.doc, &self.edit.text) {
+                    match self.recovery.write(&self.doc, self.editor.source()) {
                         Ok(()) => "Unsaved. Recovery copy updated.".to_owned(),
                         Err(reason) => {
                             format!("Unsaved. No confirmed current recovery copy · {reason}.")
@@ -196,7 +182,7 @@ impl App {
         .filter("All files", &["*"]);
         let answer = move |s: &mut App, result: rune::FileDialogResult, tx: &mut Tx| {
             s.picking = false;
-            tx.focus("editor", false);
+            s.editor.focus(tx);
             match result {
                 Ok(Some(p)) if save => s.save_to(p),
                 Ok(Some(p)) => s.request(Action::Open(p), tx),
@@ -221,45 +207,7 @@ impl App {
 
     fn search(&mut self, tx: &mut Tx) {
         self.pending = None;
-        let f = self.find.get_or_insert_with(Find::default);
-        f.query.set_selection(0, f.query.text.len());
-        tx.focus_when_shown("query", false);
-    }
-
-    fn refresh(&mut self, tx: &mut Tx) {
-        if let Some(f) = &mut self.find {
-            f.hits = search::matches(&self.edit.text, &f.query.text, f.sensitive);
-            f.index = 0;
-            if f.query.focused {
-                Self::reveal(tx);
-            }
-        }
-    }
-
-    fn reveal(tx: &mut Tx) {
-        tx.read_highlights_after_layout("page", ["current"], |_: &mut App, b, tx| {
-            if let (Some(rect), Some(hit)) = (b.viewport_rect, &b.highlights[0])
-                && (hit.top() < 0. || hit.bottom() > rect[3])
-            {
-                tx.scroll_to_instant(
-                    "page",
-                    0.,
-                    (b.scroll_offset[1] + hit.top() - rect[3] * 0.35).max(0.),
-                );
-            }
-        });
-    }
-
-    fn step(&mut self, back: bool, tx: &mut Tx) {
-        if let Some(f) = &mut self.find {
-            let n = f.hits.len();
-            if n > 0 {
-                f.index = (f.index + if back { n - 1 } else { 1 }) % n;
-                Self::reveal(tx);
-            }
-        } else {
-            self.search(tx);
-        }
+        self.editor.open_search(tx);
     }
 
     fn escape(&mut self, tx: &mut Tx) {
@@ -267,25 +215,16 @@ impl App {
             tx.cancel_quit();
         } else if self.error.take().is_none()
             && self.recovery.offer.take().is_none()
-            && let Some(f) = self.find.take()
-            && f.query.focused
-            && let Some(hit) = f.hits.get(f.index)
+            && self.editor.search().is_open()
         {
-            self.edit.set_caret(hit.start);
+            self.editor.close_search(tx);
+            return;
         }
-        tx.focus("editor", false);
-    }
-
-    fn toggle(&mut self) {
-        self.mode = if self.mode == Mode::Source {
-            Mode::Hybrid
-        } else {
-            Mode::Source
-        };
+        self.editor.focus(tx);
     }
 
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.edit.is_composing() || self.find.as_ref().is_some_and(|f| f.query.is_composing()) {
+        if self.editor.is_composing() || self.editor.search().is_composing() {
             return false;
         }
         let shift = event.mods.shift;
@@ -304,35 +243,23 @@ impl App {
             Key::Command('s') => self.save(tx),
             Key::Command('q') if !shift => self.request(Action::Quit, tx),
             Key::Command('f') if !shift => self.search(tx),
-            Key::Command('e') if !shift => self.toggle(),
+            Key::Command('e') if !shift => {
+                self.editor.toggle_mode_and_follow(tx);
+            }
             Key::Command('l') if shift => self.dark = Some(false),
             Key::Command('k') if shift => self.dark = Some(true),
-            Key::Command('g') | Key::Function(3) => self.step(shift, tx),
             Key::Command('d') if shift && self.pending.is_some() => self.discard(tx),
-            Key::Command('i') if self.find.as_ref().is_some_and(|f| f.query.focused) => {
-                self.case(tx)
-            }
-            Key::Enter if self.find.as_ref().is_some_and(|f| f.query.focused) => {
-                self.step(shift, tx)
-            }
             Key::Escape
                 if self.recovery.offer.is_some()
-                    || self.find.is_some()
+                    || self.editor.search().is_open()
                     || self.pending.is_some()
                     || self.error.is_some() =>
             {
                 self.escape(tx)
             }
-            _ => return false,
+            _ => return self.editor.handle_search_key(event, tx),
         }
         true
-    }
-
-    fn case(&mut self, tx: &mut Tx) {
-        if let Some(f) = &mut self.find {
-            f.sensitive = !f.sensitive;
-            self.refresh(tx);
-        }
     }
 }
 
