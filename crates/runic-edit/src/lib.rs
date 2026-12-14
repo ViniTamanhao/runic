@@ -1,10 +1,16 @@
-//! Hybrid Markdown in a single plain Rune field.
+//! Self-contained, embeddable Markdown editor engine built on Rune.
+mod presentation;
 pub mod search;
 mod theme;
-use rune::{El, LineFill, Span, TextEdit, text_input};
-use runic_markdown::{Document, Element, Kind};
+
+use presentation::ParseCache;
+use rune::{Color, DisplayMap, El, Key, KeyEvent, TextEdit, TextHighlight, Tx, text_input};
+pub use runic_markdown::{Document, Element, FormatCommand as Command, Kind, Syntax};
+pub use search::SearchState;
+use std::ops::Range;
 pub use theme::Theme;
 
+/// Presentation mode for the Markdown surface.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
     Source,
@@ -12,284 +18,848 @@ pub enum Mode {
     Hybrid,
 }
 
-/// Source highlighting for existing hosts.
-pub fn editor<S: 'static>(edit: &TextEdit, access: fn(&mut S) -> &mut TextEdit) -> El {
-    editor_with(edit, access, Mode::Source, Theme::new(false))
+/// Undo history semantics when replacing the whole document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HistoryMode {
+    /// Discard undo/redo history and reset caret to byte 0 (e.g. New, Open, Recovery).
+    Reset,
+    /// Record the replacement as a single undoable step.
+    Record,
 }
 
-/// Both presentations bind the same committed source and history.
-pub fn editor_with<S: 'static>(
-    edit: &TextEdit,
-    access: fn(&mut S) -> &mut TextEdit,
-    mode: Mode,
-    theme: Theme,
-) -> El {
-    field(edit, access, theme, decorations(edit, mode, theme))
+/// Primary selection in committed UTF-8 source byte coordinates.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Selection {
+    pub anchor: usize,
+    pub focus: usize,
 }
 
-/// One immutable snapshot per editor. Reuse depends on exact committed bytes,
-/// including when the host replaces the model or mutates its public string.
-#[derive(Default)]
-pub struct ParseCache(std::cell::RefCell<Option<Document<'static>>>);
-
-impl ParseCache {
-    fn decorations(&self, edit: &TextEdit, mode: Mode, theme: Theme) -> (Vec<Span>, Vec<LineFill>) {
-        let mut entry = self.0.borrow_mut();
-        if entry.as_ref().is_none_or(|d| d.source() != edit.text) {
-            // Release the old vectors before allocating the next full parse.
-            *entry = None;
-            *entry = Some(Document::parse(&edit.text).into_owned());
+impl Selection {
+    /// Ordered `(start, end)` byte range (`start <= end`).
+    pub const fn range(self) -> (usize, usize) {
+        if self.anchor <= self.focus {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
         }
-        from_doc(edit, mode, theme, entry.as_ref().unwrap())
     }
 
-    pub fn editor<S: 'static>(
-        &self,
-        edit: &TextEdit,
-        access: fn(&mut S) -> &mut TextEdit,
-        mode: Mode,
-        theme: Theme,
-    ) -> El {
-        field(edit, access, theme, self.decorations(edit, mode, theme))
+    pub const fn is_collapsed(self) -> bool {
+        self.anchor == self.focus
+    }
+
+    pub const fn is_backward(self) -> bool {
+        self.focus < self.anchor
     }
 }
 
-fn field<S: 'static>(
-    edit: &TextEdit,
-    access: fn(&mut S) -> &mut TextEdit,
-    theme: Theme,
-    (spans, fills): (Vec<Span>, Vec<LineFill>),
-) -> El {
-    text_input(edit, Theme::BODY)
-        .on_edit(access)
-        .on_input_paste(move |state: &mut S, content, _| {
-            // Rune's default paste sanitizes CRLF to LF. Raw insertion keeps
-            // clipboard bytes intact while still recording a Rune undo step.
-            if !content.text().contains('\r') {
-                return false;
+/// Layout and identity configuration for an [`Editor`] instance.
+#[derive(Clone, Debug)]
+pub struct EditorConfig {
+    pub editor_key: String,
+    pub query_key: String,
+    pub scroll_viewport: Option<String>,
+    pub label: String,
+    pub placeholder: String,
+    pub max_width: Option<f32>,
+    pub padding: f32,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            editor_key: "editor".into(),
+            query_key: "query".into(),
+            scroll_viewport: Some("page".into()),
+            label: "Markdown source".into(),
+            placeholder: "Start writing…".into(),
+            max_width: Some(Theme::WIDTH),
+            padding: Theme::GUTTER,
+        }
+    }
+}
+
+/// Self-contained Markdown editor engine.
+///
+/// Owns committed text, selection, undo/redo history, Markdown parse cache,
+/// presentation mode, contextual concealment, formatting commands, and search state.
+pub struct Editor {
+    edit: TextEdit,
+    mode: Mode,
+    config: EditorConfig,
+    theme_override: Option<Theme>,
+    cache: ParseCache,
+    search: SearchState,
+    revision: u64,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl Editor {
+    /// Create a new editor initialized with UTF-8 Markdown `source` in Hybrid mode.
+    pub fn new(source: impl Into<String>) -> Self {
+        Self::with_config(source, EditorConfig::default())
+    }
+
+    /// Create a new editor with explicit configuration.
+    pub fn with_config(source: impl Into<String>, config: EditorConfig) -> Self {
+        let mut edit = TextEdit::new(source);
+        edit.set_caret(0);
+        Self {
+            edit,
+            mode: Mode::Hybrid,
+            config,
+            theme_override: None,
+            cache: ParseCache::default(),
+            search: SearchState::default(),
+            revision: 0,
+        }
+    }
+
+    /// Authoritative committed UTF-8 Markdown source.
+    pub fn source(&self) -> &str {
+        &self.edit.text
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.edit.text.is_empty()
+    }
+
+    /// Monotonically increasing counter incremented on committed content changes.
+    /// Presentation-only changes (mode, theme, search, caret movement) do not increment it.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Replace the document contents with explicit history semantics.
+    pub fn replace_document(&mut self, source: impl Into<String>, history: HistoryMode) {
+        match history {
+            HistoryMode::Reset => {
+                self.edit.replace_text(source);
+                self.edit.set_caret(0);
+                self.search.reset();
             }
-            access(state).insert(content.text());
+            HistoryMode::Record => {
+                self.edit.replace_text_recorded(source);
+                self.search.refresh(&self.edit.text);
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Current primary selection in committed UTF-8 source bytes.
+    pub fn selection(&self) -> Selection {
+        Selection {
+            anchor: self.edit.anchor,
+            focus: self.edit.focus,
+        }
+    }
+
+    /// Currently selected committed source slice.
+    pub fn selected_text(&self) -> &str {
+        self.edit.selected()
+    }
+
+    /// Collapse selection and move caret to `offset` (clamped to a UTF-8 char boundary).
+    pub fn set_caret(&mut self, offset: usize) {
+        let pos = self
+            .edit
+            .text
+            .floor_char_boundary(offset.min(self.edit.text.len()));
+        self.edit.set_caret(pos);
+    }
+
+    /// Set primary selection `(anchor, focus)` in committed UTF-8 source bytes.
+    pub fn set_selection(&mut self, anchor: usize, focus: usize) {
+        let a = self
+            .edit
+            .text
+            .floor_char_boundary(anchor.min(self.edit.text.len()));
+        let f = self
+            .edit
+            .text
+            .floor_char_boundary(focus.min(self.edit.text.len()));
+        self.edit.set_selection(a, f);
+    }
+
+    /// Insert `text` at the current selection as an undoable edit.
+    pub fn insert(&mut self, text: &str) {
+        if text.is_empty() && self.selection().is_collapsed() {
+            return;
+        }
+        self.edit.insert(text);
+        self.revision = self.revision.wrapping_add(1);
+        self.search.refresh(&self.edit.text);
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.edit.focused
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.edit.is_composing()
+    }
+
+    /// Undo the latest logical edit. Returns `true` if the source changed.
+    pub fn undo(&mut self) -> bool {
+        let before = self.edit.text.clone();
+        self.edit.undo();
+        if self.edit.text != before {
+            self.revision = self.revision.wrapping_add(1);
+            self.search.refresh(&self.edit.text);
             true
-        })
-        .return_inserts_newline(true)
-        .color(theme.ink)
-        .caret(theme.caret, theme.selection)
-        .spans(spans)
-        .line_fills(fills)
-}
+        } else {
+            false
+        }
+    }
 
-fn decorations(edit: &TextEdit, mode: Mode, t: Theme) -> (Vec<Span>, Vec<LineFill>) {
-    let doc = Document::parse(&edit.text);
-    from_doc(edit, mode, t, &doc)
-}
-fn from_doc(edit: &TextEdit, mode: Mode, t: Theme, doc: &Document) -> (Vec<Span>, Vec<LineFill>) {
-    let content_end = |e: &Element| {
-        e.range.start
-            + edit.text[e.range.clone()]
-                .trim_end_matches(['\r', '\n'])
-                .len()
-    };
-    let hybrid = mode == Mode::Hybrid;
-    let mut spans = Vec::with_capacity(doc.elements().len() + doc.syntax().len());
-    let mut fills = Vec::new();
-    for e in doc.elements() {
-        let start = e.range.start;
-        let end = content_end(e);
-        let span = Span::new(start, end);
-        spans.push(match e.kind {
-            // Rune follows input events, not arbitrary metric changes.
-            // Keep shaping identical when switching presentation.
-            Kind::Heading(level) => span.size(Theme::HEADING[level as usize - 1]).weight(700.),
-            Kind::Strong => span.bold(),
-            Kind::Emphasis => span.italic(),
-            Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
-            Kind::Link => span.color(t.accent),
-            Kind::TaskMarker { .. } | Kind::ThematicBreak => span.bold().color(t.accent),
-            Kind::InlineCode if hybrid => span.mono().color(t.code).bg(t.wash, 1.5),
-            Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode => {
-                if hybrid {
-                    fills.push(
-                        LineFill::new(start, end)
-                            .bg(t.wash)
-                            .radius(Theme::RADIUS)
-                            .outset(10., 3.),
-                    );
-                }
-                span.mono().color(t.code)
+    /// Redo the latest undone edit. Returns `true` if the source changed.
+    pub fn redo(&mut self) -> bool {
+        let before = self.edit.text.clone();
+        self.edit.redo();
+        if self.edit.text != before {
+            self.revision = self.revision.wrapping_add(1);
+            self.search.refresh(&self.edit.text);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.edit.history_len().0 > 0
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.edit.history_len().1 > 0
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Switch presentation mode without modifying document contents or history.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
+    /// Switch presentation mode and keep the caret visible inside the configured scroll viewport.
+    pub fn set_mode_and_follow(&mut self, mode: Mode, tx: &mut Tx) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.follow_caret(tx);
+        }
+    }
+
+    pub fn toggle_mode(&mut self) -> Mode {
+        self.mode = if self.mode == Mode::Source {
+            Mode::Hybrid
+        } else {
+            Mode::Source
+        };
+        self.mode
+    }
+
+    pub fn toggle_mode_and_follow(&mut self, tx: &mut Tx) -> Mode {
+        let next = self.toggle_mode();
+        self.follow_caret(tx);
+        next
+    }
+
+    pub fn config(&self) -> &EditorConfig {
+        &self.config
+    }
+
+    pub fn set_config(&mut self, config: EditorConfig) {
+        self.config = config;
+    }
+
+    pub fn set_theme(&mut self, theme: Option<Theme>) {
+        self.theme_override = theme;
+    }
+
+    pub fn theme(&self, system_dark: bool) -> Theme {
+        self.theme_override
+            .unwrap_or_else(|| Theme::new(system_dark))
+    }
+
+    /// Request focus on this editor field.
+    pub fn focus(&self, tx: &mut Tx) {
+        tx.focus(self.config.editor_key.clone(), false);
+    }
+
+    /// Execute a Markdown formatting command as a single logical undo step.
+    ///
+    /// Returns `true` if committed document bytes changed.
+    pub fn execute(&mut self, command: Command) -> bool {
+        if self.edit.is_composing() {
+            return false;
+        }
+        let change = self.cache.with_doc(&self.edit.text, |doc| {
+            runic_markdown::format::apply(doc, self.edit.anchor, self.edit.focus, command)
+        });
+        let Some(change) = change else {
+            return false;
+        };
+        if !change.modifies_text(&self.edit.text) {
+            self.set_selection(change.selection.0, change.selection.1);
+            return false;
+        }
+        let range = change.range;
+        let replacement = change.replacement;
+        let (anchor, focus) = change.selection;
+        self.edit.undo_group(|e| {
+            e.set_selection(range.start, range.end);
+            e.insert(&replacement);
+            e.set_selection(anchor, focus);
+        });
+        self.revision = self.revision.wrapping_add(1);
+        self.search.refresh(&self.edit.text);
+        true
+    }
+
+    /// Map a keyboard event to an editor formatting command.
+    pub fn shortcut_command(event: &KeyEvent) -> Option<Command> {
+        if event.mods.alt {
+            return None;
+        }
+        let shift = event.mods.shift;
+        match event.key {
+            Key::Command('b') if !shift => Some(Command::ToggleBold),
+            Key::Command('i') if !shift => Some(Command::ToggleItalic),
+            Key::Command('k') if !shift => Some(Command::InsertLink),
+            Key::Command('`') if !shift => Some(Command::ToggleInlineCode),
+            Key::Command(d @ '1'..='6') if !shift => Some(Command::SetHeading(d as u8 - b'0')),
+            Key::Command('x') if shift => Some(Command::ToggleTask),
+            _ => None,
+        }
+    }
+
+    /// Read-only access to the editor's search state.
+    pub fn search(&self) -> &SearchState {
+        &self.search
+    }
+
+    /// Open search (selecting any existing query) and focus the query input.
+    pub fn open_search(&mut self, tx: &mut Tx) {
+        self.search.open(&self.edit.text);
+        tx.focus_when_shown(self.config.query_key.clone(), false);
+    }
+
+    /// Close search, moving the editor caret to the active match if the query was focused.
+    pub fn close_search(&mut self, tx: &mut Tx) {
+        if let Some(hit) = self.search.close() {
+            self.set_caret(hit.start);
+            self.follow_caret(tx);
+        }
+        self.focus(tx);
+    }
+
+    pub fn set_search_query(&mut self, query: impl Into<String>) {
+        self.search.set_query(query, &self.edit.text);
+    }
+
+    pub fn set_search_case_sensitive(&mut self, sensitive: bool) {
+        self.search.set_case_sensitive(sensitive, &self.edit.text);
+    }
+
+    pub fn toggle_search_case(&mut self, tx: &mut Tx) {
+        self.search.toggle_case(&self.edit.text);
+        if self.search.is_query_focused() {
+            self.reveal_search_match(tx);
+        }
+    }
+
+    pub fn next_match(&mut self, tx: &mut Tx) {
+        self.step_search(false, tx);
+    }
+
+    pub fn prev_match(&mut self, tx: &mut Tx) {
+        self.step_search(true, tx);
+    }
+
+    fn step_search(&mut self, back: bool, tx: &mut Tx) {
+        if self.search.is_open() {
+            if self.search.step(back) {
+                self.reveal_search_match(tx);
             }
-            Kind::BlockQuote => {
-                if hybrid {
-                    fills.push(
-                        LineFill::new(start, end)
-                            .left_bar(2., t.accent)
-                            .outset_x(10.),
-                    );
-                }
-                span.italic().color(t.secondary)
+        } else {
+            self.open_search(tx);
+        }
+    }
+
+    /// Handle search-related keyboard shortcuts (`F3`, `Ctrl+G`, `Enter`/`Shift+Enter` and
+    /// `Alt+C` when the search query is focused, `Escape` when search is open).
+    pub fn handle_search_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.is_composing() || self.search.is_composing() {
+            return false;
+        }
+        let shift = event.mods.shift;
+        match &event.key {
+            Key::Command('g') | Key::Function(3) => {
+                self.step_search(shift, tx);
+                true
             }
-            Kind::Item | Kind::List { .. } | Kind::Paragraph => continue,
+            Key::Text(s)
+                if event.mods.alt
+                    && !event.mods.cmd
+                    && !event.mods.ctrl
+                    && s.eq_ignore_ascii_case("c")
+                    && self.search.is_query_focused() =>
+            {
+                self.toggle_search_case(tx);
+                true
+            }
+            Key::Enter if self.search.is_query_focused() => {
+                self.step_search(shift, tx);
+                true
+            }
+            Key::Escape if self.search.is_open() => {
+                self.close_search(tx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Inspect the cached parsed Markdown document for the current committed source.
+    pub fn with_document<R>(&self, f: impl FnOnce(&Document<'_>) -> R) -> R {
+        self.cache.with_doc(&self.edit.text, f)
+    }
+
+    /// Currently concealed source byte ranges under the active mode, selection, focus and search state.
+    pub fn concealed_ranges(&self) -> Vec<Range<usize>> {
+        let theme = self.theme(false);
+        self.cache.with_doc(&self.edit.text, |doc| {
+            presentation::build(&self.edit, self.mode, theme, doc, self.search.matches()).concealed
+        })
+    }
+
+    /// Source-to-visual [`DisplayMap`] for the current presentation state.
+    pub fn display_map(&self) -> DisplayMap {
+        let concealed = self.concealed_ranges();
+        presentation::display_map(&self.edit.text, &concealed)
+    }
+
+    /// Map a committed source UTF-8 byte offset to its visual display byte offset.
+    pub fn source_to_visual(&self, source_byte: usize) -> usize {
+        self.display_map().model_to_display(source_byte)
+    }
+
+    /// Map a visual display UTF-8 byte offset to its canonical source byte offset.
+    pub fn visual_to_source(&self, visual_byte: usize) -> usize {
+        self.display_map().display_to_model(visual_byte)
+    }
+
+    /// Scroll the configured viewport to keep the current search match visible.
+    pub fn reveal_search_match(&self, tx: &mut Tx) {
+        let Some(viewport) = self.config.scroll_viewport.clone() else {
+            return;
+        };
+        let key = self.match_highlight_key();
+        tx.read_highlights_after_layout_erased(viewport.clone(), [key], move |_, b, tx| {
+            if let (Some(rect), Some(hit)) = (b.viewport_rect, &b.highlights[0])
+                && (hit.top() < 0. || hit.bottom() > rect[3])
+            {
+                tx.scroll_to_instant(
+                    viewport,
+                    0.,
+                    (b.scroll_offset[1] + hit.top() - rect[3] * 0.35).max(0.),
+                );
+            }
         });
     }
-    let (lo, hi) = edit.range();
-    for marker in doc.syntax() {
-        let mut owner = &doc.elements()[marker.owner];
-        if matches!(owner.kind, Kind::TaskMarker { .. }) {
-            // Loose lists can wrap the marker in a paragraph.
-            while let Some(parent) = owner.parent {
-                owner = &doc.elements()[parent];
-                if owner.kind == Kind::Item {
-                    break;
+
+    /// Scroll the configured viewport to keep the editor caret visible after a layout change.
+    pub fn follow_caret(&self, tx: &mut Tx) {
+        let Some(viewport) = self.config.scroll_viewport.clone() else {
+            return;
+        };
+        let key = self.caret_highlight_key();
+        tx.read_highlights_after_layout_erased(viewport.clone(), [key], move |_, b, tx| {
+            let margin = Theme::BODY.line_px();
+            if let (Some(rect), Some(hit)) = (b.viewport_rect, &b.highlights[0])
+                && (hit.top() < margin || hit.bottom() > rect[3] - margin)
+            {
+                let target = if hit.top() < margin {
+                    b.scroll_offset[1] + hit.top() - margin
+                } else {
+                    b.scroll_offset[1] + hit.bottom() - rect[3] + margin
+                };
+                tx.scroll_to_instant(viewport, 0., target.max(0.));
+            }
+        });
+    }
+
+    fn match_highlight_key(&self) -> String {
+        format!("__runic_match_{}", self.config.editor_key)
+    }
+
+    fn caret_highlight_key(&self) -> String {
+        format!("__runic_caret_{}", self.config.editor_key)
+    }
+
+    /// Start building the Rune element for this editor.
+    pub fn view<'a, S: 'static>(
+        &'a self,
+        access: fn(&mut S) -> &mut Editor,
+        theme: Theme,
+    ) -> EditorView<'a, S> {
+        EditorView {
+            editor: self,
+            access,
+            theme,
+            on_change: None,
+        }
+    }
+
+    /// Build the Rune text input for this editor's search query.
+    pub fn search_input<S: 'static>(&self, access: fn(&mut S) -> &mut Editor, theme: Theme) -> El {
+        text_input(&self.search.query, Theme::LABEL)
+            .key(self.config.query_key.clone())
+            .label("Find in document")
+            .placeholder("Find in document", theme.secondary)
+            .single_line()
+            .grow(1.)
+            .min_w(0.)
+            .px(10.)
+            .py(6.)
+            .fill(theme.wash)
+            .radius(Theme::RADIUS)
+            .color(theme.ink)
+            .caret(theme.caret, theme.selection)
+            .on_edit(move |s: &mut S| &mut access(s).search.query)
+            .on_input_change(move |s: &mut S, tx| {
+                let ed = access(s);
+                ed.search.refresh(&ed.edit.text);
+                if ed.search.is_query_focused() {
+                    ed.reveal_search_match(tx);
+                }
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_focused_for_test(&mut self, focused: bool) {
+        self.edit.focused = focused;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cache_elements_ptr(&self) -> Option<*const Element> {
+        self.cache.elements_ptr()
+    }
+}
+
+/// Builder for rendering an [`Editor`] inside a Rune view.
+pub struct EditorView<'a, S: 'static> {
+    editor: &'a Editor,
+    access: fn(&mut S) -> &mut Editor,
+    theme: Theme,
+    on_change: Option<fn(&mut S, &mut Tx)>,
+}
+
+impl<'a, S: 'static> EditorView<'a, S> {
+    /// Register a callback invoked whenever committed document contents change
+    /// (typing, paste, undo/redo, or formatting commands).
+    pub fn on_change(mut self, f: fn(&mut S, &mut Tx)) -> Self {
+        self.on_change = Some(f);
+        self
+    }
+
+    /// Build the configured Rune [`El`] for the editor surface.
+    pub fn build(self) -> El {
+        let access = self.access;
+        let on_change = self.on_change;
+        let t = self.editor.theme_override.unwrap_or(self.theme);
+        let search_hits = self.editor.search.matches();
+        let pres = self.editor.cache.with_doc(&self.editor.edit.text, |doc| {
+            presentation::build(&self.editor.edit, self.editor.mode, t, doc, search_hits)
+        });
+
+        let mut field = text_input(&self.editor.edit, Theme::BODY)
+            .key(self.editor.config.editor_key.clone())
+            .label(self.editor.config.label.clone())
+            .w_full()
+            .grow(1.)
+            .padding(self.editor.config.padding)
+            .placeholder(self.editor.config.placeholder.clone(), t.secondary)
+            .on_edit(move |s: &mut S| &mut access(s).edit)
+            .on_input_paste(move |state: &mut S, content, _| {
+                // Rune's default paste sanitizes CRLF to LF. Raw insertion keeps
+                // clipboard bytes intact while still recording a Rune undo step
+                // and triggering on_input_change.
+                if !content.text().contains('\r') {
+                    return false;
+                }
+                access(state).edit.insert(content.text());
+                true
+            })
+            .on_input_key(move |state: &mut S, event, tx| {
+                let ed = access(state);
+                if ed.is_composing() {
+                    return false;
+                }
+                let Some(cmd) = Editor::shortcut_command(event) else {
+                    return false;
+                };
+                let changed = ed.execute(cmd);
+                if changed && let Some(cb) = on_change {
+                    cb(state, tx);
+                }
+                true
+            })
+            .on_input_change(move |state: &mut S, tx| {
+                let ed = access(state);
+                ed.revision = ed.revision.wrapping_add(1);
+                ed.search.refresh(&ed.edit.text);
+                if ed.search.is_query_focused() {
+                    ed.reveal_search_match(tx);
+                }
+                if let Some(cb) = on_change {
+                    cb(state, tx);
+                }
+            })
+            .return_inserts_newline(true)
+            .color(t.ink)
+            .caret(t.caret, t.selection)
+            .conceal(pres.concealed)
+            .spans(pres.spans)
+            .line_fills(pres.fills);
+
+        if let Some(max_w) = self.editor.config.max_width {
+            field = field.max_w(max_w);
+        }
+
+        let mut highlights = Vec::new();
+        if self.editor.search.is_open() {
+            let current = self.editor.search.current_index();
+            let match_key = self.editor.match_highlight_key();
+            for (i, r) in self.editor.search.matches().iter().enumerate() {
+                if Some(i) == current {
+                    highlights.push(
+                        TextHighlight::new(r.clone(), t.accent.alpha(0.42)).key(match_key.clone()),
+                    );
+                } else {
+                    highlights.push(TextHighlight::new(r.clone(), t.code.alpha(0.22)));
                 }
             }
         }
-        // A collapsed caret touches either edge. A selection needs
-        // actual overlap. Exclude trailing block newlines.
-        let start = owner.range.start;
-        let end = content_end(owner);
-        let active = edit.focused
-            && if lo == hi {
-                (start..=end).contains(&lo)
-            } else {
-                lo < end && hi > start
-            };
-        let color = if !hybrid || active {
-            t.accent
-        } else {
-            t.syntax
-        };
-        spans.push(Span::new(marker.range.start, marker.range.end).color(color));
-    }
-    (spans, fills)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn source_accents_every_marker_and_hybrid_tracks_block_scope() {
-        let mut e = TextEdit::new("> > one\n> > two\n\n~~~rs\nlet x = 1;\n~~~\n");
-        let t = Theme::new(true);
-        e.focused = true;
-        let colors = |e: &TextEdit, mode| {
-            let spans = decorations(e, mode, t).0;
-            let markers = Document::parse(&e.text).syntax().len();
-            spans[spans.len() - markers..]
-                .iter()
-                .map(|s| s.color.unwrap())
-                .collect::<Vec<_>>()
-        };
-        e.set_caret(e.text.find("two").unwrap());
-        assert_eq!(colors(&e, Mode::Source), vec![t.accent; 6]);
-        assert_eq!(
-            colors(&e, Mode::Hybrid),
-            [t.accent, t.accent, t.accent, t.accent, t.syntax, t.syntax]
-        );
-        e.set_caret(e.text.find("let").unwrap());
-        assert_eq!(
-            colors(&e, Mode::Hybrid),
-            [t.syntax, t.syntax, t.syntax, t.syntax, t.accent, t.accent]
-        );
-    }
-
-    #[test]
-    fn completing_and_moving_markup_refreshes_source_spans() {
-        let mut edit = TextEdit::new("é **x");
-        let t = Theme::new(false);
-        edit.set_caret(edit.text.len());
-        assert!(decorations(&edit, Mode::Hybrid, t).0.is_empty());
-        edit.insert("**");
-        edit.set_caret(0);
-        edit.insert("東京\r\n");
-        let start = "東京\r\né ".len();
-        assert_eq!(
-            decorations(&edit, Mode::Source, t).0[0],
-            Span::new(start, start + 5).bold()
-        );
-        let _field = editor(&edit, |state: &mut TextEdit| state);
-        assert_eq!(edit.range(), ("東京\r\n".len(), "東京\r\n".len()));
-    }
-
-    #[test]
-    fn reveal_tracks_nested_owners_edges_and_selections() {
-        let mut e = TextEdit::new("- [x] **a *b***\r\n\r\n# end");
-        let t = Theme::new(false);
-        let active = |e: &TextEdit| {
-            decorations(e, Mode::Hybrid, t)
-                .0
-                .into_iter()
-                .filter(|s| s.color == Some(t.accent) && s.weight.is_none())
-                .map(|s| s.start)
-                .collect::<Vec<_>>()
-        };
-        assert!(active(&e).is_empty());
-        e.focused = true;
-        e.set_caret(6);
-        assert_eq!(active(&e), [0, 2, 6, 13]);
-        e.set_caret(11);
-        assert_eq!(active(&e), [0, 2, 6, 13, 10, 12]);
-        e.set_caret(17);
-        assert!(active(&e).is_empty());
-        e.set_selection(e.text.len(), 12);
-        assert_eq!(active(&e), [0, 2, 6, 13, 10, 12, 19]);
-        e.set_selection(15, 19);
-        assert!(active(&e).is_empty());
+        if self.editor.edit.focused {
+            highlights.push(
+                TextHighlight::caret(self.editor.edit.focus, Color::TRANSPARENT)
+                    .key(self.editor.caret_highlight_key()),
+            );
+        }
+        if !highlights.is_empty() {
+            field = field.text_highlights(highlights);
+        }
+        field
     }
 }
 
 #[cfg(test)]
 #[path = "../../../scripts/workload.rs"]
 mod workload;
-#[test]
-#[ignore = "optimized workload study"]
-fn profile_workloads() {
-    use std::time::Instant;
-    for size in [10240, 102400, 1048576] {
-        let edit = TextEdit::new(workload::workload(size));
-        let start = Instant::now();
-        let doc = Document::parse(&edit.text);
-        let parse = start.elapsed();
-        let start = Instant::now();
-        let spans = from_doc(&edit, Mode::Hybrid, Theme::new(false), &doc);
-        let build = start.elapsed();
-        let cache = ParseCache::default();
-        std::hint::black_box(cache.decorations(&edit, Mode::Hybrid, Theme::new(false)));
-        let start = Instant::now();
-        for _ in 0..5 {
-            std::hint::black_box(cache.decorations(&edit, Mode::Hybrid, Theme::new(false)));
-        }
-        eprintln!(
-            "{} bytes {} spans parse {parse:?} build {build:?} repeat {:?}",
-            edit.text.len(),
-            spans.0.len(),
-            start.elapsed() / 5
-        );
-    }
-}
 
-#[test]
-fn reuse_requires_exact_text_and_rebuilds_active_markers() {
-    let cache = ParseCache::default();
-    let mut edit = TextEdit::new("**a**");
-    edit.focused = true;
-    let check = |e: &TextEdit| {
-        let t = Theme::new(false);
-        let spans = cache.decorations(e, Mode::Hybrid, t).0;
-        assert_eq!(spans, decorations(e, Mode::Hybrid, t).0);
-        assert_eq!(cache.0.borrow().as_ref().unwrap().source(), e.text);
-    };
-    check(&edit);
-    let first = cache.0.borrow().as_ref().unwrap().elements().as_ptr();
-    edit.set_selection(1, 4);
-    check(&edit);
-    assert_eq!(
-        first,
-        cache.0.borrow().as_ref().unwrap().elements().as_ptr()
-    );
-    edit.text.replace_range(.., "abcde");
-    check(&edit);
-    edit = TextEdit::new("*日*");
-    check(&edit);
-    edit.insert("**");
-    check(&edit);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Mods, Runtime};
+
+    #[test]
+    fn independent_editors_do_not_share_state() {
+        let mut a = Editor::new("hello **world**");
+        let mut b = Editor::new("# Title\n\n- [ ] task");
+
+        a.set_selection(0, 5);
+        assert!(a.execute(Command::ToggleBold));
+        assert_eq!(a.source(), "**hello** **world**");
+        assert_eq!(b.source(), "# Title\n\n- [ ] task");
+        assert_eq!(a.revision(), 1);
+        assert_eq!(b.revision(), 0);
+
+        a.set_search_query("hello");
+        assert_eq!(a.search().matches().len(), 1);
+        assert!(b.search().matches().is_empty());
+
+        b.set_caret(b.source().find("task").unwrap());
+        assert!(b.execute(Command::ToggleTask));
+        assert_eq!(b.source(), "# Title\n\n- [x] task");
+
+        assert!(a.undo());
+        assert_eq!(a.source(), "hello **world**");
+        assert_eq!(b.source(), "# Title\n\n- [x] task");
+    }
+
+    #[test]
+    fn replace_document_respects_history_mode() {
+        let mut ed = Editor::new("first");
+        ed.replace_document("second", HistoryMode::Reset);
+        assert_eq!(ed.source(), "second");
+        assert!(!ed.can_undo());
+
+        ed.replace_document("third", HistoryMode::Record);
+        assert_eq!(ed.source(), "third");
+        assert!(ed.can_undo());
+        assert!(ed.undo());
+        assert_eq!(ed.source(), "second");
+        assert!(ed.redo());
+        assert_eq!(ed.source(), "third");
+    }
+
+    #[test]
+    fn contextual_concealment_hides_inactive_and_reveals_active() {
+        let mut ed = Editor::new(
+            "# Heading\n\nSee **café** and *日* and `code` and [link](url).\n\n> quote\n\n```rs\nlet x = 1;\n```\n",
+        );
+        assert_eq!(ed.mode(), Mode::Hybrid);
+        // Unfocused: all concealable markers are concealed.
+        let concealed = ed.concealed_ranges();
+        let texts: Vec<_> = concealed.iter().map(|r| &ed.source()[r.clone()]).collect();
+        assert!(texts.contains(&"# "), "{texts:?}");
+        assert!(texts.contains(&"**"), "{texts:?}");
+        assert!(texts.contains(&"*"), "{texts:?}");
+        assert!(texts.contains(&"`"), "{texts:?}");
+        assert!(texts.contains(&"["), "{texts:?}");
+        assert!(texts.contains(&"](url)"), "{texts:?}");
+        assert!(texts.contains(&"> "), "{texts:?}");
+        assert!(texts.contains(&"```rs\n"), "{texts:?}");
+        assert!(texts.contains(&"\n```"), "{texts:?}");
+
+        // Source mode conceals nothing.
+        ed.set_mode(Mode::Source);
+        assert!(ed.concealed_ranges().is_empty());
+
+        // Hybrid focused inside **café** reveals only **café**.
+        ed.set_mode(Mode::Hybrid);
+        ed.set_focused_for_test(true);
+        let cafe = ed.source().find("café").unwrap();
+        ed.set_caret(cafe);
+        let active_concealed: Vec<_> = ed
+            .concealed_ranges()
+            .iter()
+            .map(|r| &ed.source()[r.clone()])
+            .collect();
+        assert!(!active_concealed.contains(&"**"), "{active_concealed:?}");
+        assert!(active_concealed.contains(&"# "), "{active_concealed:?}");
+        assert!(active_concealed.contains(&"*"), "{active_concealed:?}");
+
+        // Source-to-visual mapping reflects concealed bytes.
+        let vis_cafe = ed.source_to_visual(cafe);
+        assert!(vis_cafe < cafe);
+        assert_eq!(ed.visual_to_source(vis_cafe), cafe);
+    }
+
+    #[test]
+    fn search_reveals_overlapping_concealed_syntax() {
+        let mut ed = Editor::new("See **café**.");
+        assert_eq!(ed.concealed_ranges().len(), 2);
+        ed.set_search_query("**");
+        assert_eq!(ed.search().matches().len(), 2);
+        // Both ** markers are overlapped by search matches, so they reveal.
+        assert!(ed.concealed_ranges().is_empty());
+    }
+
+    #[test]
+    fn parse_cache_reuses_exact_text_and_invalidates_on_edit() {
+        let mut ed = Editor::new("**a**");
+        ed.set_focused_for_test(true);
+        let _ = ed.concealed_ranges();
+        let first = ed.cache_elements_ptr().unwrap();
+        ed.set_selection(1, 4);
+        let _ = ed.concealed_ranges();
+        assert_eq!(first, ed.cache_elements_ptr().unwrap());
+        ed.insert("b");
+        let _ = ed.concealed_ranges();
+        assert_eq!(ed.source(), "*b*");
+    }
+
+    #[test]
+    fn formatting_shortcuts_fire_only_when_focused_and_notify_host() {
+        struct Host {
+            editor: Editor,
+            changes: usize,
+        }
+        let mut rt = Runtime::new(
+            Host {
+                editor: Editor::new("hello"),
+                changes: 0,
+            },
+            |h, cx| {
+                let t = Theme::new(cx.system_dark());
+                h.editor
+                    .view(|s: &mut Host| &mut s.editor, t)
+                    .on_change(|s, _| s.changes += 1)
+                    .build()
+            },
+            (500., 300.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+
+        // Unfocused Ctrl+B does nothing.
+        rt.key(KeyEvent {
+            key: Key::Command('b'),
+            mods: Mods::CMD | Mods::CTRL,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "hello");
+        assert_eq!(rt.state.changes, 0);
+
+        // Focus editor, select "hello", press Ctrl+B.
+        rt.update(|s, tx| {
+            s.editor.focus(tx);
+            s.editor.set_selection(0, 5);
+        });
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Command('b'),
+            mods: Mods::CMD | Mods::CTRL,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "**hello**");
+        assert_eq!(rt.state.changes, 1);
+
+        // Undo reverts in a single logical step.
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: Mods::CMD | Mods::CTRL,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "hello");
+        assert_eq!(rt.state.changes, 2);
+    }
+
+    #[test]
+    #[ignore = "optimized workload study"]
+    fn profile_workloads() {
+        use std::time::Instant;
+        for size in [10240, 102400, 1048576] {
+            let source = super::workload::workload(size);
+            let ed = Editor::new(source);
+            let start = Instant::now();
+            let doc = Document::parse(ed.source());
+            let parse = start.elapsed();
+            let start = Instant::now();
+            let pres = presentation::build(&ed.edit, Mode::Hybrid, Theme::new(false), &doc, &[]);
+            let build = start.elapsed();
+            std::hint::black_box(ed.concealed_ranges());
+            let start = Instant::now();
+            for _ in 0..5 {
+                std::hint::black_box(ed.cache.with_doc(ed.source(), |d| {
+                    presentation::build(&ed.edit, Mode::Hybrid, Theme::new(false), d, &[])
+                }));
+            }
+            eprintln!(
+                "{} bytes {} spans {} concealed parse {parse:?} build {build:?} repeat {:?}",
+                ed.source().len(),
+                pres.spans.len(),
+                pres.concealed.len(),
+                start.elapsed() / 5
+            );
+        }
+    }
 }

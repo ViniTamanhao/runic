@@ -1,0 +1,313 @@
+//! Markdown presentation, parse caching, and contextual concealment for Rune.
+use crate::{Mode, Theme};
+use rune::{DisplayMap, LineFill, Span, TextEdit};
+use runic_markdown::{Document, Element, Kind};
+use std::{cell::RefCell, ops::Range};
+
+/// One immutable parsed Markdown snapshot per editor. Reuse depends on exact
+/// committed UTF-8 bytes, including when the host replaces the document.
+#[derive(Default)]
+pub(crate) struct ParseCache(RefCell<Option<Document<'static>>>);
+
+impl ParseCache {
+    pub(crate) fn with_doc<R>(&self, source: &str, f: impl FnOnce(&Document<'_>) -> R) -> R {
+        let mut entry = self.0.borrow_mut();
+        if entry.as_ref().is_none_or(|d| d.source() != source) {
+            // Release old vectors before allocating the next full parse.
+            *entry = None;
+            *entry = Some(Document::parse(source).into_owned());
+        }
+        f(entry.as_ref().unwrap())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn elements_ptr(&self) -> Option<*const Element> {
+        self.0.borrow().as_ref().map(|d| d.elements().as_ptr())
+    }
+}
+
+pub(crate) struct Presentation {
+    pub spans: Vec<Span>,
+    pub fills: Vec<LineFill>,
+    pub concealed: Vec<Range<usize>>,
+}
+
+pub(crate) fn build(
+    edit: &TextEdit,
+    mode: Mode,
+    t: Theme,
+    doc: &Document<'_>,
+    search_hits: &[Range<usize>],
+) -> Presentation {
+    let source = doc.source();
+    let content_end =
+        |e: &Element| e.range.start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
+    let hybrid = mode == Mode::Hybrid;
+    let mut spans = Vec::with_capacity(doc.elements().len() + doc.syntax().len());
+    let mut fills = Vec::new();
+    let mut concealed = Vec::new();
+
+    for e in doc.elements() {
+        let start = e.range.start;
+        let end = content_end(e);
+        let span = Span::new(start, end);
+        spans.push(match e.kind {
+            Kind::Heading(level) => span.size(Theme::HEADING[level as usize - 1]).weight(700.),
+            Kind::Strong => span.bold(),
+            Kind::Emphasis => span.italic(),
+            Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
+            Kind::Link => span.color(t.accent),
+            Kind::TaskMarker { .. } | Kind::ThematicBreak => span.bold().color(t.accent),
+            Kind::InlineCode if hybrid => span.mono().color(t.code).bg(t.wash, 1.5),
+            Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode => {
+                if hybrid {
+                    fills.push(
+                        LineFill::new(start, end)
+                            .bg(t.wash)
+                            .radius(Theme::RADIUS)
+                            .outset(10., 3.),
+                    );
+                }
+                span.mono().color(t.code)
+            }
+            Kind::BlockQuote => {
+                if hybrid {
+                    fills.push(
+                        LineFill::new(start, end)
+                            .left_bar(2., t.accent)
+                            .outset_x(10.),
+                    );
+                }
+                span.italic().color(t.secondary)
+            }
+            Kind::Item | Kind::List { .. } | Kind::Paragraph => continue,
+        });
+    }
+
+    let (lo, hi) = edit.range();
+    let elements = doc.elements();
+    let syntax = doc.syntax();
+
+    // Precompute per-owner activation: selection/caret touch OR search match overlapping a concealable marker.
+    let mut active_owners = vec![false; elements.len()];
+    if hybrid {
+        for (idx, e) in elements.iter().enumerate() {
+            let start = e.range.start;
+            let end = content_end(e);
+            let touched = edit.focused
+                && if lo == hi {
+                    (start..=end).contains(&lo)
+                } else {
+                    lo < end && hi > start
+                };
+            if touched {
+                active_owners[idx] = true;
+            }
+        }
+    }
+
+    // Pre-index first and second syntax marker indices per owner in O(N) so
+    // Link and FencedCode concealment checks are O(1) instead of O(N).
+    const NONE_IDX: u32 = u32::MAX;
+    let mut owner_markers: Vec<(u32, u32)> = vec![(NONE_IDX, NONE_IDX); elements.len()];
+    for (si, m) in syntax.iter().enumerate() {
+        let slot = &mut owner_markers[m.owner];
+        if slot.0 == NONE_IDX {
+            slot.0 = si as u32;
+        } else if slot.1 == NONE_IDX {
+            slot.1 = si as u32;
+        }
+    }
+
+    // Compute concealable ranges per marker in O(N), and if any search hit overlaps a
+    // concealable marker of an owner, mark that owner active so search results stay visible.
+    let mut marker_conceal: Vec<Option<Range<usize>>> = Vec::with_capacity(syntax.len());
+    for marker in syntax {
+        let conceal_range = if hybrid {
+            concealable_range(
+                source,
+                elements,
+                syntax,
+                owner_markers[marker.owner],
+                marker.owner,
+                &marker.range,
+            )
+        } else {
+            None
+        };
+        if let Some(r) = &conceal_range
+            && !search_hits.is_empty()
+            && !active_owners[marker.owner]
+            && search_hits
+                .iter()
+                .any(|hit| hit.start < r.end && hit.end > r.start)
+        {
+            active_owners[marker.owner] = true;
+        }
+        marker_conceal.push(conceal_range);
+    }
+
+    for (marker, conceal_range) in syntax.iter().zip(marker_conceal) {
+        let mut owner_idx = marker.owner;
+        if matches!(elements[owner_idx].kind, Kind::TaskMarker { .. }) {
+            // Loose lists can wrap the task marker in a paragraph.
+            while let Some(parent) = elements[owner_idx].parent {
+                owner_idx = parent;
+                if elements[owner_idx].kind == Kind::Item {
+                    break;
+                }
+            }
+        }
+        let active = active_owners[owner_idx];
+        if !hybrid || active {
+            spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
+        } else if let Some(r) = conceal_range {
+            concealed.push(r);
+        } else {
+            spans.push(Span::new(marker.range.start, marker.range.end).color(t.syntax));
+        }
+    }
+
+    Presentation {
+        spans,
+        fills,
+        concealed,
+    }
+}
+
+/// Compute the byte range to conceal for an inactive syntax marker in Hybrid mode.
+/// Returns `None` for constructs that should remain visible (lists, tasks, rules,
+/// empty headings/links, or unclosed/empty fenced code blocks).
+fn concealable_range(
+    source: &str,
+    elements: &[Element],
+    syntax: &[runic_markdown::Syntax],
+    owner_pair: (u32, u32),
+    owner_idx: usize,
+    marker: &Range<usize>,
+) -> Option<Range<usize>> {
+    let owner = &elements[owner_idx];
+    let owner_raw = source[owner.range.clone()].trim_end_matches(['\r', '\n']);
+    let owner_end = owner.range.start + owner_raw.len();
+
+    match owner.kind {
+        Kind::Strong | Kind::Emphasis | Kind::InlineCode => Some(marker.clone()),
+        Kind::Heading(_) => {
+            let text = &source[marker.clone()];
+            if text.starts_with('#') {
+                if marker.start == owner.range.start {
+                    // Opening ATX hashes: include one separating space/tab if heading has visible text.
+                    let after = marker.end;
+                    let with_sep = match source.as_bytes().get(after) {
+                        Some(b' ' | b'\t') => after + 1,
+                        _ => after,
+                    };
+                    if with_sep < owner_end {
+                        Some(marker.start..with_sep)
+                    } else {
+                        None
+                    }
+                } else {
+                    // Closing ATX hashes: include preceding spaces/tabs.
+                    let mut s = marker.start;
+                    while s > owner.range.start && matches!(source.as_bytes()[s - 1], b' ' | b'\t')
+                    {
+                        s -= 1;
+                    }
+                    Some(s..marker.end)
+                }
+            } else {
+                // Setext underline: include the preceding newline so the underline line collapses.
+                let mut s = marker.start;
+                while s > owner.range.start && matches!(source.as_bytes()[s - 1], b' ' | b'\t') {
+                    s -= 1;
+                }
+                if s > owner.range.start && source.as_bytes()[s - 1] == b'\n' {
+                    s -= 1;
+                    if s > owner.range.start && source.as_bytes()[s - 1] == b'\r' {
+                        s -= 1;
+                    }
+                    Some(s..marker.end)
+                } else {
+                    Some(marker.clone())
+                }
+            }
+        }
+        Kind::Link => {
+            if owner_raw.starts_with('<') && owner_raw.ends_with('>') {
+                (owner_raw.len() > 2).then(|| marker.clone())
+            } else if owner_raw.starts_with('[') {
+                // Only conceal when the link label is non-empty so `[](url)` never vanishes.
+                let second_idx = owner_pair.1;
+                if second_idx == u32::MAX {
+                    return None;
+                }
+                let suffix = &syntax[second_idx as usize];
+                (suffix.range.start > owner.range.start + 1).then(|| marker.clone())
+            } else {
+                None
+            }
+        }
+        Kind::FencedCode => {
+            // Only conceal fenced code markers when both opening and closing fences exist
+            // and there is non-empty body content between them.
+            if owner_pair.0 == u32::MAX || owner_pair.1 == u32::MAX {
+                return None;
+            }
+            let open = &syntax[owner_pair.0 as usize];
+            let close = &syntax[owner_pair.1 as usize];
+            let open_nl = source[open.range.end..owner_end].find('\n')?;
+            let open_line_end = open.range.end + open_nl + 1;
+            let mut close_line_start = close.range.start;
+            while close_line_start > open_line_end
+                && matches!(source.as_bytes()[close_line_start - 1], b' ' | b'\t' | b'>')
+            {
+                close_line_start -= 1;
+            }
+            if close_line_start <= open_line_end {
+                return None;
+            }
+            // Include the newline immediately before the closing fence line.
+            let mut close_conceal_start = close_line_start;
+            if close_conceal_start > open_line_end
+                && source.as_bytes()[close_conceal_start - 1] == b'\n'
+            {
+                close_conceal_start -= 1;
+                if close_conceal_start > open_line_end
+                    && source.as_bytes()[close_conceal_start - 1] == b'\r'
+                {
+                    close_conceal_start -= 1;
+                }
+            }
+            if close_conceal_start <= open_line_end {
+                return None;
+            }
+            if marker.start == open.range.start {
+                Some(open.range.start..open_line_end)
+            } else if marker.start == close.range.start {
+                Some(close_conceal_start..owner_end)
+            } else {
+                None
+            }
+        }
+        Kind::BlockQuote => {
+            // Conceal `>` plus at most one following space (never a newline).
+            let end = if source.as_bytes().get(marker.end) == Some(&b' ') {
+                marker.end + 1
+            } else {
+                marker.end
+            };
+            Some(marker.start..end)
+        }
+        Kind::Item
+        | Kind::TaskMarker { .. }
+        | Kind::ThematicBreak
+        | Kind::Paragraph
+        | Kind::List { .. }
+        | Kind::IndentedCode => None,
+    }
+}
+
+pub(crate) fn display_map(source: &str, concealed: &[Range<usize>]) -> DisplayMap {
+    DisplayMap::from_concealed(source, concealed)
+}

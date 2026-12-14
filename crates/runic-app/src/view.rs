@@ -1,5 +1,5 @@
 use super::{Action, App};
-use rune::{Curve, Cx, El, TextHighlight, Tx, col, row, text, text_input};
+use rune::{Curve, Cx, El, Tx, col, row, text};
 use runic_edit::{Mode, Theme};
 
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
@@ -65,18 +65,23 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .child(button("save-as", "Save As", false, |s, tx| {
             s.pick(true, tx)
         }))
-        .child(button("find", "Find", state.find.is_some(), App::search))
+        .child(button(
+            "find",
+            "Find",
+            state.editor.search().is_open(),
+            App::search,
+        ))
         .child(button(
             "hybrid",
             "Hybrid",
-            state.mode == Mode::Hybrid,
-            |s, _| s.mode = Mode::Hybrid,
+            state.editor.mode() == Mode::Hybrid,
+            |s, tx| s.editor.set_mode_and_follow(Mode::Hybrid, tx),
         ))
         .child(button(
             "source",
             "Source",
-            state.mode == Mode::Source,
-            |s, _| s.mode = Mode::Source,
+            state.editor.mode() == Mode::Source,
+            |s, tx| s.editor.set_mode_and_follow(Mode::Source, tx),
         ));
     header = header.child(button(
         "theme",
@@ -93,60 +98,36 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(t.paper)
-        .on_mount(|_: &mut App, tx| tx.focus("editor", false))
+        .on_mount(|s: &mut App, tx| s.editor.focus(tx))
         .on_key_preview(App::key)
         .child(header);
-    let mut field = state
-        .cache
-        .editor(&state.edit, |s: &mut App| &mut s.edit, state.mode, t)
-        .key("editor")
-        .label("Markdown source")
-        .w_full()
-        .max_w(Theme::WIDTH)
-        .grow(1.)
-        .padding(Theme::GUTTER)
-        .placeholder("Start writing…", t.secondary)
-        .on_input_change(App::changed);
-    if let Some(f) = &state.find {
-        let total = f.hits.len();
-        let count = if total == 0 { 0 } else { f.index + 1 };
+    if state.editor.search().is_open() {
+        let search = state.editor.search();
+        let total = search.matches().len();
+        let count = search.current_index().map_or(0, |i| i + 1);
         root = root.child(
             bar()
-                .child(
-                    text_input(&f.query, Theme::LABEL)
-                        .key("query")
-                        .label("Find in document")
-                        .placeholder("Find in document", t.secondary)
-                        .single_line()
-                        .grow(1.)
-                        .min_w(0.)
-                        .px(10.)
-                        .py(6.)
-                        .fill(t.wash)
-                        .radius(Theme::RADIUS)
-                        .color(t.ink)
-                        .caret(t.caret, t.selection)
-                        .on_edit(|s: &mut App| &mut s.find.as_mut().unwrap().query)
-                        .on_input_change(App::refresh),
-                )
+                .child(state.editor.search_input(|s: &mut App| &mut s.editor, t))
                 .child(
                     text(format!("{count} / {total}"))
                         .px(8.)
                         .font(Theme::LABEL)
                         .color(t.secondary),
                 )
-                .child(button("case", "Match case", f.sensitive, App::case))
-                .child(button("prev", "Previous", false, |s, tx| s.step(true, tx)))
-                .child(button("next", "Next", false, |s, tx| s.step(false, tx)))
+                .child(button(
+                    "case",
+                    "Match case",
+                    search.case_sensitive(),
+                    |s, tx| s.editor.toggle_search_case(tx),
+                ))
+                .child(button("prev", "Previous", false, |s, tx| {
+                    s.editor.prev_match(tx)
+                }))
+                .child(button("next", "Next", false, |s, tx| {
+                    s.editor.next_match(tx)
+                }))
                 .child(button("close", "Close", false, App::escape)),
         );
-        field = field.text_highlights(f.hits.iter().enumerate().map(|(i, r)| {
-            if i == f.index {
-                TextHighlight::new(r.clone(), t.accent.alpha(0.42)).key("current")
-            } else {
-                TextHighlight::new(r.clone(), t.code.alpha(0.22))
-            }
-        }));
     }
     if let Some(action) = &state.pending {
         let message = match action {
@@ -197,6 +178,11 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .child(button("forget", "Discard", false, App::forget)),
         );
     }
+    let field = state
+        .editor
+        .view(|s: &mut App| &mut s.editor, t)
+        .on_change(App::changed)
+        .build();
     root.child(
         col()
             .key("page")

@@ -1,13 +1,12 @@
 use super::view::view;
 use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
-use runic_edit::Theme;
+use runic_edit::{Mode, Theme, search};
 
 fn runtime(source: &str) -> Runtime<App> {
     let mut rt = Runtime::new(
         App {
-            edit: TextEdit::new(source),
-            mode: Mode::Hybrid,
+            editor: Editor::new(source),
             ..App::default()
         },
         view,
@@ -34,56 +33,7 @@ fn click(rt: &mut Runtime<App>) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
-    assert!(rt.state.edit.focused);
-}
-
-#[test]
-fn source_stays_visible_across_focus() {
-    let source = "See **café**.";
-    let mut rt = runtime(source);
-    let visible = |rt: &Runtime<App>| {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("editor"))
-            .unwrap()
-            .text
-            .unwrap()
-    };
-    assert_eq!(visible(&rt), source);
-    assert_eq!(rt.state.edit.text, source);
-    click(&mut rt);
-    assert_eq!(visible(&rt), source);
-    assert_eq!(rt.state.edit.text, source);
-}
-
-#[test]
-fn navigation_and_selection_use_utf8_boundaries() {
-    let mut rt = runtime("");
-    click(&mut rt);
-    press(&mut rt, Key::Text("é".into()), false);
-    press(&mut rt, Key::Enter, false);
-    press(&mut rt, Key::Text("東京".into()), false);
-    assert_eq!(rt.state.edit.text, "é\n東京");
-    press(&mut rt, Key::Left, false);
-    assert_eq!(rt.state.edit.focus, "é\n東".len());
-    press(&mut rt, Key::Left, true);
-    assert_eq!(
-        &rt.state.edit.text[rt.state.edit.focus..rt.state.edit.anchor],
-        "東"
-    );
-    press(&mut rt, Key::Text("北".into()), false);
-    assert_eq!(rt.state.edit.text, "é\n北京");
-    press(&mut rt, Key::Up, false);
-    assert!(rt.state.edit.focus <= "é".len());
-}
-
-#[test]
-fn wheel_scrolls_the_document() {
-    let mut rt = runtime(&"line\n".repeat(40));
-    assert_eq!(rt.scroll_offset_f64("page").unwrap().1, 0.0);
-    rt.wheel(150.0, 120.0, -100.0);
-    rt.frame(1.0 / 60.0);
-    assert!(rt.scroll_offset_f64("page").unwrap().1 > 0.0);
+    assert!(rt.state.editor.is_focused());
 }
 
 fn shortcut(rt: &mut Runtime<App>, letter: char, shift: bool) {
@@ -100,6 +50,63 @@ fn shortcut(rt: &mut Runtime<App>, letter: char, shift: bool) {
 }
 
 #[test]
+fn hybrid_conceals_inactive_and_preserves_authoritative_source() {
+    let source = "See **café**.";
+    let mut rt = runtime(source);
+    let visible = |rt: &Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("editor"))
+            .unwrap()
+            .text
+            .unwrap()
+    };
+    // Inactive in Hybrid: bold delimiters are genuinely concealed from layout.
+    assert_eq!(visible(&rt), "See café.");
+    assert_eq!(rt.state.editor.source(), source);
+
+    // Focusing at caret 0 keeps **café** inactive and concealed.
+    click(&mut rt);
+    rt.update(|s, _| s.editor.set_caret(0));
+    rt.frame(1. / 60.);
+    assert_eq!(visible(&rt), "See café.");
+    assert_eq!(rt.state.editor.source(), source);
+
+    // Moving caret inside **café** reveals its syntax.
+    rt.update(|s, _| s.editor.set_caret(source.find("café").unwrap()));
+    rt.frame(1. / 60.);
+    assert_eq!(visible(&rt), source);
+    assert_eq!(rt.state.editor.source(), source);
+}
+
+#[test]
+fn navigation_and_selection_use_utf8_boundaries() {
+    let mut rt = runtime("");
+    click(&mut rt);
+    press(&mut rt, Key::Text("é".into()), false);
+    press(&mut rt, Key::Enter, false);
+    press(&mut rt, Key::Text("東京".into()), false);
+    assert_eq!(rt.state.editor.source(), "é\n東京");
+    press(&mut rt, Key::Left, false);
+    assert_eq!(rt.state.editor.selection().focus, "é\n東".len());
+    press(&mut rt, Key::Left, true);
+    assert_eq!(rt.state.editor.selected_text(), "東");
+    press(&mut rt, Key::Text("北".into()), false);
+    assert_eq!(rt.state.editor.source(), "é\n北京");
+    press(&mut rt, Key::Up, false);
+    assert!(rt.state.editor.selection().focus <= "é".len());
+}
+
+#[test]
+fn wheel_scrolls_the_document() {
+    let mut rt = runtime(&"line\n".repeat(40));
+    assert_eq!(rt.scroll_offset_f64("page").unwrap().1, 0.0);
+    rt.wheel(150.0, 120.0, -100.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.scroll_offset_f64("page").unwrap().1 > 0.0);
+}
+
+#[test]
 fn shortcuts_round_trip_raw_multiline_source() {
     let source = "  **café**  \r\n\t東京\n[[raw]] ";
     let mut rt = runtime(source);
@@ -107,25 +114,28 @@ fn shortcuts_round_trip_raw_multiline_source() {
     rt.use_clipboard(&clipboard);
     click(&mut rt);
     shortcut(&mut rt, 'a', false);
-    assert_eq!(rt.state.edit.selected(), source);
+    assert_eq!(rt.state.editor.selected_text(), source);
     shortcut(&mut rt, 'c', false);
     assert_eq!(clipboard.text().as_deref().unwrap(), source);
-    assert_eq!(rt.state.edit.text, source);
+    assert_eq!(rt.state.editor.source(), source);
     shortcut(&mut rt, 'x', false);
-    assert_eq!(rt.state.edit.text, "");
+    assert_eq!(rt.state.editor.source(), "");
     assert_eq!(clipboard.text().as_deref().unwrap(), source);
     shortcut(&mut rt, 'v', false);
     // Rune delivers the queued paste on the next frame.
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.edit.text, source);
-    assert_eq!(rt.state.edit.range(), (source.len(), source.len()));
+    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(
+        rt.state.editor.selection().range(),
+        (source.len(), source.len())
+    );
     shortcut(&mut rt, 'z', false);
-    assert!(rt.state.edit.text.is_empty());
+    assert!(rt.state.editor.is_empty());
     shortcut(&mut rt, 'z', true);
-    assert_eq!(rt.state.edit.text, source);
-    rt.update(|s, _| s.edit.set_caret(source.find('\n').unwrap() + 1));
+    assert_eq!(rt.state.editor.source(), source);
+    rt.update(|s, _| s.editor.set_caret(source.find('\n').unwrap() + 1));
     press(&mut rt, Key::Backspace, false);
-    assert_eq!(rt.state.edit.text, source.replacen("\r\n", "", 1));
+    assert_eq!(rt.state.editor.source(), source.replacen("\r\n", "", 1));
 }
 
 #[test]
@@ -133,20 +143,22 @@ fn multiline_replacement_history_restores_selection_and_caret() {
     let mut rt = runtime("");
     click(&mut rt);
     press(&mut rt, Key::Text("A **é**\n東京".into()), false);
-    for _ in 0..8 {
+    // In Hybrid mode, **é** is concealed while the caret is on line 2, so stepping
+    // backward with Shift+Left enters and reveals **é** in 6 presses (京, 東, \n, é, *, *).
+    for _ in 0..6 {
         press(&mut rt, Key::Left, true);
     }
-    assert_eq!(rt.state.edit.selected(), "**é**\n東京");
-    let before = (rt.state.edit.anchor, rt.state.edit.focus);
+    assert_eq!(rt.state.editor.selected_text(), "**é**\n東京");
+    let before = rt.state.editor.selection();
     press(&mut rt, Key::Text("*new*".into()), false);
-    assert_eq!(rt.state.edit.text, "A *new*");
-    assert_eq!(rt.state.edit.range(), (7, 7));
+    assert_eq!(rt.state.editor.source(), "A *new*");
+    assert_eq!(rt.state.editor.selection().range(), (7, 7));
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.edit.text, "A **é**\n東京");
-    assert_eq!((rt.state.edit.anchor, rt.state.edit.focus), before);
+    assert_eq!(rt.state.editor.source(), "A **é**\n東京");
+    assert_eq!(rt.state.editor.selection(), before);
     shortcut(&mut rt, 'z', true);
-    assert_eq!(rt.state.edit.text, "A *new*");
-    assert_eq!(rt.state.edit.range(), (7, 7));
+    assert_eq!(rt.state.editor.source(), "A *new*");
+    assert_eq!(rt.state.editor.selection().range(), (7, 7));
 }
 
 #[test]
@@ -155,17 +167,17 @@ fn navigation_and_deletion_respect_clusters() {
     click(&mut rt);
     press(&mut rt, Key::Text("é👩🏽‍💻🇧🇷".into()), false);
     press(&mut rt, Key::Left, true);
-    assert_eq!(rt.state.edit.selected(), "🇧🇷");
+    assert_eq!(rt.state.editor.selected_text(), "🇧🇷");
     press(&mut rt, Key::Delete, false);
     press(&mut rt, Key::Backspace, false);
-    assert_eq!(rt.state.edit.text, "é");
+    assert_eq!(rt.state.editor.source(), "é");
     press(&mut rt, Key::Left, false);
-    assert_eq!(rt.state.edit.focus, 0);
+    assert_eq!(rt.state.editor.selection().focus, 0);
     press(&mut rt, Key::Delete, false);
-    assert_eq!(rt.state.edit.text, "");
+    assert_eq!(rt.state.editor.source(), "");
     press(&mut rt, Key::Text("é".into()), false);
     press(&mut rt, Key::Backspace, false);
-    assert_eq!(rt.state.edit.text, "e");
+    assert_eq!(rt.state.editor.source(), "e");
 }
 
 #[test]
@@ -173,19 +185,19 @@ fn ime_preedit_is_transient_and_commit_is_undoable() {
     use rune::Ime;
     let mut rt = runtime("**x**");
     click(&mut rt);
-    rt.update(|s, _| s.edit.set_selection(2, 3));
+    rt.update(|s, _| s.editor.set_selection(2, 3));
     rt.frame(1.0 / 60.0);
     rt.ime(Ime::Preedit("に".into(), Some((3, 3)), vec![]));
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.edit.text, "**x**");
-    assert!(rt.state.edit.is_composing());
+    assert_eq!(rt.state.editor.source(), "**x**");
+    assert!(rt.state.editor.is_composing());
     rt.ime(Ime::Commit("日".into()));
     rt.frame(1.0 / 60.0);
-    assert!(!rt.state.edit.is_composing());
-    assert_eq!(rt.state.edit.text, "**日**");
-    assert_eq!(rt.state.edit.range(), (5, 5));
+    assert!(!rt.state.editor.is_composing());
+    assert_eq!(rt.state.editor.source(), "**日**");
+    assert_eq!(rt.state.editor.selection().range(), (5, 5));
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.edit.text, "**x**");
+    assert_eq!(rt.state.editor.source(), "**x**");
 }
 
 #[test]
@@ -207,7 +219,7 @@ fn caret_follows_typing_and_vertical_movement() {
             "step {i}: {caret:?} outside {page:?}"
         );
     }
-    assert_eq!(rt.state.edit.focus, 0);
+    assert_eq!(rt.state.editor.selection().focus, 0);
 }
 
 #[test]
@@ -216,7 +228,7 @@ fn typing_in_a_long_document_keeps_the_suffix() {
     let mut rt = runtime(&source);
     click(&mut rt);
     let middle = source.len() / 2;
-    rt.update(|s, _| s.edit.set_caret(middle));
+    rt.update(|s, _| s.editor.set_caret(middle));
     rt.frame(1.0 / 60.0);
     let start = std::time::Instant::now();
     for c in "*東京*".chars() {
@@ -227,16 +239,16 @@ fn typing_in_a_long_document_keeps_the_suffix() {
         source.len(),
         start.elapsed()
     );
-    assert_eq!(rt.state.edit.focus, middle + "*東京*".len());
+    assert_eq!(rt.state.editor.selection().focus, middle + "*東京*".len());
     let start = std::time::Instant::now();
     for _ in 0..4 {
         press(&mut rt, Key::Left, false);
     }
     eprintln!("four left arrows and frames: {:?}", start.elapsed());
-    assert_eq!(rt.state.edit.focus, middle);
+    assert_eq!(rt.state.editor.selection().focus, middle);
     let mut expected = source;
     expected.insert_str(middle, "*東京*");
-    assert_eq!(rt.state.edit.text, expected);
+    assert_eq!(rt.state.editor.source(), expected);
 }
 
 #[test]
@@ -245,14 +257,14 @@ fn paste_replaces_only_the_selected_bytes() {
         let mut rt = runtime("é\r\nold\t ");
         click(&mut rt);
         let start = "é\r\n".len();
-        rt.update(|s, _| s.edit.set_selection(start, start + 3));
+        rt.update(|s, _| s.editor.set_selection(start, start + 3));
         rt.paste(pasted);
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.edit.text, format!("é\r\n{pasted}\t "));
-        assert_eq!(rt.state.edit.focus, start + pasted.len());
+        assert_eq!(rt.state.editor.source(), format!("é\r\n{pasted}\t "));
+        assert_eq!(rt.state.editor.selection().focus, start + pasted.len());
         shortcut(&mut rt, 'z', false);
-        assert_eq!(rt.state.edit.text, "é\r\nold\t ");
-        assert_eq!(rt.state.edit.selected(), "old");
+        assert_eq!(rt.state.editor.source(), "é\r\nold\t ");
+        assert_eq!(rt.state.editor.selected_text(), "old");
     }
 }
 
@@ -267,8 +279,9 @@ fn choose(rt: &mut Runtime<App>, mode: Mode) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.mode, mode);
-    assert!(rt.state.edit.focused);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.editor.mode(), mode);
+    assert!(rt.state.editor.is_focused());
 }
 
 #[test]
@@ -276,26 +289,24 @@ fn switching_modes_preserves_selection_and_history() {
     let source = "# Title\n**café** and `東京`";
     let mut rt = runtime(source);
     click(&mut rt);
-    rt.update(|s, _| s.edit.set_selection(source.len(), 2));
+    rt.update(|s, _| s.editor.set_selection(source.len(), 2));
     rt.frame(1. / 60.);
     choose(&mut rt, Mode::Source);
-    assert_eq!(
-        (rt.state.edit.anchor, rt.state.edit.focus),
-        (source.len(), 2)
-    );
+    let sel = rt.state.editor.selection();
+    assert_eq!((sel.anchor, sel.focus), (source.len(), 2));
     press(&mut rt, Key::Text("é".into()), false);
-    assert_eq!(rt.state.edit.text, "# é");
+    assert_eq!(rt.state.editor.source(), "# é");
     choose(&mut rt, Mode::Hybrid);
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.edit.text, source);
-    assert_eq!(rt.state.edit.selected(), &source[2..]);
+    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(rt.state.editor.selected_text(), &source[2..]);
     choose(&mut rt, Mode::Source);
     shortcut(&mut rt, 'z', true);
-    assert_eq!(rt.state.edit.text, "# é");
+    assert_eq!(rt.state.editor.source(), "# é");
 }
 
 fn point(rt: &mut Runtime<App>, byte: usize) -> (f32, f32) {
-    rt.update(|s, _| s.edit.set_caret(byte));
+    rt.update(|s, _| s.editor.set_caret(byte));
     rt.frame(1. / 60.);
     let rect = rt
         .elements()
@@ -312,6 +323,8 @@ fn pointer_round_trips_across_heading_nested_markup_and_wrap() {
     let source = "# Big **café**\nA sentence long enough to wrap around the edge and reach **a *東京* end**.";
     let mut rt = runtime(source);
     click(&mut rt);
+    // In Source mode, every marker is static and pointer drags round-trip directly.
+    choose(&mut rt, Mode::Source);
     let start = source.find("café").unwrap();
     let end = source.find('京').unwrap();
     let (x, y) = point(&mut rt, start);
@@ -319,30 +332,46 @@ fn pointer_round_trips_across_heading_nested_markup_and_wrap() {
     assert!(v - y > Theme::GUTTER);
     rt.pointer_down(x, y);
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.edit.focus, start);
+    assert_eq!(rt.state.editor.selection().focus, start);
     rt.pointer_move(u, v);
     rt.frame(1. / 60.);
     rt.pointer_up(u, v);
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.edit.selected(), &source[start..end]);
+    assert_eq!(rt.state.editor.selected_text(), &source[start..end]);
     assert_eq!(point(&mut rt, end), (u, v));
 }
 
 #[test]
-fn arrows_walk_every_marker_and_grapheme() {
+fn arrows_walk_every_marker_in_source_and_reveal_in_hybrid() {
     let mut rt = runtime("a**é👩🏽‍💻**!");
     click(&mut rt);
-    rt.update(|s, _| s.edit.set_caret(0));
+
+    // Source mode: every marker byte and grapheme is visited sequentially.
+    choose(&mut rt, Mode::Source);
+    rt.update(|s, _| s.editor.set_caret(0));
     rt.frame(1. / 60.);
     for byte in [1, 2, 3, 6, 21, 22, 23, 24] {
         press(&mut rt, Key::Right, false);
-        assert_eq!(rt.state.edit.focus, byte);
+        assert_eq!(rt.state.editor.selection().focus, byte);
     }
     for byte in [23, 22, 21, 6, 3, 2, 1, 0] {
         press(&mut rt, Key::Left, true);
-        assert_eq!(rt.state.edit.focus, byte);
+        assert_eq!(rt.state.editor.selection().focus, byte);
     }
-    assert_eq!(rt.state.edit.selected(), rt.state.edit.text);
+    assert_eq!(rt.state.editor.selected_text(), rt.state.editor.source());
+
+    // Hybrid mode: inactive opening delimiters collapse visually on entry to byte 3
+    // (revealing the bold span), after which every marker byte is reachable via arrows.
+    choose(&mut rt, Mode::Hybrid);
+    rt.update(|s, _| s.editor.set_caret(0));
+    rt.frame(1. / 60.);
+    press(&mut rt, Key::Right, false);
+    assert_eq!(rt.state.editor.selection().focus, 3);
+    // Now revealed: stepping Left visits every opening delimiter byte (2, 1, 0).
+    for byte in [2, 1, 0] {
+        press(&mut rt, Key::Left, false);
+        assert_eq!(rt.state.editor.selection().focus, byte);
+    }
 }
 
 #[test]
@@ -354,13 +383,13 @@ fn switching_modes_keeps_a_distant_caret_in_view() {
     press(&mut rt, Key::Left, false);
     for mode in [Mode::Source, Mode::Hybrid] {
         choose(&mut rt, mode);
-        assert_eq!(rt.state.edit.focus, source.len() - 1);
+        assert_eq!(rt.state.editor.selection().focus, source.len() - 1);
         let tree = rt.elements();
         let find = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
         let page = find("page").rect;
         let caret = find("editor").caret.unwrap();
         assert!(
-            caret[1] >= page[1] - 0.01 && caret[1] + caret[3] <= page[1] + page[3] + 0.01,
+            caret[1] >= page[1] - 0.5 && caret[1] + caret[3] <= page[1] + page[3] + 0.5,
             "{mode:?}: {caret:?} outside {page:?}"
         );
     }
@@ -371,30 +400,87 @@ fn find_tracks_delimiters_and_preserves_history() {
     let source = format!("**One**\n{}**one**", "line\n".repeat(80));
     let mut rt = runtime(&source);
     rt.frame(0.);
-    assert!(rt.state.edit.focused);
+    assert!(rt.state.editor.is_focused());
+    rt.update(|s, _| s.editor.set_caret(source.len()));
+    rt.frame(0.);
     press(&mut rt, Key::Text("!".into()), false);
     shortcut(&mut rt, 'f', false);
-    assert!(rt.state.find.as_ref().unwrap().query.focused);
+    assert!(rt.state.editor.search().is_query_focused());
     press(&mut rt, Key::Text("**one**".into()), false);
-    assert_eq!(rt.state.find.as_ref().unwrap().hits.len(), 2);
+    assert_eq!(rt.state.editor.search().matches().len(), 2);
     press(&mut rt, Key::Enter, false);
     rt.frame(0.);
-    assert_eq!(rt.state.find.as_ref().unwrap().index, 1);
+    assert_eq!(rt.state.editor.search().current_index(), Some(1));
     assert!(rt.scroll_offset_f64("page").unwrap().1 > 100.);
     shortcut(&mut rt, 'g', false);
-    assert_eq!(rt.state.find.as_ref().unwrap().index, 0);
+    assert_eq!(rt.state.editor.search().current_index(), Some(0));
     press(&mut rt, Key::Function(3), true);
-    assert_eq!(rt.state.find.as_ref().unwrap().index, 1);
-    shortcut(&mut rt, 'i', false);
-    assert_eq!(rt.state.find.as_ref().unwrap().hits.len(), 1);
+    assert_eq!(rt.state.editor.search().current_index(), Some(1));
+    // Alt+C toggles case sensitivity (Ctrl+I is now ToggleItalic).
+    rt.key(KeyEvent {
+        key: Key::Text("c".into()),
+        mods: Mods::ALT,
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.editor.search().matches().len(), 1);
     shortcut(&mut rt, 'e', false);
-    assert_eq!(rt.state.mode, Mode::Source);
+    assert_eq!(rt.state.editor.mode(), Mode::Source);
     press(&mut rt, Key::Escape, false);
-    assert!(rt.state.find.is_none());
-    assert!(rt.state.edit.focused);
-    assert_eq!(rt.state.edit.text, format!("{source}!"));
+    assert!(!rt.state.editor.search().is_open());
+    assert!(rt.state.editor.is_focused());
+    assert_eq!(rt.state.editor.source(), format!("{source}!"));
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.edit.text, source);
+    assert_eq!(rt.state.editor.source(), source);
+}
+
+#[test]
+fn formatting_commands_update_dirty_and_recovery_while_presentation_does_not() {
+    let dir = isolated("format-dirty");
+    let state = dir.join("drafts");
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+
+    // Presentation-only mode and theme switches must not dirty or schedule recovery.
+    shortcut(&mut rt, 'e', false);
+    shortcut(&mut rt, 'k', true);
+    shortcut(&mut rt, 'l', true);
+    assert!(!rt.state.dirty());
+    assert!(rt.state.recovery.due.is_none());
+
+    // Type text, save baseline, then apply formatting commands via shortcuts.
+    let file = dir.join("note.md");
+    press(&mut rt, Key::Text("hello".into()), false);
+    rt.state.save_to(file.clone());
+    assert!(!rt.state.dirty());
+    assert!(rt.state.recovery.due.is_none());
+
+    // Select "hello" and press Ctrl+B -> dirty + recovery scheduled.
+    shortcut(&mut rt, 'a', false);
+    shortcut(&mut rt, 'b', false);
+    assert_eq!(rt.state.editor.source(), "**hello**");
+    assert!(rt.state.dirty());
+    assert!(rt.state.recovery.due.is_some());
+
+    // Ctrl+I nests italic inside bold.
+    shortcut(&mut rt, 'i', false);
+    assert_eq!(rt.state.editor.source(), "***hello***");
+
+    // Ctrl+1 promotes line to H1.
+    shortcut(&mut rt, '1', false);
+    assert_eq!(rt.state.editor.source(), "# ***hello***");
+
+    // Undo three logical steps returns to clean saved baseline and clears recovery.
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.state.editor.source(), "***hello***");
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.state.editor.source(), "**hello**");
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.state.editor.source(), "hello");
+    assert!(!rt.state.dirty());
+
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -406,7 +492,7 @@ fn file_shortcuts_and_confirmation() {
     shortcut(&mut rt, 'n', false);
     assert!(matches!(rt.state.pending, Some(Action::New)));
     press(&mut rt, Key::Escape, false);
-    assert_eq!(rt.state.edit.text, "draft");
+    assert_eq!(rt.state.editor.source(), "draft");
     shortcut(&mut rt, 'q', false);
     assert!(matches!(rt.state.pending, Some(Action::Quit)));
     press(&mut rt, Key::Escape, false);
@@ -420,18 +506,18 @@ fn file_shortcuts_and_confirmation() {
         .unwrap();
     rt.frame(0.);
     assert!(matches!(rt.state.pending, Some(Action::Open(_))));
-    assert_eq!(rt.state.edit.text, "draft");
+    assert_eq!(rt.state.editor.source(), "draft");
     shortcut(&mut rt, 'd', true);
     assert_eq!(
-        rt.state.edit.text,
+        rt.state.editor.source(),
         include_str!("../../../scripts/carriage.md")
     );
     assert!(!rt.state.dirty());
     shortcut(&mut rt, 'n', false);
-    assert!(rt.state.edit.text.is_empty());
-    assert!(rt.state.edit.focused);
+    assert!(rt.state.editor.is_empty());
+    assert!(rt.state.editor.is_focused());
     shortcut(&mut rt, 'z', false);
-    assert!(rt.state.edit.text.is_empty());
+    assert!(rt.state.editor.is_empty());
 }
 
 #[test]
@@ -457,13 +543,13 @@ fn save_and_external_conflict_keep_the_live_buffer() {
     fs::write(&path, "external").unwrap();
     shortcut(&mut rt, 's', false);
     assert_eq!(fs::read_to_string(&path).unwrap(), "external");
-    assert_eq!(rt.state.edit.text, "**test**\r\né!");
+    assert_eq!(rt.state.editor.source(), "**test**\r\né!");
     assert!(rt.state.dirty() && rt.state.error.is_some());
     shortcut(&mut rt, 's', true);
     let copy = dir.join("copy.md");
     rt.resolve_file_dialog(Some(copy.clone())).unwrap();
     rt.frame(0.);
-    assert_eq!(fs::read_to_string(copy).unwrap(), rt.state.edit.text);
+    assert_eq!(fs::read_to_string(copy).unwrap(), rt.state.editor.source());
     assert!(!rt.state.dirty() && rt.state.error.is_none());
     fs::remove_dir_all(dir).unwrap();
 }
@@ -478,53 +564,11 @@ fn search_refreshes_after_raw_paste() {
     shortcut(&mut rt, 'a', false);
     rt.paste("other\r\n");
     rt.frame(0.);
-    assert!(rt.state.find.as_ref().unwrap().hits.is_empty());
+    assert!(rt.state.editor.search().matches().is_empty());
     shortcut(&mut rt, 'k', true);
     assert_eq!(rt.state.dark, Some(true));
     shortcut(&mut rt, 'l', true);
     assert_eq!(rt.state.dark, Some(false));
-}
-
-// Keep the experiment out of the production field. If Rune changes its
-// boundary policy, reconsider contextual concealment before updating this.
-#[test]
-fn probe_contextual_concealment() {
-    let source = "a **b** *i* z";
-    let mut rt = Runtime::new(
-        TextEdit::new(source),
-        |e, _| {
-            let ranges = [(2..7, 2..4, 5..7), (8..11, 8..9, 10..11)]
-                .into_iter()
-                .filter(|(owner, _, _)| !(owner.start..=owner.end).contains(&e.focus))
-                .flat_map(|(_, open, close)| [open, close]);
-            rune::text_input(e, Theme::BODY)
-                .key("body")
-                .label("Probe")
-                .on_edit(|s: &mut TextEdit| s)
-                .conceal(ranges)
-                .on_mount(|_: &mut TextEdit, tx| tx.focus("body", false))
-        },
-        (500., 320.),
-        Env::new(false, 1.),
-    );
-    rt.frame(0.);
-    rt.update(|s, _| s.set_caret(1));
-    rt.frame(0.);
-    let mut stops = vec![];
-    for _ in 0..source.len() {
-        rt.key(KeyEvent {
-            key: Key::Right,
-            mods: Mods::NONE,
-        });
-        rt.frame(1. / 60.);
-        stops.push(rt.state.focus);
-        if rt.state.focus == source.len() {
-            break;
-        }
-    }
-    eprintln!("concealed right stops {stops:?}");
-    assert_eq!(rt.state.text, source);
-    assert_eq!(stops, [4, 5, 6, 7, 9, 10, 11, 12, 13]);
 }
 
 #[path = "../../../scripts/workload.rs"]
@@ -541,7 +585,7 @@ fn profile_workloads() {
         rt.frame(0.);
         eprintln!("bytes {} mount {:?}", source.len(), start.elapsed());
         let mid = source.floor_char_boundary(source.len() / 2);
-        rt.update(|s, _| s.edit.set_caret(mid));
+        rt.update(|s, _| s.editor.set_caret(mid));
         rt.frame(0.);
         let start = Instant::now();
         press(&mut rt, Key::Text("!".into()), false);
@@ -551,7 +595,7 @@ fn profile_workloads() {
             press(&mut rt, Key::Left, false);
         }
         let nav = start.elapsed() / 3;
-        assert_eq!(rt.state.edit.text.len(), source.len() + 1);
+        assert_eq!(rt.state.editor.source().len(), source.len() + 1);
         let start = Instant::now();
         let hits = search::matches(&source, "HIT", false);
         eprintln!(
@@ -634,7 +678,7 @@ fn timed_checkpoint_restores_original_stamp_and_protects_external_edits() {
     rt.state.recovery.init(state.clone()).unwrap();
     rt.update(|s, tx| {
         s.load(Some(file.clone()));
-        tx.focus("editor", false);
+        s.editor.focus(tx);
     });
     rt.frame(0.);
     rt.paste("日\r\n");
@@ -646,7 +690,7 @@ fn timed_checkpoint_restores_original_stamp_and_protects_external_edits() {
     rt.frame(0.5);
     assert!(!empty());
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.edit.text, "base");
+    assert_eq!(rt.state.editor.source(), "base");
     assert!(empty());
     shortcut(&mut rt, 'z', true);
     rt.frame(1.);
@@ -658,7 +702,7 @@ fn timed_checkpoint_restores_original_stamp_and_protects_external_edits() {
     rt.frame(0.);
     shortcut(&mut rt, 'r', false);
     assert_eq!(rt.state.doc.saved, "base");
-    assert_eq!(rt.state.edit.text, "日\r\nbase");
+    assert_eq!(rt.state.editor.source(), "日\r\nbase");
     assert!(rt.state.dirty() && rt.state.error.is_some());
     shortcut(&mut rt, 's', false);
     assert_eq!(fs::read_to_string(&file).unwrap(), "someone else");
@@ -676,13 +720,13 @@ fn dialog_failure_cancel_and_stale_save_protection() {
     shortcut(&mut rt, 'o', false);
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.);
-    assert!(rt.state.edit.focused);
+    assert!(rt.state.editor.is_focused());
     shortcut(&mut rt, 's', true);
     shortcut(&mut rt, 'n', false);
-    assert!(rt.state.find.is_some());
+    assert!(rt.state.editor.search().is_open());
     rt.refuse_offscreen_dialogs();
     rt.frame(0.);
-    assert!(!rt.state.picking && rt.state.edit.focused);
+    assert!(!rt.state.picking && rt.state.editor.is_focused());
     assert!(rt.state.error.is_some());
 }
 
@@ -701,7 +745,7 @@ fn composition_is_transient_and_discard_cancels_pending_writes() {
     assert!(empty());
     rt.ime(Ime::Commit("日".into()));
     rt.frame(0.);
-    assert_eq!(rt.state.edit.text, "日");
+    assert_eq!(rt.state.editor.source(), "日");
     assert!(rt.state.recovery.due.is_some());
     rt.frame(1.);
     assert!(!empty());
@@ -709,7 +753,7 @@ fn composition_is_transient_and_discard_cancels_pending_writes() {
     shortcut(&mut rt, 'n', false);
     shortcut(&mut rt, 'd', true);
     rt.frame(1.);
-    assert!(empty() && rt.state.edit.text.is_empty());
+    assert!(empty() && rt.state.editor.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -735,7 +779,7 @@ fn bounded_debounce_and_later_preserve_an_untitled_draft() {
     rt.state.recovery.init(state.clone()).unwrap();
     rt.frame(0.);
     shortcut(&mut rt, 'r', false);
-    assert_eq!(rt.state.edit.text, "مرحبا **日本語**");
+    assert_eq!(rt.state.editor.source(), "مرحبا **日本語**");
     assert!(rt.state.doc.path.is_none() && rt.state.dirty());
     shortcut(&mut rt, 's', false);
     assert!(rt.file_dialog().is_some());

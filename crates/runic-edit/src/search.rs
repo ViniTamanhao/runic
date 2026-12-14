@@ -1,6 +1,117 @@
-//! Literal, non-overlapping matches in committed UTF-8 source coordinates.
+//! Literal, non-overlapping search in committed UTF-8 source coordinates.
+use rune::TextEdit;
 use std::ops::Range;
 use unicase::UniCase;
+
+/// Encapsulated per-editor search state with independent query history.
+#[derive(Default)]
+pub struct SearchState {
+    open: bool,
+    pub(crate) query: TextEdit,
+    sensitive: bool,
+    hits: Vec<Range<usize>>,
+    index: usize,
+}
+
+impl SearchState {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query.text
+    }
+
+    pub fn is_query_focused(&self) -> bool {
+        self.open && self.query.focused
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.open && self.query.is_composing()
+    }
+
+    pub fn case_sensitive(&self) -> bool {
+        self.sensitive
+    }
+
+    pub fn matches(&self) -> &[Range<usize>] {
+        &self.hits
+    }
+
+    pub fn current_index(&self) -> Option<usize> {
+        (!self.hits.is_empty()).then_some(self.index)
+    }
+
+    pub fn current_match(&self) -> Option<Range<usize>> {
+        self.hits.get(self.index).cloned()
+    }
+
+    pub(crate) fn open(&mut self, source: &str) {
+        self.open = true;
+        self.query.set_selection(0, self.query.text.len());
+        self.refresh(source);
+    }
+
+    pub(crate) fn close(&mut self) -> Option<Range<usize>> {
+        if !self.open {
+            return None;
+        }
+        let focused = self.query.focused;
+        let current = focused.then(|| self.current_match()).flatten();
+        self.open = false;
+        self.query.focused = false;
+        current
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.open = false;
+        self.query = TextEdit::default();
+        self.sensitive = false;
+        self.hits.clear();
+        self.index = 0;
+    }
+
+    pub(crate) fn set_query(&mut self, query: impl Into<String>, source: &str) {
+        self.open = true;
+        self.query.replace_text(query);
+        self.refresh(source);
+    }
+
+    pub(crate) fn set_case_sensitive(&mut self, sensitive: bool, source: &str) {
+        if self.sensitive != sensitive {
+            self.sensitive = sensitive;
+            if self.open {
+                self.refresh(source);
+            }
+        }
+    }
+
+    pub(crate) fn toggle_case(&mut self, source: &str) {
+        self.sensitive = !self.sensitive;
+        if self.open {
+            self.refresh(source);
+        }
+    }
+
+    pub(crate) fn refresh(&mut self, source: &str) {
+        if !self.open {
+            self.hits.clear();
+            self.index = 0;
+            return;
+        }
+        self.hits = matches(source, &self.query.text, self.sensitive);
+        self.index = 0;
+    }
+
+    pub(crate) fn step(&mut self, back: bool) -> bool {
+        let n = self.hits.len();
+        if n == 0 {
+            return false;
+        }
+        self.index = (self.index + if back { n - 1 } else { 1 }) % n;
+        true
+    }
+}
 
 /// Full Unicode case folding can change length. Only accept matches whose
 /// endpoints correspond to boundaries in the original string.

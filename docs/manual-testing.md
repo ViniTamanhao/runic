@@ -1,8 +1,8 @@
 # Desktop smoke test
 
-This is a human checklist. No boxes below were verified by physical input for v0.1.1. Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Save expected and actual results and minimal steps for any failure. Use disposable files only.
+This is a human checklist. Physical-input items below were not verified by human hands for v0.1.2 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
-Run `mise run build`. In a fresh shell prepare two instances with the same private state root.
+Run `mise run build`. In a fresh shell prepare two instances with the same private state root:
 
 ```sh
 export XDG_STATE_HOME="$(mktemp -d)"
@@ -13,15 +13,11 @@ target/debug/runic &
 second=$!
 ```
 
-- [ ] Type with physical keys, select backwards with Shift+arrows and drag across wrapped emphasis. Toggle Ctrl+E. Verify the same selection, visible caret and undo/redo. Repeat light, dark, reduced motion and high DPI.
-- [ ] Navigate every command using the README shortcuts. Check visible focus, Tab order, accessible names and result counts with a screen reader. Record any unreachable controls.
-- [ ] Copy marked text to another editor, paste multiline Unicode and CRLF back, and undo. Compare source bytes. Record clipboard-provider newline changes separately.
-- [ ] With a real IME, start Japanese preedit over a selection, cancel, then commit and undo. Verify shortcuts do not interrupt composition. Check Arabic and Hebrew mixed with Latin, digits, emoji and missing-font fallback. Watch caret and selection direction.
-- [ ] Use real Open and Save As portal dialogs. Cancel from Find and verify typing returns to the editor. Try a new name and an existing destination. Confirm no accidental overwrite. Test unavailable backend in a disposable session. Check dismissal and retry.
-- [ ] Search for ** and a distant Unicode match. Check wrapping, highlight contrast and scrolling. Close Find and type at the current hit.
-- [ ] Try the window-manager close control and Ctrl+Q with dirty text. Cancel each and check history, then discard on a disposable draft. Verify a clean close needs no consent.
-- [ ] Start fresh instances if needed. Edit a named and untitled draft concurrently. Wait for two hidden .draft files under runic/recovery. Check modes with `ls -la`. Verify a third instance offers neither active record.
-- [ ] Confirm the recorded process IDs still belong to the disposable editors before killing one with SIGKILL. Keep the other alive. Modify the named file externally. Relaunch in the same shell. Try Later, relaunch, Recover and Save. Verify external contents survive, Save As works and only the recovered draft disappears. Repeat for Untitled and Discard.
-- [ ] Test a read-only file, symlink and hard link. Check originals after refusal. Keep any reported displaced copy until compared with the installed file. Exit all test instances before removing the private fixture.
+- [ ] **Contextual concealment & reveal**: In Hybrid mode, verify inactive `# `, `**`, `*`, `` ` ``, `[`/`](url)`, `> ` and fenced code markers take zero visual space. Move caret into each construct via arrows and mouse click; confirm delimiters reveal in teal and every byte is editable. Toggle `Ctrl+E` to Source and back; confirm selection, caret visibility and undo history survive.
+- [ ] **Formatting shortcuts**: Test `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `` Ctrl+` ``, `Ctrl+1`–`Ctrl+6` and `Ctrl+Shift+X` on selections, collapsed carets, nested formatting, multiline selections and inside code blocks (no-op). Confirm each command undoes in one `Ctrl+Z` step and marks the document dirty.
+- [ ] **Find & `Alt+C`**: Press `Ctrl+F`, search for `**` and a distant Unicode match. Verify concealed delimiters overlapped by matches reveal and highlight cleanly. Toggle Match case with `Alt+C` (confirm `Ctrl+I` no longer conflicts). Close Find with `Esc` and verify caret lands at the active match.
+- [ ] **Standalone embedding example**: Run `mise run example`. Verify Hybrid/Source switching, formatting buttons and shortcuts, Find (`Ctrl+F` / `Alt+C`), and live revision/byte status updates without `runic-app`.
+- [ ] **Clipboard & IME**: Copy concealed Markdown to another editor, paste multiline Unicode and CRLF back, and undo; compare raw source bytes. With a real IME, start Japanese preedit over a selection, press `Ctrl+B` (must not corrupt composition), commit and undo.
+- [ ] **Dialogs, recovery & file safety**: Exercise real Open and Save As portals, unavailable portal dismissal, dirty Quit cancel/discard, SIGKILL crash recovery (`Recover`, `Later`, `Discard`), external modification conflict protection, read-only files, symlinks and hard links.
 
-Automated coverage lives in the Rust tests, scripts/smoke.py and scripts/native.py. [Rune findings](rune.md) distinguish application decisions from framework behavior.
+Automated coverage lives in the 57 workspace Rust tests, `scripts/smoke.py` and `scripts/native.py`.

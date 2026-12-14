@@ -1,0 +1,371 @@
+//! Integration tests exercising `runic-edit` strictly through its public API
+//! without depending on `runic-app`.
+use rune::{AppSpec, Cx, El, Env, Ime, Key, KeyEvent, Mods, Runtime, col, row, text};
+use runic_edit::{Command, Editor, EditorConfig, HistoryMode, Mode, Theme};
+
+struct SingleHost {
+    editor: Editor,
+    changes: usize,
+}
+
+fn single_view(h: &SingleHost, cx: &mut Cx<SingleHost>) -> El {
+    let t = Theme::new(cx.system_dark());
+    let mut root = col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(t.paper)
+        .on_key_preview(|s: &mut SingleHost, ev, tx| s.editor.handle_search_key(ev, tx));
+    if h.editor.search().is_open() {
+        root = root.child(
+            row()
+                .w_full()
+                .child(h.editor.search_input(|s: &mut SingleHost| &mut s.editor, t)),
+        );
+    }
+    root.child(
+        col()
+            .key("page")
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .scroll(Default::default())
+            .child(
+                h.editor
+                    .view(|s: &mut SingleHost| &mut s.editor, t)
+                    .on_change(|s, _| s.changes += 1)
+                    .build(),
+            ),
+    )
+}
+
+fn mount(source: &str) -> Runtime<SingleHost> {
+    let mut rt = Runtime::new(
+        SingleHost {
+            editor: Editor::new(source),
+            changes: 0,
+        },
+        single_view,
+        (560., 360.),
+        Env::new(false, 1.),
+    );
+    rt.frame(0.);
+    rt
+}
+
+fn press(rt: &mut Runtime<SingleHost>, key: Key, shift: bool) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods {
+            shift,
+            ..Mods::NONE
+        },
+    });
+    rt.frame(1. / 60.);
+}
+
+fn cmd(rt: &mut Runtime<SingleHost>, ch: char, shift: bool) {
+    rt.key(KeyEvent {
+        key: Key::Command(ch),
+        mods: Mods {
+            cmd: true,
+            ctrl: true,
+            shift,
+            ..Mods::NONE
+        },
+    });
+    rt.frame(1. / 60.);
+}
+
+fn visible_text(rt: &Runtime<SingleHost>, key: &str) -> String {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap()
+        .text
+        .unwrap()
+}
+
+fn caret_rect(rt: &Runtime<SingleHost>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap()
+        .caret
+        .unwrap()
+}
+
+#[test]
+fn inactive_delimiters_have_zero_visual_advance_and_reveal_on_entry() {
+    let source = "# Title\n\nSee **café** and *日* and `code` and [link](url).\n\n> quote\n\n```rs\nlet x = 1;\n```";
+    let mut rt = mount(source);
+
+    // Unfocused in Hybrid mode: concealed markers are absent from displayed text.
+    let displayed = visible_text(&rt, "editor");
+    assert_eq!(
+        displayed,
+        "Title\n\nSee café and 日 and code and link.\n\nquote\n\nlet x = 1;"
+    );
+    // Authoritative source is untouched.
+    assert_eq!(rt.state.editor.source(), source);
+
+    // Measure caret width difference when bold markers are concealed vs revealed.
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_caret(source.find("See ").unwrap());
+    });
+    rt.frame(1. / 60.);
+    let x_see = caret_rect(&rt, "editor")[0];
+
+    // Move caret to "and " (outside "**café**") -> "See café " has no "**" width.
+    let after_bold = source.find("and ").unwrap();
+    rt.update(|s, _| s.editor.set_caret(after_bold));
+    rt.frame(1. / 60.);
+    let x_after_concealed = caret_rect(&rt, "editor")[0];
+
+    // Switch to Source mode -> "**" now occupies visual width, so x increases.
+    rt.update(|s, _| s.editor.set_mode(Mode::Source));
+    rt.frame(1. / 60.);
+    let x_after_source = caret_rect(&rt, "editor")[0];
+    assert!(
+        x_after_source > x_after_concealed + 2.0,
+        "Source x ({x_after_source}) should exceed concealed Hybrid x ({x_after_concealed}) (See at {x_see})"
+    );
+    assert_eq!(visible_text(&rt, "editor"), source);
+
+    // Back to Hybrid: step Left from "and " past space into **café** -> reveals **café**!
+    rt.update(|s, _| s.editor.set_mode(Mode::Hybrid));
+    rt.frame(1. / 60.);
+    press(&mut rt, Key::Left, false);
+    let shown = visible_text(&rt, "editor");
+    assert!(
+        shown.contains("See **café** and"),
+        "expected revealed bold, got: {shown}"
+    );
+    // Other inactive constructs stay concealed.
+    assert!(!shown.contains("# Title"));
+    assert!(!shown.contains("*日*"));
+    assert!(!shown.contains("](url)"));
+}
+
+#[test]
+fn keyboard_navigation_can_reach_and_edit_revealed_syntax() {
+    let source = "a **b** z";
+    let mut rt = mount(source);
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_caret(1);
+    });
+    rt.frame(1. / 60.);
+    // Concealed while caret is at byte 1.
+    assert_eq!(visible_text(&rt, "editor"), "a b z");
+
+    // Step Right past space: lands inside **b** (at byte 4, before 'b') and reveals **b**.
+    press(&mut rt, Key::Right, false);
+    assert_eq!(rt.state.editor.selection().focus, 4);
+    assert_eq!(visible_text(&rt, "editor"), "a **b** z");
+
+    // Now Left steps through the revealed opening delimiters (3, then 2, then 1).
+    press(&mut rt, Key::Left, false);
+    assert_eq!(rt.state.editor.selection().focus, 3);
+    press(&mut rt, Key::Left, false);
+    assert_eq!(rt.state.editor.selection().focus, 2);
+    press(&mut rt, Key::Left, false);
+    assert_eq!(rt.state.editor.selection().focus, 1);
+    // Leaving **b** re-conceals it!
+    assert_eq!(visible_text(&rt, "editor"), "a b z");
+}
+
+#[test]
+fn clipboard_and_selection_preserve_source_semantics_when_concealed() {
+    let source = "See **café** and [link](url).";
+    let mut rt = mount(source);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|s, tx| s.editor.focus(tx));
+    rt.frame(1. / 60.);
+
+    // Select all and copy must copy the full authoritative Markdown source.
+    cmd(&mut rt, 'a', false);
+    assert_eq!(rt.state.editor.selected_text(), source);
+    cmd(&mut rt, 'c', false);
+    assert_eq!(clipboard.text().as_deref().unwrap(), source);
+}
+
+#[test]
+fn nested_formatting_reveals_outer_and_inner_and_formats_cleanly() {
+    let source = "a **bold *italic* end** z";
+    let mut rt = mount(source);
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_caret(source.find("italic").unwrap());
+    });
+    rt.frame(1. / 60.);
+    // Both outer ** and inner * are revealed when caret is inside italic.
+    assert_eq!(visible_text(&rt, "editor"), source);
+
+    // Move to "bold" (outside *italic*): outer ** stays revealed, inner * conceals.
+    rt.update(|s, _| s.editor.set_caret(source.find("bold").unwrap()));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "a **bold italic end** z");
+}
+
+#[test]
+fn search_reveals_concealed_delimiters_and_alt_c_toggles_case() {
+    let source = "**One** and **one**";
+    let mut rt = mount(source);
+    rt.update(|s, tx| s.editor.open_search(tx));
+    rt.frame(1. / 60.);
+    assert!(rt.state.editor.search().is_query_focused());
+
+    press(&mut rt, Key::Text("**one**".into()), false);
+    assert_eq!(rt.state.editor.search().matches().len(), 2);
+    // Searching for **one** reveals the concealed ** markers so highlights have width.
+    assert_eq!(visible_text(&rt, "editor"), source);
+
+    // Alt+C toggles case sensitivity (leaving Ctrl+I free for ToggleItalic).
+    rt.key(KeyEvent {
+        key: Key::Text("c".into()),
+        mods: Mods::ALT,
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.state.editor.search().case_sensitive());
+    assert_eq!(rt.state.editor.search().matches().len(), 1);
+}
+
+#[test]
+fn formatting_shortcuts_do_not_interfere_with_ime_composition() {
+    let mut rt = mount("hello");
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_selection(0, 5);
+    });
+    rt.frame(1. / 60.);
+    rt.ime(Ime::Preedit("に".into(), Some((3, 3)), vec![]));
+    rt.frame(1. / 60.);
+    assert!(rt.state.editor.is_composing());
+
+    // Ctrl+B during composition must not mutate committed source.
+    cmd(&mut rt, 'b', false);
+    assert_eq!(rt.state.editor.source(), "hello");
+    assert_eq!(rt.state.changes, 0);
+
+    rt.ime(Ime::Commit("日".into()));
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.editor.source(), "日");
+    assert_eq!(rt.state.changes, 1);
+}
+
+#[test]
+fn mode_switch_keeps_distant_caret_in_view_with_concealment() {
+    let source = "# Heading **bold** `code` [link](https://example.org/long/path)\nA paragraph with **several** *formatted* `words` that wraps differently when syntax is concealed versus visible.\n\n".repeat(30);
+    let mut rt = mount(&source);
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_caret(source.len());
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, Key::Left, false);
+
+    for mode in [Mode::Source, Mode::Hybrid] {
+        rt.update(|s, tx| s.editor.set_mode_and_follow(mode, tx));
+        rt.frame(1. / 60.);
+        rt.frame(1. / 60.);
+        let tree = rt.elements();
+        let find = |k: &str| tree.iter().find(|e| e.key.as_deref() == Some(k)).unwrap();
+        let page = find("page").rect;
+        let caret = find("editor").caret.unwrap();
+        assert!(
+            caret[1] >= page[1] - 0.5 && caret[1] + caret[3] <= page[1] + page[3] + 0.5,
+            "{mode:?}: caret {caret:?} outside viewport {page:?}"
+        );
+    }
+}
+
+#[test]
+fn two_independent_editors_in_one_runtime_stay_isolated() {
+    struct DualHost {
+        left: Editor,
+        right: Editor,
+        left_changes: usize,
+        right_changes: usize,
+    }
+    let left_cfg = EditorConfig {
+        editor_key: "left".into(),
+        query_key: "left-q".into(),
+        scroll_viewport: None,
+        ..EditorConfig::default()
+    };
+    let right_cfg = EditorConfig {
+        editor_key: "right".into(),
+        query_key: "right-q".into(),
+        scroll_viewport: None,
+        ..EditorConfig::default()
+    };
+    let mut rt = Runtime::new(
+        DualHost {
+            left: Editor::with_config("alpha", left_cfg),
+            right: Editor::with_config("beta", right_cfg),
+            left_changes: 0,
+            right_changes: 0,
+        },
+        |h, cx| {
+            let t = Theme::new(cx.system_dark());
+            row()
+                .w_full()
+                .h_full()
+                .child(
+                    h.left
+                        .view(|s: &mut DualHost| &mut s.left, t)
+                        .on_change(|s, _| s.left_changes += 1)
+                        .build(),
+                )
+                .child(
+                    h.right
+                        .view(|s: &mut DualHost| &mut s.right, t)
+                        .on_change(|s, _| s.right_changes += 1)
+                        .build(),
+                )
+        },
+        (600., 300.),
+        Env::new(false, 1.),
+    );
+    rt.frame(0.);
+
+    // Focus left, select all, bold.
+    rt.update(|s, tx| {
+        s.left.focus(tx);
+        s.left.set_selection(0, 5);
+    });
+    rt.frame(1. / 60.);
+    rt.key(KeyEvent {
+        key: Key::Command('b'),
+        mods: Mods::CMD | Mods::CTRL,
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.left.source(), "**alpha**");
+    assert_eq!(rt.state.right.source(), "beta");
+    assert_eq!(rt.state.left_changes, 1);
+    assert_eq!(rt.state.right_changes, 0);
+
+    // Programmatic command and search on right do not touch left.
+    rt.state.right.set_selection(0, 4);
+    rt.state.right.execute(Command::ToggleItalic);
+    rt.state.right.set_search_query("beta");
+    assert_eq!(rt.state.right.source(), "*beta*");
+    assert_eq!(rt.state.right.search().matches().len(), 1);
+    assert!(rt.state.left.search().matches().is_empty());
+
+    // Replace document on left with Reset does not touch right's undo history.
+    rt.state.left.replace_document("fresh", HistoryMode::Reset);
+    assert!(!rt.state.left.can_undo());
+    assert!(rt.state.right.can_undo());
+
+    // Ensure AppSpec compiles cleanly with Editor (type-check host wiring).
+    let _spec = AppSpec::new("Dual", (400., 300.), Editor::default, |ed, cx| {
+        let t = Theme::new(cx.system_dark());
+        col()
+            .child(text(ed.source()))
+            .child(ed.view(|s: &mut Editor| s, t).build())
+    });
+}
