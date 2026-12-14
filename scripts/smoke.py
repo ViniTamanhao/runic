@@ -1,8 +1,13 @@
 """Exercise the debug binary's actual Rune command line and element tree."""
 import json
+import os
 from pathlib import Path
 import subprocess
 
+import tempfile
+
+state = tempfile.TemporaryDirectory()
+os.environ["XDG_STATE_HOME"] = state.name
 out = Path("target/smoke")
 out.mkdir(parents=True, exist_ok=True)
 png = out / "editor.png"

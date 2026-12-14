@@ -562,3 +562,126 @@ fn profile_workloads() {
         assert_eq!(hits.len(), source.matches("hit").count());
     }
 }
+
+fn isolated(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("runic-{label}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn recovery_is_private_isolated_and_rejects_damage() {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let dir = isolated("isolation");
+    let state = dir.join("state");
+    let open = || {
+        let mut r = recovery::Recovery::default();
+        r.init(state.clone()).unwrap();
+        r
+    };
+    let mut a = open();
+    a.write(&Document::default(), "a").unwrap();
+    a.write(&Document::default(), "latest").unwrap();
+    let mut b = open();
+    assert!(b.offer.is_none());
+    b.write(&Document::default(), "b").unwrap();
+    let paths = || {
+        fs::read_dir(&state)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths().len(), 2);
+    assert_eq!(state.metadata().unwrap().mode() & 0o777, 0o700);
+    for path in paths() {
+        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+    }
+    drop(a);
+    let mut c = open();
+    assert!(open().offer.is_none());
+    let (doc, text) = c.accept().unwrap();
+    assert!(doc.path.is_none());
+    assert_eq!(text, "latest");
+    c.clear().unwrap();
+    drop(b);
+    let mut d = open();
+    assert_eq!(d.offer.as_ref().unwrap().text, "b");
+    d.reject().unwrap();
+    assert!(paths().is_empty());
+    d.write(&Document::default(), "corrupt me").unwrap();
+    drop(d);
+    let path = paths().pop().unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[10] ^= 1;
+    for data in [&bytes[..], &bytes[..3]] {
+        fs::write(&path, data).unwrap();
+        let mut r = recovery::Recovery::default();
+        assert!(r.init(state.clone()).is_err());
+        assert!(r.offer.is_none() && path.exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn timed_checkpoint_restores_original_stamp_and_protects_external_edits() {
+    use std::fs;
+    let dir = isolated("restart");
+    let file = dir.join("base.md");
+    fs::write(&file, "base").unwrap();
+    let state = dir.join("drafts");
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.update(|s, tx| {
+        s.load(Some(file.clone()));
+        tx.focus("editor", false);
+    });
+    rt.frame(0.);
+    rt.paste("日\r\n");
+    rt.frame(0.);
+    assert!(rt.state.recovery.due.is_some());
+    let empty = || fs::read_dir(&state).unwrap().next().is_none();
+    rt.frame(0.3);
+    assert!(empty());
+    rt.frame(0.5);
+    assert!(!empty());
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.state.edit.text, "base");
+    assert!(empty());
+    shortcut(&mut rt, 'z', true);
+    rt.frame(1.);
+    assert!(!empty());
+    drop(rt);
+    fs::write(&file, "someone else").unwrap();
+    let mut rt = runtime("");
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    shortcut(&mut rt, 'r', false);
+    assert_eq!(rt.state.doc.saved, "base");
+    assert_eq!(rt.state.edit.text, "日\r\nbase");
+    assert!(rt.state.dirty() && rt.state.error.is_some());
+    shortcut(&mut rt, 's', false);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "someone else");
+    assert!(!empty());
+    rt.state.save_to(dir.join("safe.md"));
+    assert!(!rt.state.dirty() && empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dialog_failure_cancel_and_stale_save_protection() {
+    let mut rt = runtime("");
+    rt.frame(0.);
+    shortcut(&mut rt, 'f', false);
+    shortcut(&mut rt, 'o', false);
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.);
+    assert!(rt.state.edit.focused);
+    shortcut(&mut rt, 's', true);
+    shortcut(&mut rt, 'n', false);
+    assert!(rt.state.find.is_some());
+    rt.refuse_offscreen_dialogs();
+    rt.frame(0.);
+    assert!(!rt.state.picking && rt.state.edit.focused);
+    assert!(rt.state.error.is_some());
+}

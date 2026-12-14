@@ -11,14 +11,14 @@ use std::{
 pub(crate) struct Document {
     pub path: Option<PathBuf>,
     pub saved: String,
-    stamp: Option<Stamp>,
+    pub(super) stamp: Option<Stamp>,
 }
 
-#[derive(PartialEq, Debug)]
-struct Stamp {
+#[derive(PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct Stamp {
     device: u64,
     inode: u64,
-    modified: std::time::SystemTime,
+    modified: (i64, i64),
     mode: u32,
     uid: u32,
     gid: u32,
@@ -33,7 +33,7 @@ fn inspect(path: &Path) -> io::Result<Stamp> {
     Ok(Stamp {
         device: m.dev(),
         inode: m.ino(),
-        modified: m.modified()?,
+        modified: (m.mtime(), m.mtime_nsec()),
         mode: m.mode(),
         uid: m.uid(),
         gid: m.gid(),
@@ -179,7 +179,7 @@ impl Document {
         Ok(())
     }
 
-    fn unchanged(&self, path: &Path) -> bool {
+    pub(super) fn unchanged(&self, path: &Path) -> bool {
         inspect(path).is_ok_and(|s| Some(&s) == self.stamp.as_ref())
             && fs::read(path).is_ok_and(|b| b == self.saved.as_bytes())
     }
@@ -210,13 +210,13 @@ fn conflict() -> Error {
     Error::other("File changed, moved or inaccessible. Use Save As to keep your edits")
 }
 
-struct Temporary {
-    file: File,
-    path: PathBuf,
-    cleanup: bool,
+pub(super) struct Temporary {
+    pub(super) file: File,
+    pub(super) path: PathBuf,
+    pub(super) cleanup: bool,
 }
 impl Temporary {
-    fn create(parent: &Path) -> io::Result<Self> {
+    pub(super) fn create(parent: &Path) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..100 {
             let path = parent.join(format!(
