@@ -1,6 +1,6 @@
 //! CommonMark structure over borrowed, unmodified UTF-8 source.
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 mod syntax;
 pub use syntax::Syntax;
 
@@ -32,7 +32,7 @@ pub struct Element {
 
 /// A read-only snapshot. Parse the new source after an edit.
 pub struct Document<'a> {
-    source: &'a str,
+    source: Cow<'a, str>,
     elements: Vec<Element>,
     syntax: Vec<Syntax>,
 }
@@ -103,7 +103,7 @@ impl<'a> Document<'a> {
             }
         }
         Self {
-            source,
+            source: Cow::Borrowed(source),
             elements,
             syntax,
         }
@@ -114,8 +114,17 @@ impl<'a> Document<'a> {
         &self.syntax
     }
 
-    pub fn source(&self) -> &'a str {
-        self.source
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Keep immutable parse metadata beyond a view, with its exact cache key.
+    pub fn into_owned(self) -> Document<'static> {
+        Document {
+            source: Cow::Owned(self.source.into_owned()),
+            elements: self.elements,
+            syntax: self.syntax,
+        }
     }
 
     /// Parser order, with containers before their contents.

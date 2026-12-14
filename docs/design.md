@@ -24,3 +24,7 @@ The mode controls use a 120 ms hover fill transition, instant under reduced moti
 The header keeps the current filename and dirty dot visible alongside file commands, Find, modes and the action for switching appearance. Appearance starts from the desktop and an override lasts until exit. Find and confirmation rows appear only when requested. They share the page colors and leave the document in place. Find paints the active occurrence in teal and the other results in copper without changing advances.
 
 See the headless [light page](images/runic-light.png) and [dark search](images/runic-dark.png) at 860 × 780 points. [Capture procedure](rune.md#reproduce-the-checks-on-linux).
+
+## Recovery
+
+The interrupted draft row uses the code wash, a teal Recover control and separate Later and Discard actions. It identifies the original path or Untitled and the committed byte count. It adds no animation. Error and confirmation messages take priority. Editing dismisses the offer without deleting it. Save errors report installation status separately from whether an unsaved checkpoint exists. Dialog callbacks return focus to the editor. [Light](images/recovery-light.png) and [dark](images/recovery-dark.png) show headless captures of the startup prompt.

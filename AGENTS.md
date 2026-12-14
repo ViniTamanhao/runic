@@ -10,3 +10,6 @@
 - Keep paths, disk baselines and destructive-action consent in runic-app. Commit a saved baseline only after durable installation. Preserve racing writes and test failures in isolated fixtures.
 - Find ranges address committed source bytes. Keep query history separate and check offscreen navigation and focus in Runtime.
 - Validate packages with `mise run package`, checksum verification and a separate extraction. Record native and headless evidence independently.
+
+- Isolate XDG_STATE_HOME in replays. Keep drafts private and instance-locked, restore the saved baseline and never write originals on recovery. Test real termination separately from simulated restarts.
+- Reuse Markdown metadata only on exact committed source equality. Recompute focus, selection, theme and search presentation from current state.

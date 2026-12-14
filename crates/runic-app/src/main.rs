@@ -1,4 +1,5 @@
 mod document;
+mod recovery;
 mod view;
 use document::Document;
 use rune::{AppSpec, CloseResponse, FileDialogOptions, Key, KeyEvent, QuitResponse, TextEdit, Tx};
@@ -29,9 +30,68 @@ struct App {
     pending: Option<Action>,
     error: Option<String>,
     picking: bool,
+    recovery: recovery::Recovery,
+    cache: runic_edit::ParseCache,
 }
 
 impl App {
+    fn changed(&mut self, tx: &mut Tx) {
+        self.pending = None;
+        self.recovery.offer = None;
+        self.refresh(tx);
+        if !self.dirty() {
+            self.cleanup();
+        } else if let Some(due) = self.recovery.schedule(tx.clock()) {
+            tx.wake_at_key(rune::WakeKey::new(1), due);
+        }
+    }
+
+    fn poll(&mut self, now: f64, _: &mut Tx) -> bool {
+        if self.recovery.due.is_some_and(|due| now >= due)
+            && let Err(e) = self.recovery.write(&self.doc, &self.edit.text)
+        {
+            self.error = Some(format!("Draft update failed · {e}. Save your edits now."));
+            return true;
+        }
+        false
+    }
+
+    fn cleanup(&mut self) -> bool {
+        if let Err(e) = self.recovery.clear() {
+            self.error = Some(format!(
+                "Draft cleanup failed · {e}. An old copy may reappear."
+            ));
+            return false;
+        }
+        true
+    }
+
+    fn recover(&mut self, tx: &mut Tx) {
+        if self.dirty() || self.picking {
+            return;
+        }
+        if let Some((doc, text)) = self.recovery.accept() {
+            self.error = doc.path.as_ref().filter(|p| !doc.unchanged(p)).map(|_| {
+                "Original changed or unavailable. Recovered edits are unsaved. Use Save As with a new name.".into()
+            });
+            self.doc = doc;
+            self.edit = TextEdit::new(text);
+            self.find = None;
+            self.pending = None;
+            tx.focus("editor", false);
+            tx.scroll_to_instant("page", 0., 0.);
+        }
+    }
+
+    fn forget(&mut self, tx: &mut Tx) {
+        if self.recovery.offer.is_some()
+            && let Err(e) = self.recovery.reject()
+        {
+            self.error = Some(format!("Draft recovery · {e}"));
+        }
+        tx.focus("editor", false);
+    }
+
     fn dirty(&self) -> bool {
         self.doc.dirty(&self.edit.text)
     }
@@ -47,6 +107,9 @@ impl App {
             },
             None => Document::default(),
         };
+        if !self.cleanup() {
+            return;
+        }
         self.edit = TextEdit::new(doc.saved.clone());
         self.edit.set_caret(0);
         self.doc = doc;
@@ -55,6 +118,10 @@ impl App {
     }
 
     fn request(&mut self, action: Action, tx: &mut Tx) {
+        if self.picking && matches!(action, Action::New) {
+            return;
+        }
+        self.recovery.offer = None;
         self.error = None;
         self.pending = Some(action);
         if !self.dirty() {
@@ -68,7 +135,9 @@ impl App {
         };
         match action {
             Action::Quit => {
-                tx.quit();
+                if self.cleanup() {
+                    tx.quit();
+                }
                 return;
             }
             Action::Open(path) => self.load(Some(path)),
@@ -80,17 +149,35 @@ impl App {
 
     fn save_to(&mut self, path: PathBuf) {
         self.pending = None;
-        self.error = self
-            .doc
-            .save(path.clone(), &self.edit.text)
-            .err()
-            .map(|e| format!("Cannot save {} · {e}", path.display()));
+        self.error = None;
+        match self.doc.save(path.clone(), &self.edit.text) {
+            Ok(()) => {
+                self.cleanup();
+            }
+            Err(e) => {
+                let status = if !self.dirty() {
+                    "No unsaved changes from baseline.".to_owned()
+                } else {
+                    match self.recovery.write(&self.doc, &self.edit.text) {
+                        Ok(()) => "Unsaved. Recovery copy updated.".to_owned(),
+                        Err(reason) => {
+                            format!("Unsaved. No confirmed current recovery copy · {reason}.")
+                        }
+                    }
+                };
+                self.error = Some(format!(
+                    "Cannot save {} · {e}. {status} Check the file and Save As a new name.",
+                    path.display()
+                ));
+            }
+        }
     }
 
     fn pick(&mut self, save: bool, tx: &mut Tx) {
         if self.picking {
             return;
         }
+        self.recovery.offer = None;
         self.picking = true;
         self.pending = None;
         let options = FileDialogOptions {
@@ -109,6 +196,7 @@ impl App {
         .filter("All files", &["*"]);
         let answer = move |s: &mut App, result: rune::FileDialogResult, tx: &mut Tx| {
             s.picking = false;
+            tx.focus("editor", false);
             match result {
                 Ok(Some(p)) if save => s.save_to(p),
                 Ok(Some(p)) => s.request(Action::Open(p), tx),
@@ -178,6 +266,7 @@ impl App {
         if self.pending.take().is_some() {
             tx.cancel_quit();
         } else if self.error.take().is_none()
+            && self.recovery.offer.take().is_none()
             && let Some(f) = self.find.take()
             && f.query.focused
             && let Some(hit) = f.hits.get(f.index)
@@ -201,6 +290,14 @@ impl App {
         }
         let shift = event.mods.shift;
         match event.key {
+            Key::Command('r')
+                if !shift && self.recovery.offer.is_some() && self.error.is_none() =>
+            {
+                self.recover(tx)
+            }
+            Key::Command('d') if shift && self.recovery.offer.is_some() && self.error.is_none() => {
+                self.forget(tx)
+            }
             Key::Command('n') if !shift => self.request(Action::New, tx),
             Key::Command('o') if !shift => self.pick(false, tx),
             Key::Command('s') if shift => self.pick(true, tx),
@@ -219,7 +316,10 @@ impl App {
                 self.step(shift, tx)
             }
             Key::Escape
-                if self.find.is_some() || self.pending.is_some() || self.error.is_some() =>
+                if self.recovery.offer.is_some()
+                    || self.find.is_some()
+                    || self.pending.is_some()
+                    || self.error.is_some() =>
             {
                 self.escape(tx)
             }
@@ -248,11 +348,16 @@ fn initial() -> App {
             app.load(Some(path.into()));
         }
     }
+    if let Err(e) = app.recovery.start() {
+        let previous = app.error.take().unwrap_or_default();
+        app.error = Some(format!("{previous} Draft recovery · {e}"));
+    }
     app
 }
 
 fn main() {
     let mut spec = AppSpec::new("Runic.md", (860., 720.), initial, view::view);
+    spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
         .on_close_request(|s, tx| {

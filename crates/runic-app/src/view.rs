@@ -1,6 +1,6 @@
 use super::{Action, App};
 use rune::{Curve, Cx, El, TextHighlight, Tx, col, row, text, text_input};
-use runic_edit::{Mode, Theme, editor_with};
+use runic_edit::{Mode, Theme};
 
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let dark = state.dark.unwrap_or_else(|| cx.system_dark());
@@ -96,7 +96,9 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .on_mount(|_: &mut App, tx| tx.focus("editor", false))
         .on_key_preview(App::key)
         .child(header);
-    let mut field = editor_with(&state.edit, |s: &mut App| &mut s.edit, state.mode, t)
+    let mut field = state
+        .cache
+        .editor(&state.edit, |s: &mut App| &mut s.edit, state.mode, t)
         .key("editor")
         .label("Markdown source")
         .w_full()
@@ -104,10 +106,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .grow(1.)
         .padding(Theme::GUTTER)
         .placeholder("Start writing…", t.secondary)
-        .on_input_change(|s: &mut App, tx| {
-            s.pending = None;
-            s.refresh(tx);
-        });
+        .on_input_change(App::changed);
     if let Some(f) = &state.find {
         let total = f.hits.len();
         let count = if total == 0 { 0 } else { f.index + 1 };
@@ -172,6 +171,30 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                         .min_w(0.),
                 )
                 .child(button("dismiss", "Dismiss", false, App::escape)),
+        );
+    } else if let Some(draft) = &state.recovery.offer {
+        let name = draft
+            .doc
+            .path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "Untitled".into());
+        root = root.child(
+            bar()
+                .fill(t.wash)
+                .child(
+                    text(format!(
+                        "Interrupted draft · {name} · {} bytes",
+                        draft.text.len()
+                    ))
+                    .font(Theme::LABEL)
+                    .color(t.ink)
+                    .grow(1.)
+                    .min_w(0.),
+                )
+                .child(button("recover", "Recover", true, App::recover))
+                .child(button("later", "Later", false, App::escape))
+                .child(button("forget", "Discard", false, App::forget)),
         );
     }
     root.child(

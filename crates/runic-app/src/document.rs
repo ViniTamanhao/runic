@@ -11,14 +11,14 @@ use std::{
 pub(crate) struct Document {
     pub path: Option<PathBuf>,
     pub saved: String,
-    stamp: Option<Stamp>,
+    pub(super) stamp: Option<Stamp>,
 }
 
-#[derive(PartialEq, Debug)]
-struct Stamp {
+#[derive(PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct Stamp {
     device: u64,
     inode: u64,
-    modified: std::time::SystemTime,
+    modified: (i64, i64),
     mode: u32,
     uid: u32,
     gid: u32,
@@ -33,7 +33,7 @@ fn inspect(path: &Path) -> io::Result<Stamp> {
     Ok(Stamp {
         device: m.dev(),
         inode: m.ino(),
-        modified: m.modified()?,
+        modified: (m.mtime(), m.mtime_nsec()),
         mode: m.mode(),
         uid: m.uid(),
         gid: m.gid(),
@@ -73,6 +73,25 @@ impl Document {
 
     // Save As to a different path always requires a fresh name.
     pub fn save(&mut self, path: PathBuf, text: &str) -> io::Result<()> {
+        let mut installed = false;
+        self.install(path, text, |_| Ok(()), File::sync_all, &mut installed)
+            .map_err(|e| {
+                if installed {
+                    e
+                } else {
+                    Error::new(e.kind(), format!("Target untouched by Runic · {e}"))
+                }
+            })
+    }
+
+    fn install(
+        &mut self,
+        path: PathBuf,
+        text: &str,
+        before: impl FnOnce(&Path) -> io::Result<()>,
+        sync: impl Fn(&File) -> io::Result<()>,
+        installed: &mut bool,
+    ) -> io::Result<()> {
         if text.contains('\0') {
             return Err(Error::other("Remove NUL characters before saving"));
         }
@@ -103,17 +122,7 @@ impl Document {
             // Atomic replacement depends on directory permissions. Also require
             // permission to write the original, without truncating it.
             OpenOptions::new().write(true).open(&path)?;
-            // Mode bits cannot reproduce an ACL or other file-specific metadata.
-            for file in [&path, &temp.path] {
-                let mut names = [0u8; 4096];
-                let size = rustix::fs::listxattr(file, &mut names[..])?;
-                if names[..size]
-                    .split(|b| *b == 0)
-                    .any(|name| !name.is_empty() && name != b"security.selinux")
-                {
-                    return Err(Error::other("Extended attributes or ACLs. Use Save As"));
-                }
-            }
+            compatible_metadata(&path, &temp.path)?;
             let new = temp.file.metadata()?;
             if (new.uid(), new.gid()) != (stamp.uid, stamp.gid) {
                 return Err(Error::other("Cannot preserve ownership. Use Save As"));
@@ -123,18 +132,27 @@ impl Document {
         }
         temp.file.sync_all()?;
         let stamp = inspect(&temp.path)?;
+        before(&path)?;
         if replacing {
             // Exchange keeps a concurrent writer's version recoverable even
             // if it appeared between the comparison and the rename.
             renameat_with(CWD, &temp.path, CWD, &path, RenameFlags::EXCHANGE)?;
+            *installed = true;
             temp.cleanup = false;
-            if !self.unchanged(&temp.path) {
-                return Err(Error::other(format!(
-                    "Concurrent change during save. Previous file retained at {}",
+            // Preserve the displaced inode until both the exchange and
+            // the second comparison have succeeded.
+            let retain = |e: Error| {
+                Error::other(format!(
+                    "Target exchanged. Previous entry retained at {} · {e}",
                     temp.path.display()
-                )));
+                ))
+            };
+            sync(&dir).map_err(retain)?;
+            if !self.unchanged(&temp.path) || inspect(&path).ok().as_ref() != Some(&stamp) {
+                return Err(retain(conflict()));
             }
-            fs::remove_file(&temp.path)?;
+            compatible_metadata(&path, &temp.path).map_err(retain)?;
+            fs::remove_file(&temp.path).map_err(retain)?;
         } else {
             renameat_with(CWD, &temp.path, CWD, &path, RenameFlags::NOREPLACE).map_err(|e| {
                 if e == rustix::io::Errno::EXIST {
@@ -143,32 +161,62 @@ impl Document {
                     e.into()
                 }
             })?;
+            *installed = true;
             temp.cleanup = false;
         }
-        dir.sync_all()?;
+        sync(&dir).map_err(|e|Error::other(format!(
+            "Target installed, directory sync failed. Durability uncertain, no displaced copy guaranteed · {e}")))?;
+        if inspect(&path).ok().as_ref() != Some(&stamp)
+            || !fs::read(&path).is_ok_and(|b| b == text.as_bytes())
+        {
+            return Err(Error::other(
+                "Target installed then changed or became inaccessible. No displaced copy guaranteed",
+            ));
+        }
         self.path = Some(path);
         self.stamp = Some(stamp);
         text.clone_into(&mut self.saved);
         Ok(())
     }
 
-    fn unchanged(&self, path: &Path) -> bool {
+    pub(super) fn unchanged(&self, path: &Path) -> bool {
         inspect(path).is_ok_and(|s| Some(&s) == self.stamp.as_ref())
             && fs::read(path).is_ok_and(|b| b == self.saved.as_bytes())
     }
+}
+
+fn compatible_metadata(a: &Path, b: &Path) -> io::Result<()> {
+    fn label(path: &Path) -> io::Result<Option<Vec<u8>>> {
+        let mut names = [0u8; 4096];
+        let size = rustix::fs::listxattr(path, &mut names[..])?;
+        let mut label = None;
+        for name in names[..size].split(|b| *b == 0).filter(|n| !n.is_empty()) {
+            if name != b"security.selinux" {
+                return Err(Error::other("Extended attributes or ACLs. Use Save As"));
+            }
+            let mut value = [0; 4096];
+            let len = rustix::fs::getxattr(path, "security.selinux", &mut value[..])?;
+            label = Some(value[..len].to_vec());
+        }
+        Ok(label)
+    }
+    if label(a)? != label(b)? {
+        return Err(Error::other("Cannot preserve SELinux label. Use Save As"));
+    }
+    Ok(())
 }
 
 fn conflict() -> Error {
     Error::other("File changed, moved or inaccessible. Use Save As to keep your edits")
 }
 
-struct Temporary {
-    file: File,
-    path: PathBuf,
-    cleanup: bool,
+pub(super) struct Temporary {
+    pub(super) file: File,
+    pub(super) path: PathBuf,
+    pub(super) cleanup: bool,
 }
 impl Temporary {
-    fn create(parent: &Path) -> io::Result<Self> {
+    pub(super) fn create(parent: &Path) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..100 {
             let path = parent.join(format!(
@@ -306,5 +354,69 @@ mod tests {
                 .save(path, "x")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn exchange_keeps_racing_writer_and_sync_failure_keeps_baseline() {
+        for race in [true, false] {
+            let dir = Fixture::new();
+            let path = dir.0.join("note");
+            fs::write(&path, "base").unwrap();
+            let mut doc = Document::open(path.clone()).unwrap();
+            let e = doc
+                .install(
+                    path.clone(),
+                    "mine",
+                    |p| if race { fs::write(p, "other") } else { Ok(()) },
+                    |d| {
+                        if race {
+                            d.sync_all()
+                        } else {
+                            Err(Error::other("injected sync failure"))
+                        }
+                    },
+                    &mut false,
+                )
+                .unwrap_err();
+            let retained = fs::read_dir(&dir.0)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p != &path)
+                .unwrap();
+            assert!(e.to_string().contains(retained.to_str().unwrap()));
+            assert_eq!(
+                fs::read_to_string(retained).unwrap(),
+                if race { "other" } else { "base" }
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+            assert!(doc.dirty("mine"));
+            assert!(doc.save(path, "retry").is_err());
+        }
+    }
+
+    #[test]
+    fn new_install_sync_error_and_metadata_refusal() {
+        let dir = Fixture::new();
+        let path = dir.0.join("note");
+        let mut doc = Document::default();
+        let err = doc
+            .install(
+                path.clone(),
+                "mine",
+                |_| Ok(()),
+                |_| Err(Error::other("sync")),
+                &mut false,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("installed"));
+        assert!(doc.path.is_none() && doc.dirty("mine"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+        match rustix::fs::setxattr(&path, "user.runic", b"x", rustix::fs::XattrFlags::empty()) {
+            Err(rustix::io::Errno::NOTSUP) => return,
+            result => result.unwrap(),
+        }
+        let mut doc = Document::open(path.clone()).unwrap();
+        assert!(doc.save(path.clone(), "changed").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
     }
 }

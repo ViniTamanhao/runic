@@ -484,3 +484,268 @@ fn search_refreshes_after_raw_paste() {
     shortcut(&mut rt, 'l', true);
     assert_eq!(rt.state.dark, Some(false));
 }
+
+// Keep the experiment out of the production field. If Rune changes its
+// boundary policy, reconsider contextual concealment before updating this.
+#[test]
+fn probe_contextual_concealment() {
+    let source = "a **b** *i* z";
+    let mut rt = Runtime::new(
+        TextEdit::new(source),
+        |e, _| {
+            let ranges = [(2..7, 2..4, 5..7), (8..11, 8..9, 10..11)]
+                .into_iter()
+                .filter(|(owner, _, _)| !(owner.start..=owner.end).contains(&e.focus))
+                .flat_map(|(_, open, close)| [open, close]);
+            rune::text_input(e, Theme::BODY)
+                .key("body")
+                .label("Probe")
+                .on_edit(|s: &mut TextEdit| s)
+                .conceal(ranges)
+                .on_mount(|_: &mut TextEdit, tx| tx.focus("body", false))
+        },
+        (500., 320.),
+        Env::new(false, 1.),
+    );
+    rt.frame(0.);
+    rt.update(|s, _| s.set_caret(1));
+    rt.frame(0.);
+    let mut stops = vec![];
+    for _ in 0..source.len() {
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        stops.push(rt.state.focus);
+        if rt.state.focus == source.len() {
+            break;
+        }
+    }
+    eprintln!("concealed right stops {stops:?}");
+    assert_eq!(rt.state.text, source);
+    assert_eq!(stops, [4, 5, 6, 7, 9, 10, 11, 12, 13]);
+}
+
+#[path = "../../../scripts/workload.rs"]
+mod workload;
+
+#[test]
+#[ignore = "optimized workload study"]
+fn profile_workloads() {
+    use std::time::Instant;
+    for size in [10240, 102400, 1048576] {
+        let source = workload::workload(size);
+        let start = Instant::now();
+        let mut rt = runtime(&source);
+        rt.frame(0.);
+        eprintln!("bytes {} mount {:?}", source.len(), start.elapsed());
+        let mid = source.floor_char_boundary(source.len() / 2);
+        rt.update(|s, _| s.edit.set_caret(mid));
+        rt.frame(0.);
+        let start = Instant::now();
+        press(&mut rt, Key::Text("!".into()), false);
+        let edit = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..3 {
+            press(&mut rt, Key::Left, false);
+        }
+        let nav = start.elapsed() / 3;
+        assert_eq!(rt.state.edit.text.len(), source.len() + 1);
+        let start = Instant::now();
+        let hits = search::matches(&source, "HIT", false);
+        eprintln!(
+            "edit {edit:?} nav {nav:?} search {:?} hits {}",
+            start.elapsed(),
+            hits.len()
+        );
+        assert_eq!(hits.len(), source.matches("hit").count());
+    }
+}
+
+fn isolated(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("runic-{label}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn recovery_is_private_isolated_and_rejects_damage() {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let dir = isolated("isolation");
+    let state = dir.join("state");
+    let open = || {
+        let mut r = recovery::Recovery::default();
+        r.init(state.clone()).unwrap();
+        r
+    };
+    let mut a = open();
+    a.write(&Document::default(), "a").unwrap();
+    a.write(&Document::default(), "latest").unwrap();
+    let mut b = open();
+    assert!(b.offer.is_none());
+    b.write(&Document::default(), "b").unwrap();
+    let paths = || {
+        fs::read_dir(&state)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths().len(), 2);
+    assert_eq!(state.metadata().unwrap().mode() & 0o777, 0o700);
+    for path in paths() {
+        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+    }
+    drop(a);
+    let mut c = open();
+    assert!(open().offer.is_none());
+    let (doc, text) = c.accept().unwrap();
+    assert!(doc.path.is_none());
+    assert_eq!(text, "latest");
+    c.clear().unwrap();
+    drop(b);
+    let mut d = open();
+    assert_eq!(d.offer.as_ref().unwrap().text, "b");
+    d.reject().unwrap();
+    assert!(paths().is_empty());
+    d.write(&Document::default(), "corrupt me").unwrap();
+    drop(d);
+    let path = paths().pop().unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[10] ^= 1;
+    for data in [&bytes[..], &bytes[..3]] {
+        fs::write(&path, data).unwrap();
+        let mut r = recovery::Recovery::default();
+        assert!(r.init(state.clone()).is_err());
+        assert!(r.offer.is_none() && path.exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn timed_checkpoint_restores_original_stamp_and_protects_external_edits() {
+    use std::fs;
+    let dir = isolated("restart");
+    let file = dir.join("base.md");
+    fs::write(&file, "base").unwrap();
+    let state = dir.join("drafts");
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.update(|s, tx| {
+        s.load(Some(file.clone()));
+        tx.focus("editor", false);
+    });
+    rt.frame(0.);
+    rt.paste("日\r\n");
+    rt.frame(0.);
+    assert!(rt.state.recovery.due.is_some());
+    let empty = || fs::read_dir(&state).unwrap().next().is_none();
+    rt.frame(0.3);
+    assert!(empty());
+    rt.frame(0.5);
+    assert!(!empty());
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.state.edit.text, "base");
+    assert!(empty());
+    shortcut(&mut rt, 'z', true);
+    rt.frame(1.);
+    assert!(!empty());
+    drop(rt);
+    fs::write(&file, "someone else").unwrap();
+    let mut rt = runtime("");
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    shortcut(&mut rt, 'r', false);
+    assert_eq!(rt.state.doc.saved, "base");
+    assert_eq!(rt.state.edit.text, "日\r\nbase");
+    assert!(rt.state.dirty() && rt.state.error.is_some());
+    shortcut(&mut rt, 's', false);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "someone else");
+    assert!(!empty());
+    rt.state.save_to(dir.join("safe.md"));
+    assert!(!rt.state.dirty() && empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dialog_failure_cancel_and_stale_save_protection() {
+    let mut rt = runtime("");
+    rt.frame(0.);
+    shortcut(&mut rt, 'f', false);
+    shortcut(&mut rt, 'o', false);
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.);
+    assert!(rt.state.edit.focused);
+    shortcut(&mut rt, 's', true);
+    shortcut(&mut rt, 'n', false);
+    assert!(rt.state.find.is_some());
+    rt.refuse_offscreen_dialogs();
+    rt.frame(0.);
+    assert!(!rt.state.picking && rt.state.edit.focused);
+    assert!(rt.state.error.is_some());
+}
+
+#[test]
+fn composition_is_transient_and_discard_cancels_pending_writes() {
+    use rune::Ime;
+    let dir = isolated("compose");
+    let state = dir.join("drafts");
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    let empty = || std::fs::read_dir(&state).unwrap().next().is_none();
+    rt.ime(Ime::Preedit("に".into(), Some((3, 3)), vec![]));
+    rt.frame(1.);
+    assert!(empty());
+    rt.ime(Ime::Commit("日".into()));
+    rt.frame(0.);
+    assert_eq!(rt.state.edit.text, "日");
+    assert!(rt.state.recovery.due.is_some());
+    rt.frame(1.);
+    assert!(!empty());
+    press(&mut rt, Key::Text("!".into()), false);
+    shortcut(&mut rt, 'n', false);
+    shortcut(&mut rt, 'd', true);
+    rt.frame(1.);
+    assert!(empty() && rt.state.edit.text.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bounded_debounce_and_later_preserve_an_untitled_draft() {
+    let dir = isolated("later");
+    let state = dir.join("drafts");
+    let mut a = recovery::Recovery::default();
+    a.init(state.clone()).unwrap();
+    assert_eq!(a.schedule(10.), Some(10.65));
+    for i in 1..=6 {
+        a.schedule(10. + f64::from(i) * 0.45);
+    }
+    assert_eq!(a.due, Some(13.));
+    a.write(&Document::default(), "مرحبا **日本語**").unwrap();
+    drop(a);
+    let mut rt = runtime("");
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.recovery.offer.is_none());
+    let mut rt = runtime("");
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    shortcut(&mut rt, 'r', false);
+    assert_eq!(rt.state.edit.text, "مرحبا **日本語**");
+    assert!(rt.state.doc.path.is_none() && rt.state.dirty());
+    shortcut(&mut rt, 's', false);
+    assert!(rt.file_dialog().is_some());
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.);
+    assert!(
+        !std::fs::read_dir(&state)
+            .unwrap()
+            .collect::<Vec<_>>()
+            .is_empty()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
