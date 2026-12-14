@@ -685,3 +685,67 @@ fn dialog_failure_cancel_and_stale_save_protection() {
     assert!(!rt.state.picking && rt.state.edit.focused);
     assert!(rt.state.error.is_some());
 }
+
+#[test]
+fn composition_is_transient_and_discard_cancels_pending_writes() {
+    use rune::Ime;
+    let dir = isolated("compose");
+    let state = dir.join("drafts");
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    let empty = || std::fs::read_dir(&state).unwrap().next().is_none();
+    rt.ime(Ime::Preedit("に".into(), Some((3, 3)), vec![]));
+    rt.frame(1.);
+    assert!(empty());
+    rt.ime(Ime::Commit("日".into()));
+    rt.frame(0.);
+    assert_eq!(rt.state.edit.text, "日");
+    assert!(rt.state.recovery.due.is_some());
+    rt.frame(1.);
+    assert!(!empty());
+    press(&mut rt, Key::Text("!".into()), false);
+    shortcut(&mut rt, 'n', false);
+    shortcut(&mut rt, 'd', true);
+    rt.frame(1.);
+    assert!(empty() && rt.state.edit.text.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bounded_debounce_and_later_preserve_an_untitled_draft() {
+    let dir = isolated("later");
+    let state = dir.join("drafts");
+    let mut a = recovery::Recovery::default();
+    a.init(state.clone()).unwrap();
+    assert_eq!(a.schedule(10.), Some(10.65));
+    for i in 1..=6 {
+        a.schedule(10. + f64::from(i) * 0.45);
+    }
+    assert_eq!(a.due, Some(13.));
+    a.write(&Document::default(), "مرحبا **日本語**").unwrap();
+    drop(a);
+    let mut rt = runtime("");
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.recovery.offer.is_none());
+    let mut rt = runtime("");
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.frame(0.);
+    shortcut(&mut rt, 'r', false);
+    assert_eq!(rt.state.edit.text, "مرحبا **日本語**");
+    assert!(rt.state.doc.path.is_none() && rt.state.dirty());
+    shortcut(&mut rt, 's', false);
+    assert!(rt.file_dialog().is_some());
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.);
+    assert!(
+        !std::fs::read_dir(&state)
+            .unwrap()
+            .collect::<Vec<_>>()
+            .is_empty()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
