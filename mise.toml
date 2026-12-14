@@ -35,3 +35,10 @@ run = [
   { task = "test" },
   { task = "smoke" },
 ]
+
+[tasks.release]
+run = "cargo build --release --locked -p runic-app"
+
+[tasks.package]
+depends = ["pins", "release"]
+run = "python scripts/package.py"

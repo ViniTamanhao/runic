@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "runic-app"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "rune",
  "runic-edit",
@@ -2643,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "runic-edit"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "rune",
  "runic-markdown",
@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "runic-markdown"
-version = "0.0.3"
+version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
 ]

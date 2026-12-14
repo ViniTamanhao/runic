@@ -9,3 +9,7 @@ publish = false
 rune.workspace = true
 runic-edit = { path = "../runic-edit" }
 rustix.workspace = true
+
+[[bin]]
+name = "runic"
+path = "src/main.rs"
