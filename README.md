@@ -2,7 +2,7 @@
 
 Runic.md is an experimental native Linux editor for one Markdown file at a time. Write in ordinary UTF-8 text with no account, database or workspace. Hybrid mode quiets punctuation away from your caret while keeping every character selectable. Source accents every recognized marker. Switch freely without changing wrapping, undo history or the file.
 
-**v0.1.0 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. No public release or project license yet.
+**v0.1.1 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. No public release or project license yet.
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
@@ -14,13 +14,19 @@ Use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session 
 From the directory containing your locally built archive and checksum, run
 
 ```sh
-sha256sum -c runic-0.1.0-linux-x86_64.tar.gz.sha256
-tar -xzf runic-0.1.0-linux-x86_64.tar.gz
-install -Dm755 runic-0.1.0-linux-x86_64/runic "$HOME/.local/bin/runic"
-"$HOME/.local/bin/runic" runic-0.1.0-linux-x86_64/example.md
+sha256sum -c runic-0.1.1-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.1.1-linux-x86_64.tar.gz
+install -Dm755 runic-0.1.1-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.1.1-linux-x86_64/example.md
 ```
 
 Launch `runic` for an empty document or `runic notes.md` for an existing file. The dot beside the name marks unsaved edits. New, Open and Quit offer Cancel or Discard when edits are pending. Cancel and save first to keep them.
+
+## Interrupted writing
+
+After interruption, **Recover** (Ctrl+R) opens a draft as unsaved text. **Later** (Esc) keeps it for a future launch. **Discard** (Ctrl+Shift+D) deletes that draft. Runic offers one available draft at a time. Starting to edit instead leaves it on disk. Relaunch to check for others. Recovery never writes the original. Save explicitly or use Save As with a new name if the file changed.
+
+Runic stores plaintext copies of committed text and the saved baseline in `$XDG_STATE_HOME/runic/recovery` (default `~/.local/state/runic/recovery`). These files are private to your user, unencrypted and potentially included in backups. A checkpoint is due after 650 ms idle or three seconds of continuous editing. Slow frames or storage can delay it. Recent edits and unfinished IME text may be lost. A successful save, undo back to clean or confirmed discard removes the active checkpoint. Keep independent backups.
 
 ## Keyboard
 
@@ -42,9 +48,9 @@ Scroll with the wheel. Find uses literal, non-overlapping matches across source 
 ## File safety and limitations
 
 - Existing line endings, spaces, BOM and Unicode survive unchanged. New lines use LF. Invalid UTF-8, NUL bytes and nonregular files including symlinks are rejected.
-- Save checks on-disk contents and identity at save time. Use Save As with a **new name** for conflicts, deleted files, hard links, read-only files and unsupported metadata. Check any reported recovery path before retrying. No autosave or crash journal.
+- Save checks on-disk contents and identity at save time. Use Save As with a **new name** for conflicts, deleted files, hard links, read-only files and unsupported metadata. Check any reported recovery path before retrying. No autosave over originals.
 - Use local filesystems with Linux atomic rename exchange, no-replace and directory sync. Open descriptors held by other writers can continue writing an old inode. Avoid concurrent editing. See [storage decisions](docs/architecture.md).
-- Large documents and dense results can stall the UI. Native clipboard, IME, assistive technology and portal interaction need manual coverage. See [Rune findings](docs/rune.md).
+- Large documents and dense results can stall the UI. Native clipboard, IME, assistive technology and portal interaction need manual coverage. See [Rune findings](docs/rune.md) and [manual checks](docs/manual-testing.md).
 
 ## Develop
 
@@ -59,4 +65,4 @@ mise run run
 mise run package
 ```
 
-The locked Rust build produces `target/release/runic`. Packaging writes the archive and SHA-256 under `target/dist/`. See [contributing](docs/contributing.md), [editor API](docs/editor-api.md), [architecture](docs/architecture.md), [design](docs/design.md), [vision](docs/vision.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).
+See the [distribution review](docs/distribution.md) before sharing any build. The locked Rust build produces `target/release/runic`. Packaging writes the archive and SHA-256 under `target/dist/`. See [contributing](docs/contributing.md), [editor API](docs/editor-api.md), [architecture](docs/architecture.md), [design](docs/design.md), [vision](docs/vision.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).
