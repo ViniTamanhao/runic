@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 rune.workspace = true
 runic-markdown = { path = "../runic-markdown" }
+unicase.workspace = true
