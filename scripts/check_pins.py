@@ -19,3 +19,14 @@ subprocess.run([
     sys.executable, root / "scripts/check_rune_pins.py",
     "--rune-manifest", root / "Cargo.toml",
 ], check=True)
+
+external = Path("examples/external")
+with (external / "Cargo.toml").open("rb") as manifest:
+    consumer = tomllib.load(manifest)["dependencies"]["rune"]
+if (consumer["git"], consumer["rev"]) != (rune["git"], rune["rev"]):
+    sys.exit("External consumer must pin the same Rune source")
+subprocess.run([
+    sys.executable, root / "scripts/check_rune_pins.py",
+    "--rune-manifest", root / "Cargo.toml",
+    "--manifest", external / "Cargo.toml", "--lock", external / "Cargo.lock",
+], check=True)
