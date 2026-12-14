@@ -8,6 +8,9 @@ run = "cargo build --workspace --locked"
 [tasks.run]
 run = "cargo run --locked -p runic-app --"
 
+[tasks.example]
+run = "cargo run --locked -p runic-edit --example embed --"
+
 [tasks.fmt]
 run = "cargo fmt --all"
 
