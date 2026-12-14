@@ -60,6 +60,8 @@ impl SearchState {
         let current = focused.then(|| self.current_match()).flatten();
         self.open = false;
         self.query.focused = false;
+        self.hits.clear();
+        self.index = 0;
         current
     }
 

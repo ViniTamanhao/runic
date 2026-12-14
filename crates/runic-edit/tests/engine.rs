@@ -256,6 +256,7 @@ fn formatting_shortcuts_do_not_interfere_with_ime_composition() {
     rt.ime(Ime::Commit("日".into()));
     rt.frame(1. / 60.);
     assert_eq!(rt.state.editor.source(), "日");
+    assert_eq!(rt.state.editor.revision(), 1);
     assert_eq!(rt.state.changes, 1);
 }
 
@@ -621,4 +622,79 @@ fn mouse_selection_on_concealed_formatted_text_and_toggle_shortcut() {
     rt.update(|s, _| s.editor.set_caret(0));
     rt.frame(1. / 60.);
     assert_eq!(visible_text(&rt, "editor"), "See hello end");
+}
+
+#[test]
+fn revisions_track_bytes_across_history_and_equal_replacements() {
+    let mut ed = Editor::new("日");
+    ed.set_selection(3, 0);
+    ed.insert("日");
+    ed.insert("");
+    ed.replace_document("日", HistoryMode::Record);
+    assert_eq!(ed.revision(), 0);
+    assert!(!ed.can_undo());
+    ed.set_search_query("日");
+    ed.insert("日");
+    assert_eq!(ed.search().matches().len(), 2);
+    ed.replace_document("new", HistoryMode::Record);
+    assert!(ed.search().matches().is_empty());
+    assert!(ed.undo());
+    assert_eq!(ed.search().matches().len(), 2);
+    assert!(ed.redo());
+    assert!(!ed.redo());
+    assert_eq!(ed.revision(), 4);
+    ed.replace_document("new", HistoryMode::Reset);
+    assert!(!ed.search().is_open());
+    assert_eq!(ed.selection().focus, 0);
+    assert!(!ed.can_undo() && !ed.can_redo());
+    assert_eq!(ed.revision(), 4);
+    ed.replace_document("日", HistoryMode::Reset);
+    assert_eq!(ed.revision(), 5);
+}
+
+#[test]
+fn interactive_edits_notify_once_and_direct_edits_use_revision() {
+    let mut rt = mount("");
+    rt.update(|s, tx| s.editor.focus(tx));
+    rt.frame(0.);
+    press(&mut rt, Key::Backspace, false);
+    press(&mut rt, Key::Text("é".into()), false);
+    cmd(&mut rt, 'a', false);
+    rt.paste("é");
+    rt.frame(0.);
+    assert_eq!(rt.state.changes, 1);
+    rt.paste("a\r\n");
+    rt.frame(0.);
+    assert_eq!(rt.state.editor.source(), "éa\r\n");
+    assert_eq!(rt.state.changes, 2);
+    press(&mut rt, Key::Backspace, false);
+    cmd(&mut rt, 'z', false);
+    cmd(&mut rt, 'z', true);
+    assert_eq!(rt.state.changes, 5);
+    assert_eq!(rt.state.editor.revision(), 5);
+    rt.update(|s, _| {
+        s.editor.insert("x");
+        s.editor.toggle_mode();
+        s.editor.set_theme(Some(Theme::new(true)));
+        s.editor.set_search_query("x");
+    });
+    rt.frame(0.);
+    assert_eq!(rt.state.changes, 5);
+    assert_eq!(rt.state.editor.revision(), 6);
+}
+
+#[test]
+fn closing_find_removes_reveal_and_retains_query_for_reopen() {
+    let mut rt = mount("prefix **one**");
+    rt.update(|s, _| s.editor.set_search_query("**"));
+    rt.frame(0.);
+    assert_eq!(visible_text(&rt, "editor"), "prefix **one**");
+    rt.update(|s, tx| s.editor.close_search(tx));
+    rt.frame(0.);
+    assert_eq!(visible_text(&rt, "editor"), "prefix one");
+    assert!(rt.state.editor.search().matches().is_empty());
+    rt.update(|s, tx| s.editor.open_search(tx));
+    rt.frame(0.);
+    assert_eq!(rt.state.editor.search().matches().len(), 2);
+    assert_eq!(rt.state.editor.revision(), 0);
 }

@@ -133,26 +133,30 @@ impl Editor {
         self.edit.text.is_empty()
     }
 
-    /// Monotonically increasing counter incremented on committed content changes.
-    /// Presentation-only changes (mode, theme, search, caret movement) do not increment it.
+    /// Per-editor counter starting at zero, wrapping after u64::MAX.
+    /// Compare before and after a host command to observe committed byte changes.
+    /// Undoing back to a saved source advances this too. Compare bytes for dirty state.
+    /// Selection, preedit, mode, theme and search never advance it.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
     /// Replace the document contents with explicit history semantics.
     pub fn replace_document(&mut self, source: impl Into<String>, history: HistoryMode) {
+        let source = source.into();
+        let changed = self.source() != source;
         match history {
             HistoryMode::Reset => {
                 self.edit.replace_text(source);
                 self.edit.set_caret(0);
                 self.search.reset();
             }
-            HistoryMode::Record => {
-                self.edit.replace_text_recorded(source);
-                self.search.refresh(&self.edit.text);
-            }
+            HistoryMode::Record if changed => self.edit.replace_text_recorded(source),
+            HistoryMode::Record => return,
         }
-        self.revision = self.revision.wrapping_add(1);
+        if changed {
+            self.committed();
+        }
     }
 
     /// Current primary selection in committed UTF-8 source bytes.
@@ -195,7 +199,14 @@ impl Editor {
         if text.is_empty() && self.selection().is_collapsed() {
             return;
         }
+        let changed = self.selected_text() != text;
         self.edit.insert(text);
+        if changed {
+            self.committed();
+        }
+    }
+
+    fn committed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.search.refresh(&self.edit.text);
     }
@@ -213,8 +224,7 @@ impl Editor {
         let before = self.edit.text.clone();
         self.edit.undo();
         if self.edit.text != before {
-            self.revision = self.revision.wrapping_add(1);
-            self.search.refresh(&self.edit.text);
+            self.committed();
             true
         } else {
             false
@@ -226,8 +236,7 @@ impl Editor {
         let before = self.edit.text.clone();
         self.edit.redo();
         if self.edit.text != before {
-            self.revision = self.revision.wrapping_add(1);
-            self.search.refresh(&self.edit.text);
+            self.committed();
             true
         } else {
             false
@@ -321,8 +330,7 @@ impl Editor {
             e.insert(&replacement);
             e.set_selection(anchor, focus);
         });
-        self.revision = self.revision.wrapping_add(1);
-        self.search.refresh(&self.edit.text);
+        self.committed();
         true
     }
 
@@ -566,8 +574,9 @@ pub struct EditorView<'a, S: 'static> {
 }
 
 impl<'a, S: 'static> EditorView<'a, S> {
-    /// Register a callback invoked whenever committed document contents change
-    /// (typing, paste, undo/redo, or formatting commands).
+    /// Observe edits routed through this view, once after revision and search update.
+    /// Direct method calls have no host or transaction. Use [`Editor::revision`]
+    /// for those, including toolbar commands and document replacement.
     pub fn on_change(mut self, f: fn(&mut S, &mut Tx)) -> Self {
         self.on_change = Some(f);
         self
@@ -620,8 +629,7 @@ impl<'a, S: 'static> EditorView<'a, S> {
             })
             .on_input_change(move |state: &mut S, tx| {
                 let ed = access(state);
-                ed.revision = ed.revision.wrapping_add(1);
-                ed.search.refresh(&ed.edit.text);
+                ed.committed();
                 if ed.search.is_query_focused() {
                     ed.reveal_search_match(tx);
                 }
