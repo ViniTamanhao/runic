@@ -1,6 +1,6 @@
 # Desktop smoke test
 
-This is a human checklist. Physical-input items below were not verified by human hands for v0.1.3 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
+This is a human checklist. Physical-input items below were not verified by human hands for v0.1.4 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
 Run `mise run build`. In a fresh shell prepare two instances with the same private state root:
 
@@ -20,4 +20,10 @@ second=$!
 - [ ] **Clipboard & IME**: Copy concealed Markdown to another editor, paste multiline Unicode and CRLF back, and undo; compare raw source bytes. With a real IME, start Japanese preedit over a selection, press `Ctrl+B` (must not corrupt composition), commit and undo.
 - [ ] **Dialogs, recovery & file safety**: Exercise real Open and Save As portals, unavailable portal dismissal, dirty Quit cancel/discard, SIGKILL crash recovery (`Recover`, `Later`, `Discard`), external modification conflict protection, read-only files, symlinks and hard links.
 
-Automated coverage lives in the 65 workspace Rust tests, `scripts/smoke.py` and `scripts/native.py`.
+- [ ] **External consumer** Run `mise run external`. Switch panes, select words, use Ctrl+B and Ctrl+J, and undo independently. Open Find in both panes, step through matches and verify focus returns to the correct document.
+
+For 0.1.4, scripted Fedora 45 Wayland windows completed the external Find replay,
+save, real SIGKILL and explicit recovery save, unavailable portal, cancelled quit
+and discard. Runtime tests use in-memory clipboard and simulated IME. Headless
+PNGs and element trees cover both hosts separately. These checks leave physical
+input, real portal selection, screen readers, scaling and X11 unverified.

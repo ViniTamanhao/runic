@@ -48,4 +48,17 @@ mise exec -- target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --s
 mise exec -- python scripts/native.py
 ```
 
-Headless validation (`mise run check`) runs 65 Rust tests across `runic-markdown`, `runic-edit` (including `tests/engine.rs` multi-instance isolation, concealment, repeated toggle, key-repeat and mouse-selection tests) and `runic-app`, plus `scripts/smoke.py` covering `edit.json`, concealed `find.json` and the standalone `embed` example. Native Wayland scripted validation (`scripts/native.py`) passed all three flows (`save`, `recover` after real SIGKILL, and `portal-failure` dismissal/cancel/discard).
+Headless validation (`mise run check`) runs workspace tests across `runic-markdown`, `runic-edit` (including `tests/engine.rs` multi-instance isolation, concealment, repeated toggle, key-repeat and mouse-selection tests) and `runic-app`, plus `scripts/smoke.py` covering `edit.json`, concealed `find.json` and the standalone `embed` example. Native Wayland scripted validation (`scripts/native.py`) passed all three flows (`save`, `recover` after real SIGKILL, and `portal-failure` dismissal/cancel/discard).
+
+## 0.1.4 host feature selection
+
+The library disables Rune defaults. The app explicitly preserves its original
+feature list. The in-tree example gets fonts and PNG support as dev features.
+The independent Wayland host selects embedded fonts and titled frames, which
+also enable frame support. A fonts-only build compiled but left the optional
+Adwaita patch unused. Keep all five patches to match upstream's pin checker.
+Only the app requests native dialogs. Workspace-wide Cargo feature unification
+can mask missing features, so CI also runs `mise run integration` separately.
+Both lockfiles pass the upstream pin check. See the [manifest](external-integration.md)
+and [desktop evidence](manual-testing.md). The same pinned IME sanitization,
+clipboard workaround and one-frame scroll adjustment still apply.
