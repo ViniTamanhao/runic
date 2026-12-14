@@ -526,3 +526,39 @@ fn probe_contextual_concealment() {
     assert_eq!(rt.state.text, source);
     assert_eq!(stops, [4, 5, 6, 7, 9, 10, 11, 12, 13]);
 }
+
+#[path = "../../../scripts/workload.rs"]
+mod workload;
+
+#[test]
+#[ignore = "optimized workload study"]
+fn profile_workloads() {
+    use std::time::Instant;
+    for size in [10240, 102400, 1048576] {
+        let source = workload::workload(size);
+        let start = Instant::now();
+        let mut rt = runtime(&source);
+        rt.frame(0.);
+        eprintln!("bytes {} mount {:?}", source.len(), start.elapsed());
+        let mid = source.floor_char_boundary(source.len() / 2);
+        rt.update(|s, _| s.edit.set_caret(mid));
+        rt.frame(0.);
+        let start = Instant::now();
+        press(&mut rt, Key::Text("!".into()), false);
+        let edit = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..3 {
+            press(&mut rt, Key::Left, false);
+        }
+        let nav = start.elapsed() / 3;
+        assert_eq!(rt.state.edit.text.len(), source.len() + 1);
+        let start = Instant::now();
+        let hits = search::matches(&source, "HIT", false);
+        eprintln!(
+            "edit {edit:?} nav {nav:?} search {:?} hits {}",
+            start.elapsed(),
+            hits.len()
+        );
+        assert_eq!(hits.len(), source.matches("hit").count());
+    }
+}

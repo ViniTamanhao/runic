@@ -45,6 +45,9 @@ pub fn editor_with<S: 'static>(
 
 fn decorations(edit: &TextEdit, mode: Mode, t: Theme) -> (Vec<Span>, Vec<LineFill>) {
     let doc = Document::parse(&edit.text);
+    from_doc(edit, mode, t, &doc)
+}
+fn from_doc(edit: &TextEdit, mode: Mode, t: Theme, doc: &Document) -> (Vec<Span>, Vec<LineFill>) {
     let content_end = |e: &Element| {
         e.range.start
             + edit.text[e.range.clone()]
@@ -196,5 +199,33 @@ mod tests {
         assert_eq!(active(&e), [0, 2, 6, 13, 10, 12, 19]);
         e.set_selection(15, 19);
         assert!(active(&e).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../scripts/workload.rs"]
+mod workload;
+#[test]
+#[ignore = "optimized workload study"]
+fn profile_workloads() {
+    use std::time::Instant;
+    for size in [10240, 102400, 1048576] {
+        let edit = TextEdit::new(workload::workload(size));
+        let start = Instant::now();
+        let doc = Document::parse(&edit.text);
+        let parse = start.elapsed();
+        let start = Instant::now();
+        let spans = from_doc(&edit, Mode::Hybrid, Theme::new(false), &doc);
+        let build = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..5 {
+            std::hint::black_box(decorations(&edit, Mode::Hybrid, Theme::new(false)));
+        }
+        eprintln!(
+            "{} bytes {} spans parse {parse:?} build {build:?} repeat {:?}",
+            edit.text.len(),
+            spans.0.len(),
+            start.elapsed() / 5
+        );
     }
 }
