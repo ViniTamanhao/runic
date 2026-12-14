@@ -57,3 +57,9 @@ Each view rebuild still parses committed text, allocates element and marker vect
 ## Earlier feasibility probe
 
 v0.0.1 concealed the first simple double-asterisk pair per line when unfocused. Focus revealed all syntax and could reflow the field. v0.0.2 removed that probe. v0.0.3 uses [contextual color](design.md) to preserve individual caret stops.
+
+## Contextual concealment experiment at ab451bd
+
+Run `mise exec -- cargo test --locked -p runic-app probe_contextual -- --nocapture`. The isolated Runtime field hides both ends of each inactive strong or emphasis range with El::conceal. In `a **b** *i* z`, Right from byte 1 visits 4, 5, 6, 7, 9, 10, 11, 12, 13. It skips 2, 3 and 8 before an active owner can reveal itself. Compare the production arrows_walk_every_marker_and_grapheme regression.
+
+This matches Rune's documented transform policy. [DisplayMap offsets](../references/rune/crates/rune-edit/src/display_map/offsets.rs) collapse interior bytes onto one advance. Leading/trailing bias can select an edge. Atomic replacements also lose interior stops. Raw copy and undo can still use model bytes, but hidden-only selections and highlights have no width. Revealing on focus or Find would also change wrap positions, pointer targets and viewport geometry. Preedit adds its own mapping. We stopped at the navigation failure, without claiming wrapped, selection, Find or IME validation for hidden text. Revisit with source-wise motion before mapping, explicit reveal for pointer/selection/search and a public way to follow the caret after reflow. This is an integration limitation, separate from the earlier metric-change reproduction.

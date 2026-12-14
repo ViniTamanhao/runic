@@ -484,3 +484,45 @@ fn search_refreshes_after_raw_paste() {
     shortcut(&mut rt, 'l', true);
     assert_eq!(rt.state.dark, Some(false));
 }
+
+// Keep the experiment out of the production field. If Rune changes its
+// boundary policy, reconsider contextual concealment before updating this.
+#[test]
+fn probe_contextual_concealment() {
+    let source = "a **b** *i* z";
+    let mut rt = Runtime::new(
+        TextEdit::new(source),
+        |e, _| {
+            let ranges = [(2..7, 2..4, 5..7), (8..11, 8..9, 10..11)]
+                .into_iter()
+                .filter(|(owner, _, _)| !(owner.start..=owner.end).contains(&e.focus))
+                .flat_map(|(_, open, close)| [open, close]);
+            rune::text_input(e, Theme::BODY)
+                .key("body")
+                .label("Probe")
+                .on_edit(|s: &mut TextEdit| s)
+                .conceal(ranges)
+                .on_mount(|_: &mut TextEdit, tx| tx.focus("body", false))
+        },
+        (500., 320.),
+        Env::new(false, 1.),
+    );
+    rt.frame(0.);
+    rt.update(|s, _| s.set_caret(1));
+    rt.frame(0.);
+    let mut stops = vec![];
+    for _ in 0..source.len() {
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        stops.push(rt.state.focus);
+        if rt.state.focus == source.len() {
+            break;
+        }
+    }
+    eprintln!("concealed right stops {stops:?}");
+    assert_eq!(rt.state.text, source);
+    assert_eq!(stops, [4, 5, 6, 7, 9, 10, 11, 12, 13]);
+}
