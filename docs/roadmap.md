@@ -7,4 +7,4 @@
 | v0.0.3 | Hybrid Markdown rendering and visual foundations | Contextual marker colors, stable source coordinates, two palettes, wrapped drag and distant caret regressions, contrast checks and reduced-motion capture. |
 | v0.1.0 | First usable standalone Markdown editor | Open, edit, save and reopen plain files on Linux. Handle unsaved changes, external modifications and write failures without silent data loss. Validate native workflows. |
 
-Implemented through v0.0.3. See [design](design.md) and [validation and performance](rune.md). Next, build file ownership and recovery in the app, profile longer documents in optimized builds and validate native clipboard, IME and keyboard behavior before calling v0.1.0 usable.
+v0.1.0 is implemented for local experimental evaluation. See [validation](rune.md) and [measurements](performance.md). Before public distribution choose a license and review dependency notices. For v0.2.0 prioritize recovery after interruption, manual portal and IME coverage, safe metadata handling and profiling large documents before adding features.
