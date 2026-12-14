@@ -1,7 +1,9 @@
 //! CommonMark structure over borrowed, unmodified UTF-8 source.
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use std::{borrow::Cow, ops::Range};
+pub mod format;
 mod syntax;
+pub use format::{FormatCommand, TextChange};
 pub use syntax::Syntax;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
