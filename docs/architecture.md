@@ -5,7 +5,7 @@ The local dependency direction is `runic-app → runic-edit → runic-markdown`.
 ## Ownership and boundaries
 
 - **runic-markdown** owns UI-independent Markdown parsing (`Document::parse(&str)`), semantic element ranges (`elements()`, `at(byte)`), confirmed syntax markers (`syntax()`) and pure CommonMark-aware formatting transformations (`format::apply`). It has no Rune dependency. The source is authoritative even for incomplete syntax, escapes, entities, HTML and other unrepresented text.
-- **runic-edit** is a self-contained, embeddable Markdown editor engine (`Editor`). It encapsulates Rune's `TextEdit` (committed text, selection, caret, undo/redo history and IME state), the per-editor `ParseCache`, `Mode` (`Source` / `Hybrid`), `Theme` override, `EditorConfig`, formatting commands (`Command`) and keyboard routing, contextual concealment and source-to-visual `DisplayMap`, encapsulated `SearchState` (with independent query `TextEdit` and history), and change revision tracking (`revision()`). It has no window, filesystem or persistence policy and never depends on `runic-app`.
+- **runic-edit** is a self-contained, embeddable Markdown editor engine (`Editor`). It encapsulates Rune's `TextEdit` (committed text, selection, caret, undo/redo history and IME state), the per-editor `ParseCache`, `Mode` (`Mode::Source` = **Markdown**, `Mode::Hybrid` = **Live Preview**), `Theme` override, `EditorConfig`, formatting commands (`Command`) and keyboard routing (including `Tx::key_repeat()` suppression for formatting shortcuts), contextual concealment and source-to-visual `DisplayMap`, encapsulated `SearchState` (with independent query `TextEdit` and history), and change revision tracking (`revision()`). It has no window, filesystem or persistence policy and never depends on `runic-app`.
 - **runic-app** is a thin Linux desktop shell consuming `runic-edit::Editor` strictly through its public API. It owns the window, file baseline (`document::Document`), native file dialogs, destructive-action confirmations, crash recovery (`recovery::Recovery`), appearance override and application-level shortcuts.
 
 Each `Editor` maintains one private `ParseCache`. Each render or formatting call compares its cached source key byte for byte with Rune's committed text. On mismatch it drops old vectors before a full reparse. Matching bytes imply the same Markdown structure even with a different history; spans, line fills, concealed ranges and highlights are recomputed from current focus, selection, theme, mode and search state in $O(N)$ time.
@@ -15,15 +15,17 @@ Each `Editor` maintains one private `ParseCache`. Each render or formatting call
 We use `pulldown-cmark` 0.13.6 with default features disabled and task lists enabled. Its CommonMark offset iterator supplies balanced events with original UTF-8 byte ranges. `Element` contains a `Kind`, half-open UTF-8 byte range and optional parent index into the snapshot. `at(byte)` scans for enclosing elements from outermost to innermost and returns no matches inside a multibyte scalar, at EOF or beyond.
 
 `runic_markdown::format::apply(doc, anchor, focus, command)` computes minimal `TextChange { range, replacement, selection }` values from the parsed document:
-- Respects CommonMark delimiter flanking rules, escaping, backtick run lengths and paragraph boundaries.
-- Treats fenced and indented code blocks as no-ops; treats `ToggleBold`, `ToggleItalic` and `InsertLink` strictly inside inline code as no-ops.
-- `Editor::execute(command)` applies each `TextChange` inside `TextEdit::undo_group`, guaranteeing one logical undo step and restoring pre-command selection on undo.
+- Decomposes inline selections into eligible inline segments, preserving structural block prefixes (task checkboxes, list markers, blockquotes, ATX headings) and respecting block and paragraph boundaries.
+- Detects nested delimiter runs (e.g. `***hello***`, `**_hello_**`) and mixed formatted/unformatted selections so repeated toggles always alternate cleanly without accumulating delimiters.
+- Respects CommonMark delimiter flanking rules, escaping, backtick run lengths and CommonMark §6.1 inline code padding, verifying wrapping edits locally against `Document::parse` and returning `None` (no-op) when CommonMark would not recognize the generated syntax.
+- Treats fenced and indented code blocks as no-ops; treats `ToggleBold`, `ToggleItalic` and `InsertLink` strictly inside inline code as no-ops; treats whitespace-only bold/italic selections as no-ops.
+- `Editor::execute(command)` applies each text-modifying `TextChange` inside `TextEdit::undo_group`, guaranteeing one logical undo step and restoring pre-command selection on undo; no-op and selection-only changes (such as `Ctrl+K` selecting an existing link URL) never record undo history or mark the document dirty.
 
 ## Presentation, concealment and mapping
 
-`Document::syntax()` exposes `Syntax { owner, range }` in snapshot coordinates. In `Mode::Source`, every marker is accented and zero ranges are concealed.
+`Document::syntax()` exposes `Syntax { owner, range }` in snapshot coordinates. In `Mode::Source` (**Markdown**), every marker is accented and zero ranges are concealed.
 
-In `Mode::Hybrid`, `runic-edit` computes structural spans, line fills and contextual concealment ranges (`El::conceal`) in one linear pass (with $O(1)$ per-owner marker indexing):
+In `Mode::Hybrid` (**Live Preview**), `runic-edit` computes structural spans, line fills and contextual concealment ranges (`El::conceal`) in one linear pass (with $O(1)$ per-owner marker indexing):
 - Inactive `Strong`, `Emphasis`, `InlineCode`, ATX/Setext `Heading` markers (including separating space or underline newline), non-empty `Link` brackets/suffixes, `BlockQuote` `> ` prefixes and non-empty closed `FencedCode` fence lines are passed to Rune's `El::conceal` so they occupy zero visual advance.
 - List bullets/ordinals, task checkboxes and thematic breaks remain visible (quieted when inactive, accented when active) so structure stays legible.
 - Any construct touched by the focused caret (`start..=end`), overlapped by a non-empty selection (`lo < end && hi > start`), or whose concealable marker is overlapped by an active search match reveals its full syntax in teal accent.

@@ -1,8 +1,8 @@
 # Runic.md
 
-Runic.md is an experimental native Linux editor for one Markdown file at a time. Write in ordinary UTF-8 text with no account, database or workspace. Hybrid mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. Source accents every recognized marker. Switch freely without changing undo history or the file.
+Runic.md is an experimental native Linux editor for one Markdown file at a time. Write in ordinary UTF-8 text with no account, database or workspace. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
-**v0.1.2 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
+**v0.1.3 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
@@ -14,10 +14,10 @@ Use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session 
 From the directory containing your locally built archive and checksum, run
 
 ```sh
-sha256sum -c runic-0.1.2-linux-x86_64.tar.gz.sha256
-tar -xzf runic-0.1.2-linux-x86_64.tar.gz
-install -Dm755 runic-0.1.2-linux-x86_64/runic "$HOME/.local/bin/runic"
-"$HOME/.local/bin/runic" runic-0.1.2-linux-x86_64/example.md
+sha256sum -c runic-0.1.3-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.1.3-linux-x86_64.tar.gz
+install -Dm755 runic-0.1.3-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.1.3-linux-x86_64/example.md
 ```
 
 Launch `runic` for an empty document or `runic notes.md` for an existing file. The dot beside the name marks unsaved edits. New, Open and Quit offer Cancel or Discard when edits are pending. Cancel and save first to keep them.
@@ -37,7 +37,7 @@ Runic stores plaintext copies of committed text and the saved baseline in `$XDG_
 | Find, toggle case in Find | Ctrl+F, Alt+C |
 | Next, previous | F3 or Ctrl+G, add Shift for previous. Enter and Shift+Enter also work in Find |
 | Dismiss a prompt, error or Find | Esc |
-| Switch Source / Hybrid | Ctrl+E |
+| Switch Live Preview / Markdown | Ctrl+E |
 | Light, dark | Ctrl+Shift+L, Ctrl+Shift+K |
 | Toggle bold, italic, inline code | Ctrl+B, Ctrl+I, Ctrl+` |
 | Insert or edit link | Ctrl+K |

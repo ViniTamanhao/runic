@@ -1,10 +1,10 @@
 # Writing in Runic.md
 
-The page is a single editable Markdown string. Click **Hybrid** for live-preview contextual concealment or **Source** for permanently accented raw syntax. Switching preserves the editor model, focus on pointer presses, selection direction and undo history, and keeps a distant caret in view.
+The page is a single editable Markdown string. Click **Live Preview** for contextual concealment or **Markdown** for permanently accented raw syntax. Switching preserves the editor model, focus on pointer presses, selection direction and undo history, and keeps a distant caret in view.
 
 ## Contextual concealment and reveal
 
-In **Hybrid** mode, inactive Markdown delimiters are genuinely removed from the visual layout (zero advance width via Rune's `El::conceal` and `DisplayMap`), not merely dimmed or hidden with background color.
+In **Live Preview** mode (`Mode::Hybrid`), inactive Markdown delimiters are genuinely removed from the visual layout (zero advance width via Rune's `El::conceal` and `DisplayMap`), not merely dimmed or hidden with background color.
 
 - **Concealed when inactive**:
   - Strong (`**`, `__`), emphasis (`*`, `_`) and inline code (`` ` ``) delimiters.
@@ -23,17 +23,21 @@ In **Hybrid** mode, inactive Markdown delimiters are genuinely removed from the 
   - Visual arrow motion steps cleanly across inactive concealed boundaries into the construct, which immediately reveals its delimiters; once revealed, every source byte is reachable and editable.
   - Selection, clipboard copy/cut/paste, undo/redo, Find and file saves always operate on the authoritative UTF-8 Markdown source.
 
-In **Source** mode, zero ranges are concealed and all recognized markers use the teal accent.
+In **Markdown** mode (`Mode::Source`), zero ranges are concealed and all recognized markers use the teal accent.
 
 ## Formatting commands
 
-Formatting commands operate on the underlying Markdown source in both Source and Hybrid modes, record one logical undo step per command, preserve UTF-8/grapheme boundaries and ignore fenced/indented code blocks:
+Formatting commands operate on the underlying Markdown source in both **Markdown** and **Live Preview** modes, record one logical undo step per command, ignore OS key repeats when held, preserve selection direction and UTF-8/grapheme boundaries, and leave fenced/indented code blocks untouched:
 
-- `Ctrl+B` / `Ctrl+I`: toggle bold (`**`) / italic (`*`), handling collapsed carets (inserting/removing empty pairs), flanking whitespace, nested bold+italic, partial unformatting inside a span, and multi-paragraph selections.
-- `` Ctrl+` ``: toggle inline code, automatically choosing a backtick run longer than any backticks inside the selection and adding CommonMark edge padding when needed.
-- `Ctrl+K`: insert `[]()` on a collapsed caret, `[selection]()` on text, `[](url)` on URL-like selections, or select the destination URL when invoked inside an existing link.
-- `Ctrl+1`–`Ctrl+6`: set or toggle off ATX heading levels on touched lines without stacking `#` prefixes.
-- `Ctrl+Shift+X`: cycle plain lines → `- [ ] ` → `- [x] ` → `- [ ] ` on touched lines.
+- `Ctrl+B` / `Ctrl+I`: genuine semantic toggles for bold (`**`) / italic (`*`).
+  - Repeated presses alternate cleanly between formatted and unformatted states without accumulating delimiters.
+  - Preserves nested bold+italic (`***hello***`, `**_hello_**`), alternate valid delimiters (`_`, `__`), flanking whitespace, and block-level prefixes (task checkboxes `- [ ]` / `- [x]`, list markers, blockquotes `> `, ATX headings).
+  - For mixed formatted and unformatted selections, removes formatting if all eligible content already has it; otherwise applies formatting to eligible unformatted segments without duplicating existing delimiters.
+  - Whitespace-only selections and contexts where CommonMark flanking rules would reject the generated delimiters are explicit no-ops (no undo entry, no dirty state).
+- `` Ctrl+` ``: semantic toggle for inline code across single or multiple paragraphs, preserving block prefixes, choosing a backtick run longer than any inner backticks, and handling CommonMark §6.1 edge padding cleanly.
+- `Ctrl+K`: insert `[]()` on a collapsed caret, `[selection]()` on text (preserving block prefixes), `[](url)` on URL-like selections, or select the destination URL when invoked inside an existing inline link or autolink (without mutating text or history).
+- `Ctrl+1`–`Ctrl+6`: set or toggle off ATX heading levels on touched lines without stacking `#` prefixes (preserving leading blockquote `> ` prefixes).
+- `Ctrl+Shift+X`: cycle plain lines → `- [ ] ` → `- [x] ` → `- [ ] ` on touched lines (preserving leading blockquote `> ` prefixes).
 
 ## Visual tokens
 
@@ -41,6 +45,6 @@ Formatting commands operate on the underlying Markdown source in both Source and
 
 ## Shell, Find and Recovery
 
-The header keeps the current filename and dirty dot visible alongside file commands, Find, Hybrid/Source and appearance toggle. Find uses `Alt+C` for Match case (freeing `Ctrl+I` for italic), paints the active occurrence in teal and other results in copper, and reveals any concealed syntax overlapped by matches. Recovery prompts use the code wash with separate Recover, Later and Discard controls.
+The header keeps the current filename and dirty dot visible alongside file commands, Find, **Live Preview** / **Markdown** and appearance toggle. Find uses `Alt+C` for Match case (freeing `Ctrl+I` for italic), paints the active occurrence in teal and other results in copper, and reveals any concealed syntax overlapped by matches. Recovery prompts use the code wash with separate Recover, Later and Discard controls.
 
 See the updated headless [light page](images/runic-light.png) (showing active `#` reveal alongside concealed inline code, quote, heading, bold, italic, link and fenced code) and [dark search](images/runic-dark.png) at 860 × 780 points.

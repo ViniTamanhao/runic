@@ -51,8 +51,8 @@ See the complete standalone example in [embed.rs](../crates/runic-edit/examples/
 - **Authoritative source & replacement**: `source() -> &str`, `is_empty()`, `revision() -> u64`, `replace_document(source, HistoryMode::Reset | HistoryMode::Record)`.
 - **Selection & editing**: `selection() -> Selection`, `selected_text() -> &str`, `set_caret(byte)`, `set_selection(anchor, focus)`, `insert(text)`, `is_focused()`, `is_composing()`, `focus(tx)`.
 - **History**: `undo() -> bool`, `redo() -> bool`, `can_undo()`, `can_redo()`.
-- **Presentation**: `mode() -> Mode`, `set_mode(Mode)`, `set_mode_and_follow(Mode, tx)`, `toggle_mode()`, `toggle_mode_and_follow(tx)`, `follow_caret(tx)`.
-- **Formatting commands**: `execute(Command) -> bool`, `Editor::shortcut_command(&KeyEvent) -> Option<Command>`.
+- **Presentation**: `mode() -> Mode` (`Mode::Hybrid` = **Live Preview**, `Mode::Source` = **Markdown**), `set_mode(Mode)`, `set_mode_and_follow(Mode, tx)`, `toggle_mode()`, `toggle_mode_and_follow(tx)`, `follow_caret(tx)`.
+- **Formatting commands**: `execute(Command) -> bool`, `Editor::shortcut_command(&KeyEvent) -> Option<Command>`. Repeated key events (`Tx::key_repeat()`) are consumed without re-executing shortcuts; no-op commands return `false` without recording undo steps or firing `on_change`.
   - `Command::ToggleBold` (`Ctrl+B`)
   - `Command::ToggleItalic` (`Ctrl+I`)
   - `Command::InsertLink` (`Ctrl+K`)

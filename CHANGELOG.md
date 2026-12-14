@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3 · Editing Refinement · experimental, unpublished
+
+- Fixed Markdown formatting commands (`Ctrl+B`, `Ctrl+I`, `` Ctrl+` ``) to operate as genuine semantic toggles that never accumulate delimiters on repeated execution, including nested bold+italic (`***hello***`), multi-paragraph selections, mixed formatted/unformatted selections, overlapping delimiter selections, alternate `_`/`__` delimiters, and whitespace-only selections (safe no-op).
+- Preserved structural block prefixes (task list checkboxes `- [ ]` / `- [x]`, bullet/ordered list markers, blockquotes `> `, ATX heading hashes) when applying inline formatting commands and links.
+- Added a local CommonMark verification guard so wrapping transformations never emit unrecognized syntax that would accumulate delimiters on subsequent toggles.
+- Ignored OS keyboard repeat events (`Tx::key_repeat()`) for formatting shortcuts in `runic-edit` so holding a shortcut does not spam undo history or repeatedly toggle formatting.
+- Fixed CommonMark §6.1 inline code space-padding unwrap and autolink URL selection on `Ctrl+K`.
+- Renamed user-facing editing mode labels from **Hybrid** / **Source** to **Live Preview** / **Markdown** across the main application, standalone embedding example, accessibility labels, documentation and screenshots (preserving internal `Mode::Hybrid` and `Mode::Source` identifiers).
+- Expanded unit and Rune `Runtime` integration regression tests to 65 passing workspace tests, including mouse-drag selection over concealed formatted text and keyboard repeat handling.
+
 ## 0.1.2 · Editor Engine Consolidation · experimental, unpublished
 
 - Consolidated `runic-edit` into a self-contained, embeddable `Editor` engine owning committed document state, selection, undo/redo integration, parse cache, presentation mode, contextual concealment, formatting commands and search state.
