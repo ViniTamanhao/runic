@@ -28,3 +28,19 @@ if not (
 if not png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
     raise SystemExit("Missing PNG signature")
 print(f"Verified scripted input and caret in {tree}, rendered {png}")
+
+# The same source must survive command-line loading, search and navigation.
+source = Path("scripts/carriage.md")
+subprocess.run([
+    "cargo", "run", "--locked", "-p", "runic-app", "--", source,
+    "--script", "scripts/find.json", "--at", "0.75",
+    "--tree", out / "find.json", "--snap", out / "find.png",
+], check=True)
+elements = json.loads((out / "find.json").read_text())["elements"]
+by_key = {e["key"]: e for e in elements if e.get("key")}
+if not (
+    by_key["editor"]["text"].encode() == source.read_bytes()
+    and by_key["query"]["focused"] and by_key["query"]["text"] == "the"
+    and any(e.get("text") == "2 / 12" for e in elements)
+):
+    raise SystemExit("Unexpected search result or source after replay")

@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 rune.workspace = true
 runic-edit = { path = "../runic-edit" }
+rustix.workspace = true
