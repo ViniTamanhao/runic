@@ -480,6 +480,30 @@ fn formatting_commands_update_dirty_and_recovery_while_presentation_does_not() {
     assert_eq!(rt.state.editor.source(), "hello");
     assert!(!rt.state.dirty());
 
+    // Verify no-op formatting (whitespace-only selection) does not dirty or schedule recovery.
+    rt.state.editor.replace_document("   ", HistoryMode::Reset);
+    rt.state.save_to(file.clone());
+    assert!(!rt.state.dirty());
+    assert!(rt.state.recovery.due.is_none());
+    shortcut(&mut rt, 'a', false);
+    shortcut(&mut rt, 'i', false);
+    assert_eq!(rt.state.editor.source(), "   ");
+    assert!(!rt.state.dirty());
+    assert!(rt.state.recovery.due.is_none());
+
+    // Verify user-facing mode labels are "Live Preview" and "Markdown".
+    let tree = rt.elements();
+    let hybrid_btn = tree
+        .iter()
+        .find(|e| e.key.as_deref() == Some("hybrid"))
+        .unwrap();
+    let source_btn = tree
+        .iter()
+        .find(|e| e.key.as_deref() == Some("source"))
+        .unwrap();
+    assert_eq!(hybrid_btn.label.as_deref(), Some("Live Preview"));
+    assert_eq!(source_btn.label.as_deref(), Some("Markdown"));
+
     std::fs::remove_dir_all(dir).unwrap();
 }
 

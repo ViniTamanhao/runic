@@ -73,13 +73,13 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         ))
         .child(button(
             "hybrid",
-            "Hybrid",
+            "Live Preview",
             state.editor.mode() == Mode::Hybrid,
             |s, tx| s.editor.set_mode_and_follow(Mode::Hybrid, tx),
         ))
         .child(button(
             "source",
-            "Source",
+            "Markdown",
             state.editor.mode() == Mode::Source,
             |s, tx| s.editor.set_mode_and_follow(Mode::Source, tx),
         ));

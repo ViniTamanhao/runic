@@ -9,8 +9,8 @@ const SAMPLE: &str = "\
 
 This host depends only on **runic-edit** and *Rune*.
 
-- [ ] Press `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `Ctrl+\\`` or `Ctrl+1..6`
-- [ ] Toggle **Hybrid** and **Source** with `Ctrl+E`
+- [ ] Press `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `` Ctrl+` `` or `Ctrl+1..6`
+- [ ] Toggle **Live Preview** and **Markdown** with `Ctrl+E`
 - [ ] Search with `Ctrl+F` (`Alt+C` toggles case)
 
 > Inactive syntax is concealed from layout and reveals when edited.
@@ -66,6 +66,7 @@ fn view(host: &Host, cx: &mut Cx<Host>) -> El {
             .key(key)
             .role("button")
             .label(label)
+            .checked(active)
             .preserve_focus_on_press(true)
             .px(8.)
             .py(5.)
@@ -126,13 +127,13 @@ fn view(host: &Host, cx: &mut Cx<Host>) -> El {
         ))
         .child(btn(
             "hybrid",
-            "Hybrid",
+            "Live Preview",
             host.editor.mode() == Mode::Hybrid,
             |s, tx| s.editor.set_mode_and_follow(Mode::Hybrid, tx),
         ))
         .child(btn(
             "source",
-            "Source",
+            "Markdown",
             host.editor.mode() == Mode::Source,
             |s, tx| s.editor.set_mode_and_follow(Mode::Source, tx),
         ));
