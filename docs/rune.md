@@ -10,7 +10,7 @@ Initialize [references/rune](../references/rune) before making UI changes. Key v
 - [El::conceal](../references/rune/crates/rune/src/el/text/spans.rs): per-frame zero-width concealment on `text_input`; caret motion and hit-testing step across concealed ranges, accessibility exposes visible text, and copy/cut/find/undo operate on full `TextEdit::text`.
 - [TextEdit::undo_group](../references/rune/crates/rune-edit/src/history/edit.rs): groups multi-step replacements and selection updates into one logical undo step.
 - [TextEdit::replace_text](../references/rune/crates/rune-edit/src/document.rs) and [replace_text_recorded](../references/rune/crates/rune-edit/src/amend.rs): explicit history reset vs recorded replacement semantics.
-- [El::on_input_key](../references/rune/crates/rune/src/el/input.rs) and [CaretFollowCheck](../references/rune/crates/rune/src/runtime/selection/caret.rs): routes editor shortcuts strictly when the editor is focused and automatically requests `caret_follow` when the handler mutates text or caret.
+- [El::on_input_key](../references/rune/crates/rune/src/el/input.rs), [Tx::key_repeat](../references/rune/crates/rune/src/el/tx/keys.rs) and [CaretFollowCheck](../references/rune/crates/rune/src/runtime/selection/caret.rs): routes editor shortcuts strictly when the editor is focused, lets Runic suppress OS key repeats on formatting toggles, and automatically requests `caret_follow` when the handler mutates text or caret.
 - [Tx::read_highlights_after_layout_erased](../references/rune/crates/rune/src/el/tx/rects.rs) and `TextHighlight::caret`: post-layout highlight/caret geometry reads for offscreen search navigation and mode-switch caret following.
 
 ## Integration contract
@@ -48,4 +48,4 @@ mise exec -- target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --s
 mise exec -- python scripts/native.py
 ```
 
-Headless validation (`mise run check`) runs 57 Rust tests across `runic-markdown`, `runic-edit` (including `tests/engine.rs` multi-instance isolation and concealment tests) and `runic-app`, plus `scripts/smoke.py` covering `edit.json`, concealed `find.json` (432 glyphs vs 461 in v0.1.1), and the standalone `embed` example.
+Headless validation (`mise run check`) runs 65 Rust tests across `runic-markdown`, `runic-edit` (including `tests/engine.rs` multi-instance isolation, concealment, repeated toggle, key-repeat and mouse-selection tests) and `runic-app`, plus `scripts/smoke.py` covering `edit.json`, concealed `find.json` and the standalone `embed` example. Native Wayland scripted validation (`scripts/native.py`) passed all three flows (`save`, `recover` after real SIGKILL, and `portal-failure` dismissal/cancel/discard).
