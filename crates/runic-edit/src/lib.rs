@@ -24,7 +24,42 @@ pub fn editor_with<S: 'static>(
     mode: Mode,
     theme: Theme,
 ) -> El {
-    let (spans, fills) = decorations(edit, mode, theme);
+    field(edit, access, theme, decorations(edit, mode, theme))
+}
+
+/// One immutable snapshot per editor. Reuse depends on exact committed bytes,
+/// including when the host replaces the model or mutates its public string.
+#[derive(Default)]
+pub struct ParseCache(std::cell::RefCell<Option<Document<'static>>>);
+
+impl ParseCache {
+    fn decorations(&self, edit: &TextEdit, mode: Mode, theme: Theme) -> (Vec<Span>, Vec<LineFill>) {
+        let mut entry = self.0.borrow_mut();
+        if entry.as_ref().is_none_or(|d| d.source() != edit.text) {
+            // Release the old vectors before allocating the next full parse.
+            *entry = None;
+            *entry = Some(Document::parse(&edit.text).into_owned());
+        }
+        from_doc(edit, mode, theme, entry.as_ref().unwrap())
+    }
+
+    pub fn editor<S: 'static>(
+        &self,
+        edit: &TextEdit,
+        access: fn(&mut S) -> &mut TextEdit,
+        mode: Mode,
+        theme: Theme,
+    ) -> El {
+        field(edit, access, theme, self.decorations(edit, mode, theme))
+    }
+}
+
+fn field<S: 'static>(
+    edit: &TextEdit,
+    access: fn(&mut S) -> &mut TextEdit,
+    theme: Theme,
+    (spans, fills): (Vec<Span>, Vec<LineFill>),
+) -> El {
     text_input(edit, Theme::BODY)
         .on_edit(access)
         .on_input_paste(move |state: &mut S, content, _| {
@@ -217,9 +252,11 @@ fn profile_workloads() {
         let start = Instant::now();
         let spans = from_doc(&edit, Mode::Hybrid, Theme::new(false), &doc);
         let build = start.elapsed();
+        let cache = ParseCache::default();
+        std::hint::black_box(cache.decorations(&edit, Mode::Hybrid, Theme::new(false)));
         let start = Instant::now();
         for _ in 0..5 {
-            std::hint::black_box(decorations(&edit, Mode::Hybrid, Theme::new(false)));
+            std::hint::black_box(cache.decorations(&edit, Mode::Hybrid, Theme::new(false)));
         }
         eprintln!(
             "{} bytes {} spans parse {parse:?} build {build:?} repeat {:?}",
@@ -228,4 +265,31 @@ fn profile_workloads() {
             start.elapsed() / 5
         );
     }
+}
+
+#[test]
+fn reuse_requires_exact_text_and_rebuilds_active_markers() {
+    let cache = ParseCache::default();
+    let mut edit = TextEdit::new("**a**");
+    edit.focused = true;
+    let check = |e: &TextEdit| {
+        let t = Theme::new(false);
+        let spans = cache.decorations(e, Mode::Hybrid, t).0;
+        assert_eq!(spans, decorations(e, Mode::Hybrid, t).0);
+        assert_eq!(cache.0.borrow().as_ref().unwrap().source(), e.text);
+    };
+    check(&edit);
+    let first = cache.0.borrow().as_ref().unwrap().elements().as_ptr();
+    edit.set_selection(1, 4);
+    check(&edit);
+    assert_eq!(
+        first,
+        cache.0.borrow().as_ref().unwrap().elements().as_ptr()
+    );
+    edit.text.replace_range(.., "abcde");
+    check(&edit);
+    edit = TextEdit::new("*日*");
+    check(&edit);
+    edit.insert("**");
+    check(&edit);
 }

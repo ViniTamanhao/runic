@@ -1,6 +1,6 @@
 use super::{Action, App};
 use rune::{Curve, Cx, El, TextHighlight, Tx, col, row, text, text_input};
-use runic_edit::{Mode, Theme, editor_with};
+use runic_edit::{Mode, Theme};
 
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let dark = state.dark.unwrap_or_else(|| cx.system_dark());
@@ -96,7 +96,9 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .on_mount(|_: &mut App, tx| tx.focus("editor", false))
         .on_key_preview(App::key)
         .child(header);
-    let mut field = editor_with(&state.edit, |s: &mut App| &mut s.edit, state.mode, t)
+    let mut field = state
+        .cache
+        .editor(&state.edit, |s: &mut App| &mut s.edit, state.mode, t)
         .key("editor")
         .label("Markdown source")
         .w_full()

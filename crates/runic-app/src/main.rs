@@ -31,6 +31,7 @@ struct App {
     error: Option<String>,
     picking: bool,
     recovery: recovery::Recovery,
+    cache: runic_edit::ParseCache,
 }
 
 impl App {
