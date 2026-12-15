@@ -1749,3 +1749,332 @@ fn multi_doc_crash_recovery_inactive_scheduling_and_recover_all() {
 
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn wait_results(rt: &mut Runtime<App>) {
+    for _ in 0..250 {
+        rt.frame(0.025);
+        if rt.state.nav.panel.as_ref().unwrap().status.is_none() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!(
+        "search timed out: {:?}",
+        rt.state.nav.panel.as_ref().unwrap().status
+    );
+}
+
+#[test]
+fn navigation_dirty_buffers_history_local_find_and_focus() {
+    let dir = isolated_unique("navigator");
+    let path = dir.join("one.md");
+    std::fs::write(&path, "disk").unwrap();
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    assert!(rt.state.open_workspace_now(dir.clone(), false, false));
+    rt.state.recovery.init(dir.join(".drafts")).unwrap();
+    rt.update(|s, tx| assert!(s.open_file(path.clone(), Some(tx))));
+    rt.frame(0.);
+    press(&mut rt, Key::Text("Éß unsaved".into()), false);
+    let doc = rt.state.active;
+    let rev = ed(&rt).revision();
+    let original = ed(&rt).source().to_owned();
+    let due = rt.state.recovery.next_due();
+    shortcut(&mut rt, 'f', false);
+    press(&mut rt, Key::Text("disk".into()), false);
+    shortcut(&mut rt, 'p', false);
+    assert!(rt.state.nav.panel.as_ref().unwrap().input.focused);
+    press(&mut rt, Key::Escape, false);
+    assert!(ed(&rt).search().is_query_focused());
+    assert_eq!(ed(&rt).search().query(), "disk");
+    press(&mut rt, Key::Escape, false);
+    shortcut(&mut rt, 't', false);
+    press(&mut rt, Key::Text("UNSAVED".into()), false);
+    shortcut(&mut rt, 'f', true);
+    press(&mut rt, Key::Text("UNSAVED".into()), false);
+    wait_results(&mut rt);
+    let p = rt.state.nav.panel.as_ref().unwrap();
+    assert_eq!(p.results.hits.len(), 1);
+    assert_eq!(p.results.hits[0].preview, original);
+    assert_eq!(rt.state.docs.len(), 2);
+    assert_eq!(rt.state.recovery.next_due(), due);
+    press_key_mods(&mut rt, Key::Text("c".into()), Mods::ALT);
+    wait_results(&mut rt);
+    assert!(rt.state.nav.panel.as_ref().unwrap().results.hits.is_empty());
+    click_key(&mut rt, "workspace-case");
+    wait_results(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.active, doc);
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).selected_text(), "unsaved");
+    assert_eq!(ed(&rt).revision(), rev);
+    assert!(rt.state.active_dirty());
+    assert_eq!(rt.state.docs.len(), 2);
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(ed(&rt).source(), "disk");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "disk");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn navigation_offscreen_stale_and_workspace_switch() {
+    let dir = isolated_unique("offscreen-nav");
+    let other = isolated_unique("switch-nav");
+    std::fs::create_dir(dir.join("東京")).unwrap();
+    let path = dir.join("東京/é.md");
+    let source = format!("**first**\n{}**last**", "row\n".repeat(150));
+    std::fs::write(&path, &source).unwrap();
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    shortcut(&mut rt, 'p', false);
+    assert!(rt.state.nav.panel.is_none());
+    rt.update(|s, _| assert!(s.open_workspace_now(dir.clone(), false, false)));
+    rt.frame(0.);
+    shortcut(&mut rt, 'f', true);
+    press(&mut rt, Key::Text("*".into()), false);
+    rt.frame(0.1);
+    press(&mut rt, Key::Text("*".into()), false);
+    wait_results(&mut rt);
+    assert_eq!(rt.state.nav.panel.as_ref().unwrap().results.hits.len(), 4);
+    for _ in 0..3 {
+        press(&mut rt, Key::Down, false)
+    }
+    press(&mut rt, Key::Up, false);
+    press(&mut rt, Key::Enter, false);
+    rt.frame(0.05);
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).selected_text(), "**");
+    assert_eq!(ed(&rt).selection().anchor, source.find("**last").unwrap());
+    assert!(rt.scroll_offset_f64("page").unwrap().1 > 100.);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_ref().is_some_and(|s| s.contains("**last**")))
+    );
+    assert!(!rt.state.active_dirty());
+    shortcut(&mut rt, 'p', false);
+    wait_results(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.docs.len(), 1);
+    std::fs::write(dir.join("fresh.md"), "fresh").unwrap();
+    shortcut(&mut rt, 'f', true);
+    press(&mut rt, Key::Text("fresh".into()), false);
+    wait_results(&mut rt);
+    std::fs::write(dir.join("fresh.md"), "other").unwrap();
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.docs.len(), 1);
+    assert!(rt.state.nav.panel.as_ref().unwrap().status.is_some());
+    shortcut(&mut rt, 'p', false);
+    rt.frame(0.1);
+    rt.update(|s, tx| {
+        s.config = ConfigStore::with_paths(dir.join(".config"), dir.join(".state")).0;
+        s.request(Action::OpenWorkspace(other.clone()), tx)
+    });
+    rt.frame(0.05);
+    assert!(rt.state.nav.panel.is_none());
+    shortcut(&mut rt, 'p', false);
+    wait_results(&mut rt);
+    assert!(rt.state.nav.panel.as_ref().unwrap().results.hits.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(other).unwrap();
+}
+
+#[test]
+fn navigation_discovery_rank_cache_and_limits() {
+    use crate::search::*;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        sync::atomic::AtomicBool,
+    };
+    let root = isolated_unique("discovery");
+    for folder in ["a", "b", "東京", ".hidden", ".runic"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("Résumé.MD"), "日\nStraße Straße").unwrap();
+    }
+    fs::write(root.join("Résumé.md.bak.md"), "").unwrap();
+    fs::write(root.join("R-é-s-u-m-é.md"), "").unwrap();
+    fs::write(root.join("bad.md"), [255]).unwrap();
+    fs::write(root.join("binary.md"), [0]).unwrap();
+    fs::write(root.join("ignored.txt"), "Straße").unwrap();
+    fs::File::create(root.join("huge.md"))
+        .unwrap()
+        .set_len(FILE_LIMIT as u64 + 1)
+        .unwrap();
+    symlink(root.join("a"), root.join("alias")).unwrap();
+    symlink(root.join("a/Résumé.MD"), root.join("alias.md")).unwrap();
+    fs::write(root.join("denied.md"), "Straße").unwrap();
+    fs::set_permissions(root.join("denied.md"), fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = fs::File::open(root.join("denied.md")).is_err();
+    let mut q = Query {
+        root: root.clone(),
+        kind: Kind::Files,
+        needle: "RÉSUMÉ.md".into(),
+        sensitive: false,
+        buffers: Default::default(),
+    };
+    let mut cache = Cache::default();
+    let mut find = |q: &Query| run(q, &mut cache, &AtomicBool::new(false));
+    let hits = find(&q).hits;
+    assert_eq!(hits.len(), 5);
+    assert_eq!(hits[0].path, Path::new("a/Résumé.MD"));
+    assert_eq!(hits[1].path, Path::new("b/Résumé.MD"));
+    assert_eq!(hits[3].path, Path::new("Résumé.md.bak.md"));
+    q.needle = "東rés".into();
+    let result = find(&q);
+    assert_eq!(result.hits.len(), 1);
+    let hit = &result.hits[0];
+    assert_eq!(
+        hit.marks
+            .iter()
+            .map(|r| &hit.path.to_str().unwrap()[r.clone()])
+            .collect::<String>(),
+        "東Rés"
+    );
+    q.kind = Kind::Content;
+    q.needle = "STRASSE".into();
+    let result = find(&q);
+    assert_eq!(result.skipped, 3 + usize::from(denied));
+    assert_eq!(result.hits.len(), 6 + usize::from(!denied));
+    let h = &result.hits[1];
+    assert_eq!(h.line, 2);
+    assert_eq!(h.range, Some(12..19));
+    assert_eq!(&h.preview[h.preview_mark.clone().unwrap()], "Straße");
+    assert_eq!(&h.snippet[h.highlight.clone().unwrap()], "Straße");
+    q.sensitive = true;
+    assert!(find(&q).hits.is_empty());
+    fs::rename(root.join("a"), root.join("moved")).unwrap();
+    symlink(root.join("moved"), root.join("a")).unwrap();
+    assert!(h.reopen(&root).is_err());
+    fs::write(root.join("b/Résumé.MD"), "STRASSE").unwrap();
+    let new = find(&q);
+    assert_eq!(new.hits.len(), 1);
+    fs::remove_file(root.join(&new.hits[0].path)).unwrap();
+    assert!(new.hits[0].reopen(&root).is_err());
+    assert!(find(&q).hits.is_empty());
+    fs::write(root.join("new.markdown"), "STRASSE ".repeat(LIMIT + 1)).unwrap();
+    let full = find(&q);
+    assert!(full.limited);
+    assert_eq!(full.hits.len(), LIMIT);
+    assert!(
+        run(&q, &mut Cache::default(), &AtomicBool::new(true))
+            .hits
+            .is_empty()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "release workspace search timing, run separately for each size"]
+fn measure_workspace_queries() {
+    use crate::search::*;
+    use std::{fs, sync::atomic::AtomicBool, time::Instant};
+    let count = std::env::var("RUNIC_FILES")
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    let root = isolated_unique("nav-profile");
+    let note = "The quick brown fox jumps over the lazy dog.\n".repeat(90);
+    for i in 0..count {
+        let folder = root.join(format!("notes-{}", i / 100));
+        if i % 100 == 0 {
+            fs::create_dir(&folder).unwrap()
+        }
+        fs::write(
+            folder.join(format!("sample-{i:05}.md")),
+            if i % 100 == 0 {
+                format!("{note}TARGET")
+            } else {
+                note.clone()
+            },
+        )
+        .unwrap();
+    }
+    let mut q = Query {
+        root: root.clone(),
+        kind: Kind::Content,
+        needle: "target".into(),
+        sensitive: false,
+        buffers: Default::default(),
+    };
+    let mut cache = Cache::default();
+    for kind in [Kind::Content, Kind::Files] {
+        q.kind = kind;
+        if kind == Kind::Files {
+            q.needle = "smp0".into();
+            cache = Cache::default()
+        }
+        for i in 0..6 {
+            let start = Instant::now();
+            let r = run(&q, &mut cache, &AtomicBool::new(false));
+            eprintln!(
+                "{} {i} {:?} {} hits",
+                q.needle,
+                start.elapsed(),
+                r.hits.len()
+            );
+        }
+    }
+    drop(cache);
+    if std::env::var_os("RUNIC_FRAMES").is_some() {
+        let mut rt = runtime("");
+        rt.poll = Some(App::poll);
+        rt.update(|s, _| assert!(s.open_workspace_now(root.clone(), false, false)));
+        rt.frame(0.);
+        shortcut(&mut rt, 'f', true);
+        press(&mut rt, Key::Text("t".into()), false);
+        rt.frame(0.10);
+        let mut times = vec![];
+        for c in "arget".chars() {
+            let start = Instant::now();
+            press(&mut rt, Key::Text(c.to_string()), false);
+            times.push(start.elapsed());
+        }
+        let start = Instant::now();
+        wait_results(&mut rt);
+        assert_eq!(
+            rt.state.nav.panel.as_ref().unwrap().results.hits.len(),
+            count.div_ceil(100)
+        );
+        eprintln!(
+            "key frames {times:?}, simulated poll wait {:?}",
+            start.elapsed()
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn navigation_explorer_escape_empty_tabs_and_changed_buffer() {
+    let dir = isolated_unique("nav-focus");
+    let path = dir.join("file.md");
+    std::fs::write(&path, "target").unwrap();
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.update(|s, _| assert!(s.open_workspace_now(dir.clone(), false, false)));
+    rt.frame(0.);
+    press(&mut rt, Key::Function(6), false);
+    shortcut(&mut rt, 'p', false);
+    press(&mut rt, Key::Escape, false);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("explorer-tree")));
+    shortcut(&mut rt, 'w', false);
+    assert!(rt.state.docs.is_empty());
+    shortcut(&mut rt, 'p', false);
+    wait_results(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(ed(&rt).source(), "target");
+    shortcut(&mut rt, 'f', true);
+    press(&mut rt, Key::Text("target".into()), false);
+    wait_results(&mut rt);
+    rt.update(|s, _| {
+        let ed = s.active_editor_mut();
+        ed.set_caret(0);
+        ed.insert("π");
+    });
+    press(&mut rt, Key::Enter, false);
+    wait_results(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(ed(&rt).selection().anchor, 2);
+    assert_eq!(ed(&rt).selected_text(), "target");
+    std::fs::remove_dir_all(dir).unwrap();
+}

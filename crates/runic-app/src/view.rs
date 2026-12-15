@@ -8,6 +8,16 @@ const SMALL_LABEL: TextStyle = TextStyle::new(12., 500.);
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let dark = state.dark.unwrap_or_else(|| cx.system_dark());
     let t = Theme::new(dark);
+    let root = col()
+        .key("shell")
+        .w_full()
+        .h_full()
+        .fill(t.paper)
+        .on_mount(|s: &mut App, tx| s.focus_active(tx))
+        .on_key_preview(App::key);
+    if let Some(panel) = &state.nav.panel {
+        return root.child(navigation_view(panel, t, cx.window_size()));
+    }
     let motion = Curve::linear(if cx.is_reduced_motion() {
         0.
     } else {
@@ -104,14 +114,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             |s, _| s.set_dark(Some(true))
         },
     ));
-    let mut root = col()
-        .key("shell")
-        .w_full()
-        .h_full()
-        .fill(t.paper)
-        .on_mount(|s: &mut App, tx| s.focus_active(tx))
-        .on_key_preview(App::key)
-        .child(header);
+    let mut root = root.child(header);
 
     if let Some(action) = &state.pending {
         match action {
@@ -807,4 +810,250 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         .child(list);
 
     panel.child(tree)
+}
+
+fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32, f32)) -> El {
+    use crate::search::Kind;
+    let files = p.kind == Kind::Files;
+    let title = if files {
+        "Find file"
+    } else {
+        "Search workspace"
+    };
+    let toggle = |key: &str, label: &str, on: bool, action: fn(&mut App, &mut Tx)| {
+        row()
+            .key(key.to_owned())
+            .role("button")
+            .label(label.to_owned())
+            .px(9.)
+            .py(7.)
+            .radius(6.)
+            .fill(if on { t.selection } else { t.paper })
+            .hover_fill(t.accent.alpha(0.15))
+            .preserve_focus_on_press(true)
+            .on_press(action)
+            .child(text(label.to_owned()).font(Theme::LABEL).color(if on {
+                t.accent
+            } else {
+                t.secondary
+            }))
+    };
+    let mut bar = row()
+        .w_full()
+        .gap(8.)
+        .center_y()
+        .child(text(title).font(TextStyle::new(15., 650.)).color(t.ink))
+        .child(
+            text_input(&p.input, TextStyle::new(16., 500.))
+                .key("workspace-query")
+                .max_len(257)
+                .label(title)
+                .placeholder(
+                    if files {
+                        "Name or path"
+                    } else {
+                        "Literal text"
+                    },
+                    t.secondary,
+                )
+                .single_line()
+                .min_w(0.)
+                .grow(1.)
+                .px(12.)
+                .py(9.)
+                .radius(6.)
+                .fill(t.wash)
+                .color(t.ink)
+                .caret(t.caret, t.selection)
+                .on_edit_opt(|s: &mut App| s.nav.panel.as_mut().map(|p| &mut p.input))
+                .on_input_change(App::query_changed),
+        );
+    if !files {
+        bar = bar.child(toggle(
+            "workspace-case",
+            "Match case",
+            p.sensitive,
+            App::navigation_case,
+        ))
+    }
+    bar = bar.child(toggle(
+        "workspace-close",
+        "Esc",
+        false,
+        App::dismiss_navigation,
+    ));
+    let hits = &p.results.hits;
+    let mut status = p.status.clone().unwrap_or_else(|| {
+        if hits.is_empty() {
+            "No results".into()
+        } else {
+            format!(
+                "{} of {}{}",
+                p.selected + 1,
+                hits.len(),
+                if files { " files" } else { " matches" }
+            )
+        }
+    });
+    if p.results.limited {
+        status.push_str(" · limit 200")
+    }
+    if p.results.scan_limit {
+        status.push_str(" · scan limit reached")
+    }
+    if p.results.skipped > 0 {
+        status.push_str(&format!(
+            " · {} skipped (access, encoding or size)",
+            p.results.skipped
+        ))
+    }
+    let compact = width < 700. && height >= 480.;
+    let list_height = if compact {
+        (height - 120.) * 0.48
+    } else {
+        height - 120.
+    };
+    let item_height = if files { 38. } else { 58. };
+    let n = (list_height / item_height).floor().max(1.) as usize;
+    let start = p
+        .selected
+        .saturating_sub(n / 2)
+        .min(hits.len().saturating_sub(n));
+    let mut list = col().key("workspace-results").min_w(0.).min_h(0.);
+    list = if compact {
+        list.w_full().h(list_height)
+    } else {
+        list.w((width * 0.44).min(460.)).h_full()
+    };
+    let mark = |r: &std::ops::Range<usize>| {
+        rune::Span::new(r.start, r.end)
+            .color(t.accent)
+            .weight(750.)
+            .bg(t.accent.alpha(0.14), 0.)
+    };
+    for (i, hit) in hits.iter().enumerate().skip(start).take(n) {
+        let selected = i == p.selected;
+        let mut name = row().w_full().center_y().gap(5.).child(
+            text(hit.path.display().to_string())
+                .font(TextStyle::new(14., 550.))
+                .color(t.ink)
+                .spans(hit.marks.iter().map(mark).collect::<Vec<_>>())
+                .grow(1.)
+                .min_w(0.)
+                .single_line()
+                .truncate_fade(),
+        );
+        if !files {
+            name = name.child(
+                text(format!("L{}", hit.line))
+                    .font(SMALL_LABEL)
+                    .color(t.secondary),
+            )
+        }
+        let mut item = col()
+            .key(format!("result-{i}"))
+            .w_full()
+            .h(item_height)
+            .gap(3.)
+            .px(10.)
+            .py(8.)
+            .radius(5.)
+            .fill(if selected { t.selection } else { t.paper })
+            .hover_fill(t.accent.alpha(0.10))
+            .preserve_focus_on_press(true)
+            .on_press(move |s: &mut App, tx: &mut Tx| s.open_result(i, tx))
+            .child(name);
+        if !files {
+            item = item.child(
+                text(hit.snippet.clone())
+                    .font(Theme::LABEL)
+                    .color(t.secondary)
+                    .spans(hit.highlight.iter().map(mark).collect::<Vec<_>>())
+                    .w_full()
+                    .single_line()
+                    .truncate_fade(),
+            )
+        }
+        list = list.child(item);
+    }
+    let mut preview = col()
+        .key("workspace-preview")
+        .min_w(0.)
+        .min_h(0.)
+        .grow(1.)
+        .px(16.)
+        .py(12.)
+        .fill(t.wash)
+        .radius(8.)
+        .gap(10.);
+    if let Some(hit) = hits.get(p.selected) {
+        preview = preview
+            .child(
+                text(hit.path.display().to_string())
+                    .w_full()
+                    .single_line()
+                    .truncate_fade()
+                    .font(Theme::LABEL)
+                    .color(t.accent),
+            )
+            .child(
+                col()
+                    .key(format!("preview-{}", p.selected))
+                    .w_full()
+                    .grow(1.)
+                    .min_h(0.)
+                    .scroll(Default::default())
+                    .child(
+                        text(if hit.preview.is_empty() {
+                            "Empty file".to_string()
+                        } else {
+                            hit.preview.clone()
+                        })
+                        .font(TextStyle::new(15., 400.).lh(23.))
+                        .color(t.ink)
+                        .w_full()
+                        .spans(hit.preview_mark.iter().map(mark).collect::<Vec<_>>()),
+                    ),
+            );
+    }
+    let panes = if compact { col() } else { row() };
+    col()
+        .key("navigator")
+        .w_full()
+        .h_full()
+        .fill(t.paper)
+        .px(18.)
+        .py(14.)
+        .gap(10.)
+        .child(bar)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    text(status)
+                        .grow(1.)
+                        .min_w(0.)
+                        .font(SMALL_LABEL)
+                        .color(t.secondary),
+                )
+                .child(
+                    text(if width >= 700. {
+                        "↑ ↓  Navigate     Enter  Open     Esc  Close"
+                    } else {
+                        "↑ ↓   Enter"
+                    })
+                    .font(SMALL_LABEL)
+                    .color(t.secondary),
+                ),
+        )
+        .child(
+            panes
+                .w_full()
+                .min_h(0.)
+                .grow(1.)
+                .gap(14.)
+                .child(list)
+                .child(preview),
+        )
 }
