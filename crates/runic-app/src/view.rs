@@ -55,6 +55,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let active_mode = active_doc.map_or(state.mode, |d| d.editor.mode());
 
     let mut header = bar()
+        .key("header")
         .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.12))
         .child(button(
             "sidebar",
@@ -124,6 +125,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 let message = format!("Save changes to {name} before closing?");
                 root = root.child(
                     bar()
+                        .key("pending-bar")
                         .fill(t.wash)
                         .child(text(message).font(Theme::LABEL).color(t.ink).grow(1.))
                         .child(button(
@@ -206,6 +208,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 };
                 root = root.child(
                     bar()
+                        .key("pending-bar")
                         .fill(t.wash)
                         .child(text(message).font(Theme::LABEL).color(t.ink).grow(1.))
                         .child(button("cancel", "Cancel", true, App::escape))
@@ -221,6 +224,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     } else if let Some(error) = &state.error {
         root = root.child(
             bar()
+                .key("error-bar")
                 .child(
                     text(error.clone())
                         .font(Theme::LABEL)
@@ -247,6 +251,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             )
         };
         let mut banner = bar()
+            .key("recovery-bar")
             .fill(t.wash)
             .child(text(msg).font(Theme::LABEL).color(t.ink).grow(1.).min_w(0.));
         if count > 1 {
@@ -277,6 +282,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             let count = search.current_index().map_or(0, |i| i + 1);
             editor_pane = editor_pane.child(
                 bar()
+                    .key("find-bar")
                     .child(open.editor.search_input(App::active_editor_mut, t))
                     .child(
                         text(format!("{count} / {total}"))
@@ -323,7 +329,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         editor_pane = editor_pane.child(empty_state_view(state, t, motion));
     }
 
-    let mut body = row().w_full().grow(1.).min_h(0.);
+    let mut body = row().key("body").w_full().grow(1.).min_h(0.);
     if state.explorer.visible {
         body = body.child(sidebar_view(state, t, motion));
     }
