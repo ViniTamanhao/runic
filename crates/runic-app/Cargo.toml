@@ -1,6 +1,6 @@
 [package]
 name = "runic-app"
-description = "Native Linux single-document Markdown editor"
+description = "Native Linux Markdown workspace and editor"
 repository.workspace = true
 version.workspace = true
 license.workspace = true
