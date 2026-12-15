@@ -47,17 +47,34 @@ Every create, rename, move, and delete operation is validated against the canoni
 4. **Explicit destructive confirmation**: Deleting a file or directory always requires explicit user confirmation before touching disk.
 5. **Durability and error isolation**: Parent directories are synced after filesystem mutations. Any filesystem error (permission denied, collision, missing entry, invalid path) is surfaced in the error banner without corrupting the open editor buffer or workspace state.
 
-## Active-document lifecycle
+## Multi-document lifecycle and tabs
 
-Runic v0.2.0 maintains **one active editor and document at a time** (tabs and multi-document buffers are deferred).
+Runic v0.2.1 replaces the single-document model with a horizontal tab bar managing multiple independent open documents inside `runic-app`:
 
-- Selecting a Markdown file in the explorer opens it through the same `Document::open` validation and unsaved-change protection used by standalone `Open`.
-- Existing atomic-save (`renameat_with` `EXCHANGE` / `NOREPLACE`), inode/timestamp/content conflict detection, permission/link/xattr checks, and crash recovery remain unchanged.
-- **Operations affecting the active document or an ancestor directory**:
-  - **Rename / Move**: When the active document or any of its parent directories is renamed or moved inside the workspace, Runic updates `Document::path` to the new path while preserving the editor buffer, selection, undo history, saved baseline, and file stamp (same-filesystem rename preserves inode and metadata). If the buffer is dirty, crash recovery is rescheduled for the updated path.
-  - **Delete**: When a confirmed delete removes the active document or an ancestor directory:
-    - If the document is **clean**, it is closed and reset to an empty untitled document.
-    - If the document has **unsaved edits**, Runic preserves the live editor text and detaches the document from the deleted path (`path = None`, `stamp = None`, `saved = ""`) so the user can save their work elsewhere via **Save As** without data loss.
+- **Per-document ownership**: Each open tab owns a stable `DocId`, an independent `runic-edit::Editor` (committed source, undo/redo history, selection, caret, parse cache and Find state), its filesystem path and saved baseline (`Document`), tracked scroll position, and independent crash recovery slot.
+- **Tab switching**: Switching tabs (`Ctrl+Tab` / `Ctrl+Shift+Tab` or clicking a tab) mounts the target `Editor`, restores its scroll offset and focuses it without reconstructing the editor, losing history, or discarding unsaved edits. Inactive editors are unmounted so they do not intercept input or perform rendering work.
+- **Duplicate prevention and disambiguation**: Opening a file already open in another tab (via the explorer or native Open dialog) activates its existing tab instead of opening a duplicate. When open tabs share the same filename in different directories, Runic appends the shortest distinguishing parent directory suffix.
+- **Tab overflow and empty state**: The tab strip scrolls horizontally with wheel support and edge fades, automatically scrolling the active tab into view. Closing a tab selects an adjacent tab; closing the final tab leaves a usable empty state with quick actions and active shortcuts.
+- **Data integrity and transitions**:
+  - **Save / Save As** targets only the active document. Save As rejects destinations already owned by another open tab.
+  - **Closing a dirty tab** (`Ctrl+W` or tab `×`) activates the tab and prompts for **Save**, **Discard**, or **Cancel**.
+  - **Closing a workspace** (`Ctrl+Shift+W`) inspects every open workspace-owned document; if any are dirty, Runic requires confirmation before discarding and leaves standalone/untitled tabs open.
+  - **Switching workspaces** (`Ctrl+Shift+O`) inspects all dirty open documents and validates the target directory before closing existing tabs; cancelled or failed transitions preserve every open document.
+  - **Quitting** (`Ctrl+Q` or window close) inspects all open documents and defers exit if any tab has unsaved changes.
+- **Operations affecting open documents or ancestor directories**:
+  - **Rename / Move**: When a file or directory is renamed or moved inside the workspace, Runic updates `Document::path` on **every** affected open document while preserving each editor's buffer, selection, undo history, saved baseline, and file stamp, rescheduling recovery for any affected dirty document.
+  - **Delete**: When a confirmed delete removes a file or ancestor directory:
+    - Affected **clean** documents are closed automatically.
+    - Affected **dirty** documents keep their live editor text and history as untitled documents (`path = None`, `stamp = None`, `saved = ""`) so the user can save them elsewhere via **Save As** without data loss.
+  - **Failure isolation**: Failed create, rename, move, or delete operations leave all open documents untouched and consistent.
+
+### Multi-document crash recovery
+
+- Each dirty document maintains its own exclusively locked `RMD1` `.draft` checkpoint under private `$XDG_STATE_HOME/runic/recovery/`, keyed by its stable `DocId`.
+- Recovery timers continue running for inactive dirty tabs and flush synchronously during `App::poll`.
+- Checkpoints are removed independently on save, confirmed discard, tab close, or undo back to clean.
+- On launch, Runic claims all unlocked valid drafts so multiple interrupted documents can be recovered into independent tabs (individually or via **Recover All**) with original saved baselines and external-modification checks intact, without ever overwriting originals on disk.
+- Automatic restoration of clean open tabs across launches is deferred to v0.2.3.
 
 ## Configuration architecture
 
@@ -103,7 +120,8 @@ sidebar_visible = true # true | false
 
 ## Known limitations and deferred functionality
 
-- **Single active document**: One editor buffer is open at a time; tabs and split views belong to a later milestone.
+- **Session restoration**: Automatic restoration of clean open tabs across launches is deferred to v0.2.3 (interrupted dirty drafts are recovered via private XDG state).
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.1.
 - **Manual refresh**: External filesystem changes are reflected on explicit refresh (`F5` / **Refresh**) and after in-app operations; live OS filesystem watching (`inotify`) is deferred.
 - **Scoped search**: Find (`Ctrl+F`) operates on the active document only; workspace-wide search and fuzzy file finding are deferred.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.0.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.1.

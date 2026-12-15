@@ -1,7 +1,8 @@
-//! A locked file follows the session through each atomic replacement.
-use crate::document::{Document, Stamp, Temporary};
+//! Per-document locked recovery files follow each dirty tab through atomic replacements.
+use crate::document::{DocId, Document, Stamp, Temporary};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
+    collections::HashMap,
     fs::{self, DirBuilder, File},
     io::{self, Error, Read, Write},
     os::unix::{
@@ -12,12 +13,17 @@ use std::{
 };
 
 #[derive(Default)]
+struct DocSlot {
+    slot: Option<Slot>,
+    due: Option<f64>,
+    limit: Option<f64>,
+}
+
+#[derive(Default)]
 pub struct Recovery {
     dir: Option<PathBuf>,
-    current: Option<Slot>,
-    pub offer: Option<Draft>,
-    pub due: Option<f64>,
-    limit: Option<f64>,
+    slots: HashMap<DocId, DocSlot>,
+    pub offers: Vec<Draft>,
 }
 
 struct Slot {
@@ -120,17 +126,19 @@ impl Recovery {
     }
 
     fn scan(&mut self) -> io::Result<()> {
-        let mut bad = None;
+        let mut paths = Vec::new();
         for entry in fs::read_dir(self.dir.as_ref().unwrap())? {
             let path = entry?.path();
-            if path.extension().is_none_or(|s| s != "draft") {
-                continue;
+            if path.extension().is_some_and(|s| s == "draft") {
+                paths.push(path);
             }
+        }
+        paths.sort();
+
+        let mut bad = None;
+        for path in paths {
             match Slot::claim(path.clone()) {
-                Ok(Some(draft)) => {
-                    self.offer = Some(draft);
-                    break;
-                }
+                Ok(Some(draft)) => self.offers.push(draft),
                 Ok(None) => (),
                 Err(e) => bad = Some(Error::other(format!("Skipped {} · {e}", path.display()))),
             }
@@ -138,22 +146,47 @@ impl Recovery {
         bad.map_or(Ok(()), Err)
     }
 
-    pub fn schedule(&mut self, now: f64) -> Option<f64> {
+    pub fn has_offers(&self) -> bool {
+        !self.offers.is_empty()
+    }
+
+    pub fn current_offer(&self) -> Option<&Draft> {
+        self.offers.first()
+    }
+
+    pub fn dismiss_offers(&mut self) {
+        self.offers.clear();
+    }
+
+    pub fn schedule(&mut self, id: DocId, now: f64) -> Option<f64> {
         self.dir.as_ref()?;
-        let limit = *self.limit.get_or_insert(now + 3.);
-        self.due = Some((now + 0.65).min(limit));
-        self.due
+        let entry = self.slots.entry(id).or_default();
+        let limit = *entry.limit.get_or_insert(now + 3.);
+        entry.due = Some((now + 0.65).min(limit));
+        self.next_due()
     }
 
-    fn reset(&mut self) {
-        self.due = None;
-        self.limit = None;
+    pub fn next_due(&self) -> Option<f64> {
+        self.slots.values().filter_map(|s| s.due).reduce(f64::min)
     }
 
-    pub fn write(&mut self, doc: &Document, text: &str) -> io::Result<()> {
-        self.reset();
+    pub fn due_ids(&self, now: f64) -> Vec<DocId> {
+        let mut ids: Vec<DocId> = self
+            .slots
+            .iter()
+            .filter_map(|(&id, s)| s.due.is_some_and(|d| now >= d).then_some(id))
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    pub fn write(&mut self, id: DocId, doc: &Document, text: &str) -> io::Result<()> {
+        if let Some(entry) = self.slots.get_mut(&id) {
+            entry.due = None;
+            entry.limit = None;
+        }
         if !doc.dirty(text) {
-            return self.clear();
+            return self.clear(id);
         }
         let dir = self
             .dir
@@ -166,9 +199,14 @@ impl Recovery {
             &doc.saved,
             text,
         ))?;
+        let existing_path = self
+            .slots
+            .get(&id)
+            .and_then(|e| e.slot.as_ref())
+            .map(|s| s.path.clone());
         // A PID can be reused while a previous draft still exists.
         let mut temp = Temporary::create(dir)?;
-        while self.current.is_none() && temp.path.with_extension("draft").try_exists()? {
+        while existing_path.is_none() && temp.path.with_extension("draft").try_exists()? {
             temp = Temporary::create(dir)?;
         }
         temp.file.try_lock()?;
@@ -177,42 +215,67 @@ impl Recovery {
         temp.file.write_all(&data)?;
         temp.file.sync_all()?;
         let lock = temp.file.try_clone()?;
-        let name = if let Some(slot) = &self.current {
-            fs::rename(&temp.path, &slot.path)?;
-            slot.path.clone()
+        let name = if let Some(target) = existing_path {
+            fs::rename(&temp.path, &target)?;
+            target
         } else {
             let name = temp.path.with_extension("draft");
             renameat_with(CWD, &temp.path, CWD, &name, RenameFlags::NOREPLACE)?;
             name
         };
         temp.cleanup = false;
-        self.current = Some(Slot {
+        let entry = self.slots.entry(id).or_default();
+        entry.slot = Some(Slot {
             path: name,
             _lock: lock,
         });
         File::open(dir)?.sync_all()
     }
 
-    pub fn clear(&mut self) -> io::Result<()> {
-        self.reset();
-        if let Some(slot) = &self.current {
+    pub fn clear(&mut self, id: DocId) -> io::Result<()> {
+        if let Some(entry) = self.slots.remove(&id)
+            && let Some(slot) = entry.slot
+        {
             slot.remove()?;
         }
-        self.current = None;
         Ok(())
     }
 
-    pub fn accept(&mut self) -> Option<(Document, String)> {
-        let draft = self.offer.take()?;
-        self.current = Some(draft.slot);
+    pub fn clear_all(&mut self) -> io::Result<()> {
+        let ids: Vec<DocId> = self.slots.keys().copied().collect();
+        let mut first_err = None;
+        for id in ids {
+            if let Err(e) = self.clear(id)
+                && first_err.is_none()
+            {
+                first_err = Some(e);
+            }
+        }
+        first_err.map_or(Ok(()), Err)
+    }
+
+    pub fn accept_first(&mut self, id: DocId) -> Option<(Document, String)> {
+        if self.offers.is_empty() {
+            return None;
+        }
+        let draft = self.offers.remove(0);
+        self.slots.insert(
+            id,
+            DocSlot {
+                slot: Some(draft.slot),
+                due: None,
+                limit: None,
+            },
+        );
         Some((draft.doc, draft.text))
     }
 
-    pub fn reject(&mut self) -> io::Result<()> {
-        if let Some(draft) = &self.offer {
-            draft.slot.remove()?;
+    pub fn reject_first(&mut self) -> io::Result<()> {
+        if self.offers.is_empty() {
+            return Ok(());
         }
-        self.offer = None;
-        self.scan()
+        self.offers[0].slot.remove()?;
+        self.offers.remove(0);
+        Ok(())
     }
 }

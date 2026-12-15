@@ -340,6 +340,15 @@ impl Editor {
         tx.focus(self.config.editor_key.clone(), false);
     }
 
+    /// Clear focus flags on both the document field and its Find query input.
+    ///
+    /// Multi-document hosts that unmount an inactive editor while reusing element keys
+    /// call this before switching tabs so stale model focus flags cannot steal focus on remount.
+    pub fn blur(&mut self) {
+        self.edit.focused = false;
+        self.search.blur();
+    }
+
     /// Execute a Markdown formatting command as a single logical undo step.
     ///
     /// Returns `true` if committed document bytes changed.

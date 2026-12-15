@@ -2,7 +2,7 @@
 
 Runic.md is an experimental native Linux Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
-**v0.2.0 · early-alpha release.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
+**v0.2.1 · early-alpha release.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
@@ -14,13 +14,13 @@ Use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session 
 From the directory containing the downloaded or locally built archive and checksum, run
 
 ```sh
-sha256sum -c runic-0.2.0-linux-x86_64.tar.gz.sha256
-tar -xzf runic-0.2.0-linux-x86_64.tar.gz
-install -Dm755 runic-0.2.0-linux-x86_64/runic "$HOME/.local/bin/runic"
-"$HOME/.local/bin/runic" runic-0.2.0-linux-x86_64/example.md
+sha256sum -c runic-0.2.1-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.2.1-linux-x86_64.tar.gz
+install -Dm755 runic-0.2.1-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.2.1-linux-x86_64/example.md
 ```
 
-Launch `runic` to reopen your last workspace (or start an empty document), `runic notes.md` for standalone single-file editing, or `runic path/to/folder` to open a local workspace directory. The dot beside the name marks unsaved edits. New, Open, Workspace transitions, and Quit offer Cancel or Discard when edits are pending. Cancel and save first to keep them.
+Launch `runic` to reopen your last workspace (or start an empty document), `runic notes.md` for standalone single-file editing, or `runic path/to/folder` to open a local workspace directory. Multiple Markdown documents stay open in a compact horizontal tab bar (`Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle tabs), each keeping independent undo history, selection, scroll position, Find state, and crash recovery. The dot beside a tab marks unsaved edits; closing a dirty tab offers **Save**, **Discard**, or **Cancel**, and workspace transitions or Quit protect every dirty tab.
 
 ## Workspaces, file explorer and configuration
 
@@ -40,15 +40,16 @@ See [workspace architecture](docs/workspace.md) for full safety guarantees and s
 
 ## Interrupted writing
 
-After interruption, **Recover** (Ctrl+R) opens a draft as unsaved text. **Later** (Esc) keeps it for a future launch. **Discard** (Ctrl+Shift+D) deletes that draft. Runic offers one available draft at a time. Starting to edit instead leaves it on disk. Relaunch to check for others. Recovery never writes the original. Save explicitly or use Save As with a new name if the file changed.
+After interruption, **Recover** (Ctrl+R) opens an interrupted draft in a tab as unsaved text, and **Recover All** restores every interrupted draft into independent tabs at once. **Later** (Esc) keeps drafts on disk for a future launch. **Discard** (Ctrl+Shift+D) deletes the offered draft. Recovery never writes the original. Save explicitly or use Save As with a new name if the file changed.
 
-Runic stores plaintext copies of committed text and the saved baseline in `$XDG_STATE_HOME/runic/recovery` (default `~/.local/state/runic/recovery`). These files are private to your user, unencrypted and potentially included in backups. A checkpoint is due after 650 ms idle or three seconds of continuous editing. Slow frames or storage can delay it. Recent edits and unfinished IME text may be lost. A successful save, undo back to clean or confirmed discard removes the active checkpoint. Keep independent backups.
+Runic stores plaintext copies of committed text and the saved baseline in `$XDG_STATE_HOME/runic/recovery` (default `~/.local/state/runic/recovery`), with one exclusively locked `.draft` file per dirty tab. These files are private to your user, unencrypted and potentially included in backups. Each dirty document schedules its own checkpoint after 650 ms idle or three seconds of continuous editing (including inactive tabs). Slow frames or storage can delay it. Recent edits and unfinished IME text may be lost. A successful save, undo back to clean, tab close or confirmed discard removes that document's checkpoint. Keep independent backups.
 
 ## Keyboard
 
 | Action | Keys |
 | --- | --- |
-| New, Open, Save, Save As | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S |
+| New tab, Close tab, Next / Previous tab | Ctrl+T (or Ctrl+N), Ctrl+W, Ctrl+Tab / Ctrl+Shift+Tab |
+| Open, Save, Save As | Ctrl+O, Ctrl+S, Ctrl+Shift+S |
 | Open Workspace, Close Workspace | Ctrl+Shift+O, Ctrl+Shift+W |
 | Toggle file explorer sidebar, focus tree | Ctrl+Shift+B, F6 |
 | Refresh workspace tree | F5 |

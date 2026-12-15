@@ -708,3 +708,22 @@ fn cached_document_allows_nested_read_only_inspection() {
         editor.with_document(|again| assert!(std::ptr::eq(doc, again)));
     });
 }
+
+#[test]
+fn blur_clears_editor_and_search_query_focus() {
+    let mut rt = mount("hello world");
+    rt.update(|s, tx| s.editor.focus(tx));
+    rt.frame(1. / 60.);
+    assert!(rt.state.editor.is_focused());
+
+    rt.update(|s, tx| s.editor.open_search(tx));
+    rt.frame(1. / 60.);
+    assert!(rt.state.editor.search().is_open());
+    assert!(rt.state.editor.search().is_query_focused());
+
+    rt.update(|s, _| s.editor.blur());
+    assert!(!rt.state.editor.is_focused());
+    assert!(!rt.state.editor.search().is_query_focused());
+    // Search stays open with its query preserved after blur.
+    assert!(rt.state.editor.search().is_open());
+}

@@ -3,18 +3,47 @@ use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use runic_edit::{Mode, Theme, search};
 
+fn app_with_source(source: &str) -> App {
+    let mut app = App::default();
+    if !source.is_empty() {
+        let doc = app.active_doc_mut().unwrap();
+        doc.editor.replace_document(source, HistoryMode::Reset);
+        doc.pristine_initial = false;
+    }
+    app
+}
+
 fn runtime(source: &str) -> Runtime<App> {
     let mut rt = Runtime::new(
-        App {
-            editor: Editor::new(source),
-            ..App::default()
-        },
+        app_with_source(source),
         view,
         (500.0, 320.0),
         Env::new(false, 1.0),
     );
     rt.frame(0.0);
     rt
+}
+
+fn ed(rt: &Runtime<App>) -> &Editor {
+    &rt.state.active_doc().expect("active doc").editor
+}
+
+fn active_doc(rt: &Runtime<App>) -> &Document {
+    &rt.state.active_doc().expect("active doc").doc
+}
+
+fn press_key_mods(rt: &mut Runtime<App>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+}
+
+fn click_key(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("missing element {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
 }
 
 fn press(rt: &mut Runtime<App>, key: Key, shift: bool) {
@@ -33,7 +62,7 @@ fn click(rt: &mut Runtime<App>) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
-    assert!(rt.state.editor.is_focused());
+    assert!(ed(rt).is_focused());
 }
 
 fn shortcut(rt: &mut Runtime<App>, letter: char, shift: bool) {
@@ -63,20 +92,23 @@ fn hybrid_conceals_inactive_and_preserves_authoritative_source() {
     };
     // Inactive in Hybrid: bold delimiters are genuinely concealed from layout.
     assert_eq!(visible(&rt), "See café.");
-    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(ed(&rt).source(), source);
 
     // Focusing at caret 0 keeps **café** inactive and concealed.
     click(&mut rt);
-    rt.update(|s, _| s.editor.set_caret(0));
+    rt.update(|s, _| s.active_editor_mut().set_caret(0));
     rt.frame(1. / 60.);
     assert_eq!(visible(&rt), "See café.");
-    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(ed(&rt).source(), source);
 
     // Moving caret inside **café** reveals its syntax.
-    rt.update(|s, _| s.editor.set_caret(source.find("café").unwrap()));
+    rt.update(|s, _| {
+        s.active_editor_mut()
+            .set_caret(source.find("café").unwrap())
+    });
     rt.frame(1. / 60.);
     assert_eq!(visible(&rt), source);
-    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(ed(&rt).source(), source);
 }
 
 #[test]
@@ -86,15 +118,15 @@ fn navigation_and_selection_use_utf8_boundaries() {
     press(&mut rt, Key::Text("é".into()), false);
     press(&mut rt, Key::Enter, false);
     press(&mut rt, Key::Text("東京".into()), false);
-    assert_eq!(rt.state.editor.source(), "é\n東京");
+    assert_eq!(ed(&rt).source(), "é\n東京");
     press(&mut rt, Key::Left, false);
-    assert_eq!(rt.state.editor.selection().focus, "é\n東".len());
+    assert_eq!(ed(&rt).selection().focus, "é\n東".len());
     press(&mut rt, Key::Left, true);
-    assert_eq!(rt.state.editor.selected_text(), "東");
+    assert_eq!(ed(&rt).selected_text(), "東");
     press(&mut rt, Key::Text("北".into()), false);
-    assert_eq!(rt.state.editor.source(), "é\n北京");
+    assert_eq!(ed(&rt).source(), "é\n北京");
     press(&mut rt, Key::Up, false);
-    assert!(rt.state.editor.selection().focus <= "é".len());
+    assert!(ed(&rt).selection().focus <= "é".len());
 }
 
 #[test]
@@ -114,28 +146,28 @@ fn shortcuts_round_trip_raw_multiline_source() {
     rt.use_clipboard(&clipboard);
     click(&mut rt);
     shortcut(&mut rt, 'a', false);
-    assert_eq!(rt.state.editor.selected_text(), source);
+    assert_eq!(ed(&rt).selected_text(), source);
     shortcut(&mut rt, 'c', false);
     assert_eq!(clipboard.text().as_deref().unwrap(), source);
-    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(ed(&rt).source(), source);
     shortcut(&mut rt, 'x', false);
-    assert_eq!(rt.state.editor.source(), "");
+    assert_eq!(ed(&rt).source(), "");
     assert_eq!(clipboard.text().as_deref().unwrap(), source);
     shortcut(&mut rt, 'v', false);
     // Rune delivers the queued paste on the next frame.
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.editor.source(), source);
-    assert_eq!(
-        rt.state.editor.selection().range(),
-        (source.len(), source.len())
-    );
+    assert_eq!(ed(&rt).source(), source);
+    assert_eq!(ed(&rt).selection().range(), (source.len(), source.len()));
     shortcut(&mut rt, 'z', false);
-    assert!(rt.state.editor.is_empty());
+    assert!(ed(&rt).is_empty());
     shortcut(&mut rt, 'z', true);
-    assert_eq!(rt.state.editor.source(), source);
-    rt.update(|s, _| s.editor.set_caret(source.find('\n').unwrap() + 1));
+    assert_eq!(ed(&rt).source(), source);
+    rt.update(|s, _| {
+        s.active_editor_mut()
+            .set_caret(source.find('\n').unwrap() + 1)
+    });
     press(&mut rt, Key::Backspace, false);
-    assert_eq!(rt.state.editor.source(), source.replacen("\r\n", "", 1));
+    assert_eq!(ed(&rt).source(), source.replacen("\r\n", "", 1));
 }
 
 #[test]
@@ -148,17 +180,17 @@ fn multiline_replacement_history_restores_selection_and_caret() {
     for _ in 0..6 {
         press(&mut rt, Key::Left, true);
     }
-    assert_eq!(rt.state.editor.selected_text(), "**é**\n東京");
-    let before = rt.state.editor.selection();
+    assert_eq!(ed(&rt).selected_text(), "**é**\n東京");
+    let before = ed(&rt).selection();
     press(&mut rt, Key::Text("*new*".into()), false);
-    assert_eq!(rt.state.editor.source(), "A *new*");
-    assert_eq!(rt.state.editor.selection().range(), (7, 7));
+    assert_eq!(ed(&rt).source(), "A *new*");
+    assert_eq!(ed(&rt).selection().range(), (7, 7));
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), "A **é**\n東京");
-    assert_eq!(rt.state.editor.selection(), before);
+    assert_eq!(ed(&rt).source(), "A **é**\n東京");
+    assert_eq!(ed(&rt).selection(), before);
     shortcut(&mut rt, 'z', true);
-    assert_eq!(rt.state.editor.source(), "A *new*");
-    assert_eq!(rt.state.editor.selection().range(), (7, 7));
+    assert_eq!(ed(&rt).source(), "A *new*");
+    assert_eq!(ed(&rt).selection().range(), (7, 7));
 }
 
 #[test]
@@ -167,17 +199,17 @@ fn navigation_and_deletion_respect_clusters() {
     click(&mut rt);
     press(&mut rt, Key::Text("é👩🏽‍💻🇧🇷".into()), false);
     press(&mut rt, Key::Left, true);
-    assert_eq!(rt.state.editor.selected_text(), "🇧🇷");
+    assert_eq!(ed(&rt).selected_text(), "🇧🇷");
     press(&mut rt, Key::Delete, false);
     press(&mut rt, Key::Backspace, false);
-    assert_eq!(rt.state.editor.source(), "é");
+    assert_eq!(ed(&rt).source(), "é");
     press(&mut rt, Key::Left, false);
-    assert_eq!(rt.state.editor.selection().focus, 0);
+    assert_eq!(ed(&rt).selection().focus, 0);
     press(&mut rt, Key::Delete, false);
-    assert_eq!(rt.state.editor.source(), "");
+    assert_eq!(ed(&rt).source(), "");
     press(&mut rt, Key::Text("é".into()), false);
     press(&mut rt, Key::Backspace, false);
-    assert_eq!(rt.state.editor.source(), "e");
+    assert_eq!(ed(&rt).source(), "e");
 }
 
 #[test]
@@ -185,19 +217,19 @@ fn ime_preedit_is_transient_and_commit_is_undoable() {
     use rune::Ime;
     let mut rt = runtime("**x**");
     click(&mut rt);
-    rt.update(|s, _| s.editor.set_selection(2, 3));
+    rt.update(|s, _| s.active_editor_mut().set_selection(2, 3));
     rt.frame(1.0 / 60.0);
     rt.ime(Ime::Preedit("に".into(), Some((3, 3)), vec![]));
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.editor.source(), "**x**");
-    assert!(rt.state.editor.is_composing());
+    assert_eq!(ed(&rt).source(), "**x**");
+    assert!(ed(&rt).is_composing());
     rt.ime(Ime::Commit("日".into()));
     rt.frame(1.0 / 60.0);
-    assert!(!rt.state.editor.is_composing());
-    assert_eq!(rt.state.editor.source(), "**日**");
-    assert_eq!(rt.state.editor.selection().range(), (5, 5));
+    assert!(!ed(&rt).is_composing());
+    assert_eq!(ed(&rt).source(), "**日**");
+    assert_eq!(ed(&rt).selection().range(), (5, 5));
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), "**x**");
+    assert_eq!(ed(&rt).source(), "**x**");
 }
 
 #[test]
@@ -219,7 +251,7 @@ fn caret_follows_typing_and_vertical_movement() {
             "step {i}: {caret:?} outside {page:?}"
         );
     }
-    assert_eq!(rt.state.editor.selection().focus, 0);
+    assert_eq!(ed(&rt).selection().focus, 0);
 }
 
 #[test]
@@ -228,7 +260,7 @@ fn typing_in_a_long_document_keeps_the_suffix() {
     let mut rt = runtime(&source);
     click(&mut rt);
     let middle = source.len() / 2;
-    rt.update(|s, _| s.editor.set_caret(middle));
+    rt.update(|s, _| s.active_editor_mut().set_caret(middle));
     rt.frame(1.0 / 60.0);
     let start = std::time::Instant::now();
     for c in "*東京*".chars() {
@@ -239,16 +271,16 @@ fn typing_in_a_long_document_keeps_the_suffix() {
         source.len(),
         start.elapsed()
     );
-    assert_eq!(rt.state.editor.selection().focus, middle + "*東京*".len());
+    assert_eq!(ed(&rt).selection().focus, middle + "*東京*".len());
     let start = std::time::Instant::now();
     for _ in 0..4 {
         press(&mut rt, Key::Left, false);
     }
     eprintln!("four left arrows and frames: {:?}", start.elapsed());
-    assert_eq!(rt.state.editor.selection().focus, middle);
+    assert_eq!(ed(&rt).selection().focus, middle);
     let mut expected = source;
     expected.insert_str(middle, "*東京*");
-    assert_eq!(rt.state.editor.source(), expected);
+    assert_eq!(ed(&rt).source(), expected);
 }
 
 #[test]
@@ -257,14 +289,14 @@ fn paste_replaces_only_the_selected_bytes() {
         let mut rt = runtime("é\r\nold\t ");
         click(&mut rt);
         let start = "é\r\n".len();
-        rt.update(|s, _| s.editor.set_selection(start, start + 3));
+        rt.update(|s, _| s.active_editor_mut().set_selection(start, start + 3));
         rt.paste(pasted);
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.editor.source(), format!("é\r\n{pasted}\t "));
-        assert_eq!(rt.state.editor.selection().focus, start + pasted.len());
+        assert_eq!(ed(&rt).source(), format!("é\r\n{pasted}\t "));
+        assert_eq!(ed(&rt).selection().focus, start + pasted.len());
         shortcut(&mut rt, 'z', false);
-        assert_eq!(rt.state.editor.source(), "é\r\nold\t ");
-        assert_eq!(rt.state.editor.selected_text(), "old");
+        assert_eq!(ed(&rt).source(), "é\r\nold\t ");
+        assert_eq!(ed(&rt).selected_text(), "old");
     }
 }
 
@@ -280,8 +312,8 @@ fn choose(rt: &mut Runtime<App>, mode: Mode) {
     rt.pointer_up(x, y);
     rt.frame(1. / 60.);
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.editor.mode(), mode);
-    assert!(rt.state.editor.is_focused());
+    assert_eq!(ed(rt).mode(), mode);
+    assert!(ed(rt).is_focused());
 }
 
 #[test]
@@ -289,24 +321,24 @@ fn switching_modes_preserves_selection_and_history() {
     let source = "# Title\n**café** and `東京`";
     let mut rt = runtime(source);
     click(&mut rt);
-    rt.update(|s, _| s.editor.set_selection(source.len(), 2));
+    rt.update(|s, _| s.active_editor_mut().set_selection(source.len(), 2));
     rt.frame(1. / 60.);
     choose(&mut rt, Mode::Source);
-    let sel = rt.state.editor.selection();
+    let sel = ed(&rt).selection();
     assert_eq!((sel.anchor, sel.focus), (source.len(), 2));
     press(&mut rt, Key::Text("é".into()), false);
-    assert_eq!(rt.state.editor.source(), "# é");
+    assert_eq!(ed(&rt).source(), "# é");
     choose(&mut rt, Mode::Hybrid);
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), source);
-    assert_eq!(rt.state.editor.selected_text(), &source[2..]);
+    assert_eq!(ed(&rt).source(), source);
+    assert_eq!(ed(&rt).selected_text(), &source[2..]);
     choose(&mut rt, Mode::Source);
     shortcut(&mut rt, 'z', true);
-    assert_eq!(rt.state.editor.source(), "# é");
+    assert_eq!(ed(&rt).source(), "# é");
 }
 
 fn point(rt: &mut Runtime<App>, byte: usize) -> (f32, f32) {
-    rt.update(|s, _| s.editor.set_caret(byte));
+    rt.update(|s, _| s.active_editor_mut().set_caret(byte));
     rt.frame(1. / 60.);
     let rect = rt
         .elements()
@@ -332,12 +364,12 @@ fn pointer_round_trips_across_heading_nested_markup_and_wrap() {
     assert!(v - y > Theme::GUTTER);
     rt.pointer_down(x, y);
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.editor.selection().focus, start);
+    assert_eq!(ed(&rt).selection().focus, start);
     rt.pointer_move(u, v);
     rt.frame(1. / 60.);
     rt.pointer_up(u, v);
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.editor.selected_text(), &source[start..end]);
+    assert_eq!(ed(&rt).selected_text(), &source[start..end]);
     assert_eq!(point(&mut rt, end), (u, v));
 }
 
@@ -348,29 +380,29 @@ fn arrows_walk_every_marker_in_source_and_reveal_in_hybrid() {
 
     // Source mode: every marker byte and grapheme is visited sequentially.
     choose(&mut rt, Mode::Source);
-    rt.update(|s, _| s.editor.set_caret(0));
+    rt.update(|s, _| s.active_editor_mut().set_caret(0));
     rt.frame(1. / 60.);
     for byte in [1, 2, 3, 6, 21, 22, 23, 24] {
         press(&mut rt, Key::Right, false);
-        assert_eq!(rt.state.editor.selection().focus, byte);
+        assert_eq!(ed(&rt).selection().focus, byte);
     }
     for byte in [23, 22, 21, 6, 3, 2, 1, 0] {
         press(&mut rt, Key::Left, true);
-        assert_eq!(rt.state.editor.selection().focus, byte);
+        assert_eq!(ed(&rt).selection().focus, byte);
     }
-    assert_eq!(rt.state.editor.selected_text(), rt.state.editor.source());
+    assert_eq!(ed(&rt).selected_text(), ed(&rt).source());
 
     // Hybrid mode: inactive opening delimiters collapse visually on entry to byte 3
     // (revealing the bold span), after which every marker byte is reachable via arrows.
     choose(&mut rt, Mode::Hybrid);
-    rt.update(|s, _| s.editor.set_caret(0));
+    rt.update(|s, _| s.active_editor_mut().set_caret(0));
     rt.frame(1. / 60.);
     press(&mut rt, Key::Right, false);
-    assert_eq!(rt.state.editor.selection().focus, 3);
+    assert_eq!(ed(&rt).selection().focus, 3);
     // Now revealed: stepping Left visits every opening delimiter byte (2, 1, 0).
     for byte in [2, 1, 0] {
         press(&mut rt, Key::Left, false);
-        assert_eq!(rt.state.editor.selection().focus, byte);
+        assert_eq!(ed(&rt).selection().focus, byte);
     }
 }
 
@@ -383,7 +415,7 @@ fn switching_modes_keeps_a_distant_caret_in_view() {
     press(&mut rt, Key::Left, false);
     for mode in [Mode::Source, Mode::Hybrid] {
         choose(&mut rt, mode);
-        assert_eq!(rt.state.editor.selection().focus, source.len() - 1);
+        assert_eq!(ed(&rt).selection().focus, source.len() - 1);
         let tree = rt.elements();
         let find = |key: &str| tree.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
         let page = find("page").rect;
@@ -400,37 +432,37 @@ fn find_tracks_delimiters_and_preserves_history() {
     let source = format!("**One**\n{}**one**", "line\n".repeat(80));
     let mut rt = runtime(&source);
     rt.frame(0.);
-    assert!(rt.state.editor.is_focused());
-    rt.update(|s, _| s.editor.set_caret(source.len()));
+    assert!(ed(&rt).is_focused());
+    rt.update(|s, _| s.active_editor_mut().set_caret(source.len()));
     rt.frame(0.);
     press(&mut rt, Key::Text("!".into()), false);
     shortcut(&mut rt, 'f', false);
-    assert!(rt.state.editor.search().is_query_focused());
+    assert!(ed(&rt).search().is_query_focused());
     press(&mut rt, Key::Text("**one**".into()), false);
-    assert_eq!(rt.state.editor.search().matches().len(), 2);
+    assert_eq!(ed(&rt).search().matches().len(), 2);
     press(&mut rt, Key::Enter, false);
     rt.frame(0.);
-    assert_eq!(rt.state.editor.search().current_index(), Some(1));
+    assert_eq!(ed(&rt).search().current_index(), Some(1));
     assert!(rt.scroll_offset_f64("page").unwrap().1 > 100.);
     shortcut(&mut rt, 'g', false);
-    assert_eq!(rt.state.editor.search().current_index(), Some(0));
+    assert_eq!(ed(&rt).search().current_index(), Some(0));
     press(&mut rt, Key::Function(3), true);
-    assert_eq!(rt.state.editor.search().current_index(), Some(1));
+    assert_eq!(ed(&rt).search().current_index(), Some(1));
     // Alt+C toggles case sensitivity (Ctrl+I is now ToggleItalic).
     rt.key(KeyEvent {
         key: Key::Text("c".into()),
         mods: Mods::ALT,
     });
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.editor.search().matches().len(), 1);
+    assert_eq!(ed(&rt).search().matches().len(), 1);
     shortcut(&mut rt, 'e', false);
-    assert_eq!(rt.state.editor.mode(), Mode::Source);
+    assert_eq!(ed(&rt).mode(), Mode::Source);
     press(&mut rt, Key::Escape, false);
-    assert!(!rt.state.editor.search().is_open());
-    assert!(rt.state.editor.is_focused());
-    assert_eq!(rt.state.editor.source(), format!("{source}!"));
+    assert!(!ed(&rt).search().is_open());
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).source(), format!("{source}!"));
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(ed(&rt).source(), source);
 }
 
 #[test]
@@ -446,58 +478,62 @@ fn formatting_commands_update_dirty_and_recovery_while_presentation_does_not() {
     shortcut(&mut rt, 'e', false);
     shortcut(&mut rt, 'k', true);
     shortcut(&mut rt, 'l', true);
-    assert!(!rt.state.dirty());
-    assert!(rt.state.recovery.due.is_none());
+    assert!(!rt.state.active_dirty());
+    assert!(rt.state.recovery.next_due().is_none());
 
     // Type text, save baseline, then apply formatting commands via shortcuts.
     let file = dir.join("note.md");
     press(&mut rt, Key::Text("hello".into()), false);
-    rt.state.save_to(file.clone());
-    assert!(!rt.state.dirty());
-    assert!(rt.state.recovery.due.is_none());
+    let active_id = rt.state.active.unwrap();
+    rt.state.save_doc_to(active_id, file.clone());
+    assert!(!rt.state.active_dirty());
+    assert!(rt.state.recovery.next_due().is_none());
 
-    let saved_revision = rt.state.editor.revision();
+    let saved_revision = ed(&rt).revision();
     shortcut(&mut rt, 'a', false);
     rt.paste("hello");
     rt.frame(0.);
-    assert_eq!(rt.state.editor.revision(), saved_revision);
-    assert!(!rt.state.dirty());
-    assert!(rt.state.recovery.due.is_none());
+    assert_eq!(ed(&rt).revision(), saved_revision);
+    assert!(!rt.state.active_dirty());
+    assert!(rt.state.recovery.next_due().is_none());
 
     // Select "hello" and press Ctrl+B -> dirty + recovery scheduled.
     shortcut(&mut rt, 'a', false);
     shortcut(&mut rt, 'b', false);
-    assert_eq!(rt.state.editor.source(), "**hello**");
-    assert!(rt.state.dirty());
-    assert!(rt.state.recovery.due.is_some());
+    assert_eq!(ed(&rt).source(), "**hello**");
+    assert!(rt.state.active_dirty());
+    assert!(rt.state.recovery.next_due().is_some());
 
     // Ctrl+I nests italic inside bold.
     shortcut(&mut rt, 'i', false);
-    assert_eq!(rt.state.editor.source(), "***hello***");
+    assert_eq!(ed(&rt).source(), "***hello***");
 
     // Ctrl+1 promotes line to H1.
     shortcut(&mut rt, '1', false);
-    assert_eq!(rt.state.editor.source(), "# ***hello***");
+    assert_eq!(ed(&rt).source(), "# ***hello***");
 
     // Undo three logical steps returns to clean saved baseline and clears recovery.
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), "***hello***");
+    assert_eq!(ed(&rt).source(), "***hello***");
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), "**hello**");
+    assert_eq!(ed(&rt).source(), "**hello**");
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), "hello");
-    assert!(!rt.state.dirty());
+    assert_eq!(ed(&rt).source(), "hello");
+    assert!(!rt.state.active_dirty());
 
     // Verify no-op formatting (whitespace-only selection) does not dirty or schedule recovery.
-    rt.state.editor.replace_document("   ", HistoryMode::Reset);
-    rt.state.save_to(file.clone());
-    assert!(!rt.state.dirty());
-    assert!(rt.state.recovery.due.is_none());
+    rt.state
+        .active_editor_mut()
+        .replace_document("   ", HistoryMode::Reset);
+    let active_id = rt.state.active.unwrap();
+    rt.state.save_doc_to(active_id, file.clone());
+    assert!(!rt.state.active_dirty());
+    assert!(rt.state.recovery.next_due().is_none());
     shortcut(&mut rt, 'a', false);
     shortcut(&mut rt, 'i', false);
-    assert_eq!(rt.state.editor.source(), "   ");
-    assert!(!rt.state.dirty());
-    assert!(rt.state.recovery.due.is_none());
+    assert_eq!(ed(&rt).source(), "   ");
+    assert!(!rt.state.active_dirty());
+    assert!(rt.state.recovery.next_due().is_none());
 
     // Verify user-facing mode labels are "Live Preview" and "Markdown".
     let tree = rt.elements();
@@ -520,11 +556,13 @@ fn file_shortcuts_and_confirmation() {
     let mut rt = runtime("");
     rt.frame(0.);
     press(&mut rt, Key::Text("draft".into()), false);
-    assert!(rt.state.dirty());
-    shortcut(&mut rt, 'n', false);
-    assert!(matches!(rt.state.pending, Some(Action::New)));
+    assert!(rt.state.active_dirty());
+    // Ctrl+W on a dirty tab prompts CloseTab; Esc cancels and keeps edits.
+    shortcut(&mut rt, 'w', false);
+    assert!(matches!(rt.state.pending, Some(Action::CloseTab(_))));
     press(&mut rt, Key::Escape, false);
-    assert_eq!(rt.state.editor.source(), "draft");
+    assert_eq!(ed(&rt).source(), "draft");
+    // Ctrl+Q with a dirty tab prompts Quit; Esc cancels.
     shortcut(&mut rt, 'q', false);
     assert!(matches!(rt.state.pending, Some(Action::Quit)));
     press(&mut rt, Key::Escape, false);
@@ -532,24 +570,26 @@ fn file_shortcuts_and_confirmation() {
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.);
-    assert!(rt.state.dirty());
+    assert!(rt.state.active_dirty());
+    // Ctrl+O opens a file in a new tab without discarding the dirty tab.
     shortcut(&mut rt, 'o', false);
     rt.resolve_file_dialog(Some("../../scripts/carriage.md".into()))
         .unwrap();
     rt.frame(0.);
-    assert!(matches!(rt.state.pending, Some(Action::Open(_))));
-    assert_eq!(rt.state.editor.source(), "draft");
-    shortcut(&mut rt, 'd', true);
+    assert_eq!(rt.state.docs.len(), 2);
     assert_eq!(
-        rt.state.editor.source(),
+        ed(&rt).source(),
         include_str!("../../../scripts/carriage.md")
     );
-    assert!(!rt.state.dirty());
+    assert!(!rt.state.active_dirty());
+    assert!(rt.state.any_dirty());
+    // Ctrl+N opens a new untitled tab with fresh history.
     shortcut(&mut rt, 'n', false);
-    assert!(rt.state.editor.is_empty());
-    assert!(rt.state.editor.is_focused());
+    assert_eq!(rt.state.docs.len(), 3);
+    assert!(ed(&rt).is_empty());
+    assert!(ed(&rt).is_focused());
     shortcut(&mut rt, 'z', false);
-    assert!(rt.state.editor.is_empty());
+    assert!(ed(&rt).is_empty());
 }
 
 #[test]
@@ -565,24 +605,24 @@ fn save_and_external_conflict_keep_the_live_buffer() {
     shortcut(&mut rt, 's', false);
     rt.resolve_file_dialog(Some(path.clone())).unwrap();
     rt.frame(0.);
-    assert!(!rt.state.dirty());
+    assert!(!rt.state.active_dirty());
     assert_eq!(fs::read_to_string(&path).unwrap(), "**test**\r\né");
     press(&mut rt, Key::Text("!".into()), false);
-    assert!(rt.state.dirty());
+    assert!(rt.state.active_dirty());
     shortcut(&mut rt, 'z', false);
-    assert!(!rt.state.dirty());
+    assert!(!rt.state.active_dirty());
     shortcut(&mut rt, 'z', true);
     fs::write(&path, "external").unwrap();
     shortcut(&mut rt, 's', false);
     assert_eq!(fs::read_to_string(&path).unwrap(), "external");
-    assert_eq!(rt.state.editor.source(), "**test**\r\né!");
-    assert!(rt.state.dirty() && rt.state.error.is_some());
+    assert_eq!(ed(&rt).source(), "**test**\r\né!");
+    assert!(rt.state.active_dirty() && rt.state.error.is_some());
     shortcut(&mut rt, 's', true);
     let copy = dir.join("copy.md");
     rt.resolve_file_dialog(Some(copy.clone())).unwrap();
     rt.frame(0.);
-    assert_eq!(fs::read_to_string(copy).unwrap(), rt.state.editor.source());
-    assert!(!rt.state.dirty() && rt.state.error.is_none());
+    assert_eq!(fs::read_to_string(copy).unwrap(), ed(&rt).source());
+    assert!(!rt.state.active_dirty() && rt.state.error.is_none());
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -596,7 +636,7 @@ fn search_refreshes_after_raw_paste() {
     shortcut(&mut rt, 'a', false);
     rt.paste("other\r\n");
     rt.frame(0.);
-    assert!(rt.state.editor.search().matches().is_empty());
+    assert!(ed(&rt).search().matches().is_empty());
     shortcut(&mut rt, 'k', true);
     assert_eq!(rt.state.dark, Some(true));
     shortcut(&mut rt, 'l', true);
@@ -617,7 +657,7 @@ fn profile_workloads() {
         rt.frame(0.);
         eprintln!("bytes {} mount {:?}", source.len(), start.elapsed());
         let mid = source.floor_char_boundary(source.len() / 2);
-        rt.update(|s, _| s.editor.set_caret(mid));
+        rt.update(|s, _| s.active_editor_mut().set_caret(mid));
         rt.frame(0.);
         let start = Instant::now();
         press(&mut rt, Key::Text("!".into()), false);
@@ -627,7 +667,7 @@ fn profile_workloads() {
             press(&mut rt, Key::Left, false);
         }
         let nav = start.elapsed() / 3;
-        assert_eq!(rt.state.editor.source().len(), source.len() + 1);
+        assert_eq!(ed(&rt).source().len(), source.len() + 1);
         let start = Instant::now();
         let hits = search::matches(&source, "HIT", false);
         eprintln!(
@@ -656,11 +696,11 @@ fn recovery_is_private_isolated_and_rejects_damage() {
         r
     };
     let mut a = open();
-    a.write(&Document::default(), "a").unwrap();
-    a.write(&Document::default(), "latest").unwrap();
+    a.write(DocId(1), &Document::default(), "a").unwrap();
+    a.write(DocId(1), &Document::default(), "latest").unwrap();
     let mut b = open();
-    assert!(b.offer.is_none());
-    b.write(&Document::default(), "b").unwrap();
+    assert!(!b.has_offers());
+    b.write(DocId(1), &Document::default(), "b").unwrap();
     let paths = || {
         fs::read_dir(&state)
             .unwrap()
@@ -674,17 +714,18 @@ fn recovery_is_private_isolated_and_rejects_damage() {
     }
     drop(a);
     let mut c = open();
-    assert!(open().offer.is_none());
-    let (doc, text) = c.accept().unwrap();
+    assert!(!open().has_offers());
+    let (doc, text) = c.accept_first(DocId(1)).unwrap();
     assert!(doc.path.is_none());
     assert_eq!(text, "latest");
-    c.clear().unwrap();
+    c.clear(DocId(1)).unwrap();
     drop(b);
     let mut d = open();
-    assert_eq!(d.offer.as_ref().unwrap().text, "b");
-    d.reject().unwrap();
+    assert_eq!(d.current_offer().unwrap().text, "b");
+    d.reject_first().unwrap();
     assert!(paths().is_empty());
-    d.write(&Document::default(), "corrupt me").unwrap();
+    d.write(DocId(1), &Document::default(), "corrupt me")
+        .unwrap();
     drop(d);
     let path = paths().pop().unwrap();
     let mut bytes = fs::read(&path).unwrap();
@@ -693,7 +734,7 @@ fn recovery_is_private_isolated_and_rejects_damage() {
         fs::write(&path, data).unwrap();
         let mut r = recovery::Recovery::default();
         assert!(r.init(state.clone()).is_err());
-        assert!(r.offer.is_none() && path.exists());
+        assert!(!r.has_offers() && path.exists());
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -709,20 +750,19 @@ fn timed_checkpoint_restores_original_stamp_and_protects_external_edits() {
     rt.poll = Some(App::poll);
     rt.state.recovery.init(state.clone()).unwrap();
     rt.update(|s, tx| {
-        s.load(Some(file.clone()));
-        s.editor.focus(tx);
+        s.open_file(file.clone(), Some(tx));
     });
     rt.frame(0.);
     rt.paste("日\r\n");
     rt.frame(0.);
-    assert!(rt.state.recovery.due.is_some());
+    assert!(rt.state.recovery.next_due().is_some());
     let empty = || fs::read_dir(&state).unwrap().next().is_none();
     rt.frame(0.3);
     assert!(empty());
     rt.frame(0.5);
     assert!(!empty());
     shortcut(&mut rt, 'z', false);
-    assert_eq!(rt.state.editor.source(), "base");
+    assert_eq!(ed(&rt).source(), "base");
     assert!(empty());
     shortcut(&mut rt, 'z', true);
     rt.frame(1.);
@@ -733,14 +773,15 @@ fn timed_checkpoint_restores_original_stamp_and_protects_external_edits() {
     rt.state.recovery.init(state.clone()).unwrap();
     rt.frame(0.);
     shortcut(&mut rt, 'r', false);
-    assert_eq!(rt.state.doc.saved, "base");
-    assert_eq!(rt.state.editor.source(), "日\r\nbase");
-    assert!(rt.state.dirty() && rt.state.error.is_some());
+    assert_eq!(active_doc(&rt).saved, "base");
+    assert_eq!(ed(&rt).source(), "日\r\nbase");
+    assert!(rt.state.active_dirty() && rt.state.error.is_some());
     shortcut(&mut rt, 's', false);
     assert_eq!(fs::read_to_string(&file).unwrap(), "someone else");
     assert!(!empty());
-    rt.state.save_to(dir.join("safe.md"));
-    assert!(!rt.state.dirty() && empty());
+    let active_id = rt.state.active.unwrap();
+    rt.state.save_doc_to(active_id, dir.join("safe.md"));
+    assert!(!rt.state.active_dirty() && empty());
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -752,13 +793,13 @@ fn dialog_failure_cancel_and_stale_save_protection() {
     shortcut(&mut rt, 'o', false);
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.);
-    assert!(rt.state.editor.is_focused());
+    assert!(ed(&rt).is_focused());
     shortcut(&mut rt, 's', true);
     shortcut(&mut rt, 'n', false);
-    assert!(rt.state.editor.search().is_open());
+    assert!(ed(&rt).search().is_open());
     rt.refuse_offscreen_dialogs();
     rt.frame(0.);
-    assert!(!rt.state.picking && rt.state.editor.is_focused());
+    assert!(!rt.state.picking && ed(&rt).is_focused());
     assert!(rt.state.error.is_some());
 }
 
@@ -777,15 +818,15 @@ fn composition_is_transient_and_discard_cancels_pending_writes() {
     assert!(empty());
     rt.ime(Ime::Commit("日".into()));
     rt.frame(0.);
-    assert_eq!(rt.state.editor.source(), "日");
-    assert!(rt.state.recovery.due.is_some());
+    assert_eq!(ed(&rt).source(), "日");
+    assert!(rt.state.recovery.next_due().is_some());
     rt.frame(1.);
     assert!(!empty());
     press(&mut rt, Key::Text("!".into()), false);
-    shortcut(&mut rt, 'n', false);
+    shortcut(&mut rt, 'w', false);
     shortcut(&mut rt, 'd', true);
     rt.frame(1.);
-    assert!(empty() && rt.state.editor.is_empty());
+    assert!(empty() && rt.state.docs.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -795,24 +836,25 @@ fn bounded_debounce_and_later_preserve_an_untitled_draft() {
     let state = dir.join("drafts");
     let mut a = recovery::Recovery::default();
     a.init(state.clone()).unwrap();
-    assert_eq!(a.schedule(10.), Some(10.65));
+    assert_eq!(a.schedule(DocId(1), 10.), Some(10.65));
     for i in 1..=6 {
-        a.schedule(10. + f64::from(i) * 0.45);
+        a.schedule(DocId(1), 10. + f64::from(i) * 0.45);
     }
-    assert_eq!(a.due, Some(13.));
-    a.write(&Document::default(), "مرحبا **日本語**").unwrap();
+    assert_eq!(a.next_due(), Some(13.));
+    a.write(DocId(1), &Document::default(), "مرحبا **日本語**")
+        .unwrap();
     drop(a);
     let mut rt = runtime("");
     rt.state.recovery.init(state.clone()).unwrap();
     rt.frame(0.);
     press(&mut rt, Key::Escape, false);
-    assert!(rt.state.recovery.offer.is_none());
+    assert!(!rt.state.recovery.has_offers());
     let mut rt = runtime("");
     rt.state.recovery.init(state.clone()).unwrap();
     rt.frame(0.);
     shortcut(&mut rt, 'r', false);
-    assert_eq!(rt.state.editor.source(), "مرحبا **日本語**");
-    assert!(rt.state.doc.path.is_none() && rt.state.dirty());
+    assert_eq!(ed(&rt).source(), "مرحبا **日本語**");
+    assert!(active_doc(&rt).path.is_none() && rt.state.active_dirty());
     shortcut(&mut rt, 's', false);
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
@@ -1061,11 +1103,13 @@ fn workspace_open_switch_close_restore_and_dirty_transitions() {
     assert!(ws1.join(".runic/config.toml").exists());
 
     // Open first.md and make unsaved edits.
-    rt.update(|s, tx| s.request(Action::Open(ws1.join("first.md")), tx));
+    rt.update(|s, tx| {
+        s.open_file(ws1.join("first.md"), Some(tx));
+    });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.editor.source(), "# First");
+    assert_eq!(ed(&rt).source(), "# First");
     press(&mut rt, Key::Text("!".into()), false);
-    assert!(rt.state.dirty());
+    assert!(rt.state.active_dirty());
 
     // Attempt to switch to workspace 2 -> requires confirmation; Cancel preserves workspace 1 and edits.
     shortcut(&mut rt, 'o', true);
@@ -1074,7 +1118,7 @@ fn workspace_open_switch_close_restore_and_dirty_transitions() {
     assert!(matches!(rt.state.pending, Some(Action::OpenWorkspace(_))));
     press(&mut rt, Key::Escape, false);
     assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "notes-one");
-    assert_eq!(rt.state.editor.source(), "!# First");
+    assert_eq!(ed(&rt).source(), "!# First");
 
     // Failed transition to a missing directory preserves existing workspace and active buffer.
     rt.update(|s, _| {
@@ -1082,7 +1126,7 @@ fn workspace_open_switch_close_restore_and_dirty_transitions() {
     });
     assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "notes-one");
     assert!(rt.state.error.is_some());
-    assert_eq!(rt.state.editor.source(), "!# First");
+    assert_eq!(ed(&rt).source(), "!# First");
 
     // Confirm switching to workspace 2 -> resets dirty buffer, restores global/default theme (None).
     shortcut(&mut rt, 'o', true);
@@ -1090,7 +1134,7 @@ fn workspace_open_switch_close_restore_and_dirty_transitions() {
     rt.frame(1.0 / 60.0);
     shortcut(&mut rt, 'd', true);
     assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "notes-two");
-    assert!(rt.state.editor.is_empty());
+    assert!(ed(&rt).is_empty());
     assert_eq!(rt.state.dark, None);
 
     // State recorded workspace 2 as last_workspace; simulated restart restores it.
@@ -1140,13 +1184,13 @@ fn explorer_keyboard_navigation_and_active_document_sync() {
         Some(PathBuf::from("folder/note.md"))
     );
     press(&mut rt, Key::Enter, false);
-    assert_eq!(rt.state.editor.source(), "# Note");
-    assert!(rt.state.editor.is_focused());
+    assert_eq!(ed(&rt).source(), "# Note");
+    assert!(ed(&rt).is_focused());
 
     // Edit the active document so it's dirty, then rename its parent directory via inline UI!
     press(&mut rt, Key::Text("X".into()), false);
-    assert!(rt.state.dirty());
-    assert_eq!(rt.state.editor.source(), "X# Note");
+    assert!(rt.state.active_dirty());
+    assert_eq!(ed(&rt).source(), "X# Note");
 
     // Focus tree, move Left to parent "folder", press F2 to rename to "docs".
     press(&mut rt, Key::Function(6), false);
@@ -1159,15 +1203,15 @@ fn explorer_keyboard_navigation_and_active_document_sync() {
     press(&mut rt, Key::Enter, false);
     assert!(rt.state.explorer.inline.is_none());
     assert_eq!(
-        rt.state.doc.path,
+        active_doc(&rt).path,
         Some(fs::canonicalize(&root).unwrap().join("docs/note.md"))
     );
-    assert_eq!(rt.state.editor.source(), "X# Note");
-    assert!(rt.state.dirty());
+    assert_eq!(ed(&rt).source(), "X# Note");
+    assert!(rt.state.active_dirty());
 
     // Saving now writes cleanly to the renamed path!
     shortcut(&mut rt, 's', false);
-    assert!(!rt.state.dirty());
+    assert!(!rt.state.active_dirty());
     assert_eq!(
         fs::read_to_string(root.join("docs/note.md")).unwrap(),
         "X# Note"
@@ -1175,26 +1219,27 @@ fn explorer_keyboard_navigation_and_active_document_sync() {
 
     // Make dirty again, then delete the active document (with confirmation) -> preserves unsaved content!
     press(&mut rt, Key::Text("!".into()), false);
-    assert!(rt.state.dirty());
+    assert!(rt.state.active_dirty());
     rt.update(|s, tx| s.request(Action::DeleteEntry(PathBuf::from("docs/note.md")), tx));
     rt.frame(1.0 / 60.0);
     assert!(matches!(rt.state.pending, Some(Action::DeleteEntry(_))));
     shortcut(&mut rt, 'd', true);
     assert!(!root.join("docs/note.md").exists());
-    assert_eq!(rt.state.editor.source(), "X!# Note");
-    assert!(rt.state.doc.path.is_none());
-    assert!(rt.state.dirty());
+    assert_eq!(ed(&rt).source(), "X!# Note");
+    assert!(active_doc(&rt).path.is_none());
+    assert!(rt.state.active_dirty());
 
-    // Verify clean active document is closed when deleted.
+    // Verify clean active document is closed when deleted (leaving the dirty untitled tab active).
     rt.update(|s, tx| {
-        s.load(Some(fs::canonicalize(&root).unwrap().join("top.md")));
+        s.open_file(fs::canonicalize(&root).unwrap().join("top.md"), Some(tx));
         s.request(Action::DeleteEntry(PathBuf::from("top.md")), tx);
     });
     rt.frame(1.0 / 60.0);
     shortcut(&mut rt, 'd', true);
     assert!(!root.join("top.md").exists());
-    assert!(rt.state.editor.is_empty());
-    assert!(rt.state.doc.path.is_none());
+    assert_eq!(rt.state.docs.len(), 1);
+    assert_eq!(ed(&rt).source(), "X!# Note");
+    assert!(active_doc(&rt).path.is_none());
 
     // Verify F5 refresh picks up externally added files while preserving expanded folders.
     fs::write(root.join("docs/external.md"), "# Ext").unwrap();
@@ -1216,4 +1261,491 @@ fn explorer_keyboard_navigation_and_active_document_sync() {
     );
 
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn multi_doc_switching_preserves_history_selection_find_and_scroll() {
+    let dir = isolated_unique("multi-switch");
+    let file_a = dir.join("alpha.md");
+    let file_b = dir.join("beta.md");
+    let long_a = format!("# Alpha\n\n{}needle-a\n", "alpha line\n".repeat(60));
+    let long_b = format!("# Beta\n\n{}needle-b\n", "beta line\n".repeat(60));
+    std::fs::write(&file_a, &long_a).unwrap();
+    std::fs::write(&file_b, &long_b).unwrap();
+
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_file(file_a.clone(), Some(tx)));
+        assert!(s.open_file(file_b.clone(), Some(tx)));
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.docs.len(), 2);
+    let id_a = rt.state.docs[0].id;
+    let id_b = rt.state.docs[1].id;
+    assert_eq!(rt.state.active, Some(id_b));
+
+    // Switch to tab A via Ctrl+Shift+Tab.
+    press_key_mods(
+        &mut rt,
+        Key::Tab,
+        Mods {
+            ctrl: true,
+            shift: true,
+            ..Mods::NONE
+        },
+    );
+    assert_eq!(rt.state.active, Some(id_a));
+    assert!(ed(&rt).is_focused());
+
+    // Edit tab A, set selection, open Find in tab A, and scroll tab A down.
+    press(&mut rt, Key::Text("A1 ".into()), false);
+    assert!(rt.state.active_dirty());
+    rt.update(|s, _| s.active_editor_mut().set_selection(0, 3));
+    rt.frame(1.0 / 60.0);
+    shortcut(&mut rt, 'f', false);
+    press(&mut rt, Key::Text("needle-a".into()), false);
+    assert_eq!(ed(&rt).search().matches().len(), 1);
+    rt.update(|_, tx| tx.scroll_to_instant("page", 0.0, 240.0));
+    rt.frame(1.0 / 60.0);
+    let scroll_a = rt.scroll_offset_f64("page").unwrap().1;
+    assert!(scroll_a > 100.0);
+
+    // Switch to tab B via Ctrl+Tab: Find must be closed, scroll at 0, clean.
+    press_key_mods(
+        &mut rt,
+        Key::Tab,
+        Mods {
+            ctrl: true,
+            ..Mods::NONE
+        },
+    );
+    assert_eq!(rt.state.active, Some(id_b));
+    assert!(!ed(&rt).search().is_open());
+    assert!(!rt.state.active_dirty());
+    assert_eq!(rt.scroll_offset_f64("page").unwrap().1, 0.0);
+
+    // Edit tab B and scroll to a distinct offset.
+    press(&mut rt, Key::Text("B1 ".into()), false);
+    assert!(rt.state.active_dirty());
+    rt.update(|_, tx| tx.scroll_to_instant("page", 0.0, 90.0));
+    rt.frame(1.0 / 60.0);
+    let scroll_b = rt.scroll_offset_f64("page").unwrap().1;
+    assert!(scroll_b > 40.0 && scroll_b < scroll_a);
+
+    // Switch back to tab A by clicking its tab element.
+    click_key(&mut rt, &format!("tab-{}", id_a.0));
+    assert_eq!(rt.state.active, Some(id_a));
+    assert!(ed(&rt).source().starts_with("A1 # Alpha"));
+    assert_eq!(ed(&rt).selected_text(), "A1 ");
+    assert!(ed(&rt).search().is_open());
+    assert_eq!(ed(&rt).search().query(), "needle-a");
+    assert!((rt.scroll_offset_f64("page").unwrap().1 - scroll_a).abs() < 1.0);
+
+    // Undo in tab A only affects tab A; tab B keeps its edit and scroll.
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(ed(&rt).source(), long_a);
+    assert!(!rt.state.active_dirty());
+
+    click_key(&mut rt, &format!("tab-{}", id_b.0));
+    assert_eq!(rt.state.active, Some(id_b));
+    assert!(ed(&rt).source().starts_with("B1 # Beta"));
+    assert!(rt.state.active_dirty());
+    assert!((rt.scroll_offset_f64("page").unwrap().1 - scroll_b).abs() < 1.0);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn duplicate_file_prevention_disambiguation_and_failed_load_preservation() {
+    let dir = isolated_unique("multi-dup");
+    std::fs::create_dir_all(dir.join("work")).unwrap();
+    std::fs::create_dir_all(dir.join("personal")).unwrap();
+    let work_note = dir.join("work/notes.md");
+    let personal_note = dir.join("personal/notes.md");
+    std::fs::write(&work_note, "# Work").unwrap();
+    std::fs::write(&personal_note, "# Personal").unwrap();
+
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_workspace_now(dir.clone(), false, false));
+        assert!(s.open_file(work_note.clone(), Some(tx)));
+        assert!(s.open_file(personal_note.clone(), Some(tx)));
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.docs.len(), 2);
+
+    // Identical filenames in different directories receive disambiguated tab labels.
+    let titles: Vec<String> = rt.state.tab_titles().into_iter().map(|(_, t)| t).collect();
+    assert_eq!(titles, vec!["notes.md · work", "notes.md · personal"]);
+
+    // Edit personal/notes.md, switch to work/notes.md, then reopen personal/notes.md ->
+    // must activate existing tab without creating a duplicate or discarding edits.
+    press(&mut rt, Key::Text("DIRTY ".into()), false);
+    let personal_id = rt.state.active.unwrap();
+    let work_id = rt.state.docs[0].id;
+    rt.update(|s, tx| s.activate_doc(work_id, tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.active, Some(work_id));
+
+    rt.update(|s, tx| assert!(s.open_file(personal_note.clone(), Some(tx))));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.docs.len(), 2);
+    assert_eq!(rt.state.active, Some(personal_id));
+    assert_eq!(ed(&rt).source(), "DIRTY # Personal");
+
+    // Failed load preserves all open documents and active tab.
+    let missing = dir.join("missing.md");
+    rt.update(|s, tx| assert!(!s.open_file(missing.clone(), Some(tx))));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.docs.len(), 2);
+    assert_eq!(rt.state.active, Some(personal_id));
+    assert_eq!(ed(&rt).source(), "DIRTY # Personal");
+    assert!(rt.state.error.is_some());
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_tabs_clean_dirty_save_discard_cancel_and_empty_state() {
+    let dir = isolated_unique("multi-close");
+    let file_a = dir.join("a.md");
+    let file_b = dir.join("b.md");
+    std::fs::write(&file_a, "alpha").unwrap();
+    std::fs::write(&file_b, "beta").unwrap();
+
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_file(file_a.clone(), Some(tx)));
+        assert!(s.open_file(file_b.clone(), Some(tx)));
+    });
+    rt.frame(1.0 / 60.0);
+    // Create a 3rd untitled tab via Ctrl+T.
+    shortcut(&mut rt, 't', false);
+    assert_eq!(rt.state.docs.len(), 3);
+    let id_a = rt.state.docs[0].id;
+    let id_b = rt.state.docs[1].id;
+    let id_u = rt.state.docs[2].id;
+    assert_eq!(rt.state.active, Some(id_u));
+
+    // Close clean untitled tab immediately via Ctrl+W -> selects adjacent tab B.
+    shortcut(&mut rt, 'w', false);
+    assert_eq!(rt.state.docs.len(), 2);
+    assert_eq!(rt.state.active, Some(id_b));
+
+    // Make tab B dirty, press Ctrl+W -> Save/Discard/Cancel prompt.
+    press(&mut rt, Key::Text("!".into()), false);
+    shortcut(&mut rt, 'w', false);
+    assert_eq!(rt.state.pending, Some(Action::CloseTab(id_b)));
+    // Cancel preserves tab B and edits.
+    click_key(&mut rt, "cancel");
+    assert!(rt.state.pending.is_none());
+    assert_eq!(rt.state.docs.len(), 2);
+    assert_eq!(ed(&rt).source(), "!beta");
+
+    // Request close again and click Save -> writes to disk and closes tab B, activating tab A.
+    shortcut(&mut rt, 'w', false);
+    assert_eq!(rt.state.pending, Some(Action::CloseTab(id_b)));
+    click_key(&mut rt, "save-close");
+    assert_eq!(std::fs::read_to_string(&file_b).unwrap(), "!beta");
+    assert_eq!(rt.state.docs.len(), 1);
+    assert_eq!(rt.state.active, Some(id_a));
+
+    // Make tab A dirty, click tab close button, then Discard -> enters usable empty state.
+    press(&mut rt, Key::Text("?".into()), false);
+    click_key(&mut rt, &format!("tab-close-{}", id_a.0));
+    assert_eq!(rt.state.pending, Some(Action::CloseTab(id_a)));
+    click_key(&mut rt, "discard");
+    assert!(rt.state.docs.is_empty());
+    assert!(rt.state.active.is_none());
+    assert_eq!(std::fs::read_to_string(&file_a).unwrap(), "alpha");
+    assert!(rt.find("empty-state").is_some());
+
+    // From empty state, clicking "New Document" creates a focused editable tab.
+    click_key(&mut rt, "empty-new");
+    assert_eq!(rt.state.docs.len(), 1);
+    assert!(rt.state.active.is_some());
+    assert!(ed(&rt).is_focused());
+    press(&mut rt, Key::Text("fresh".into()), false);
+    assert_eq!(ed(&rt).source(), "fresh");
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_as_rejects_destination_owned_by_another_open_tab() {
+    let dir = isolated_unique("multi-saveas");
+    let file_a = dir.join("a.md");
+    let file_b = dir.join("b.md");
+    std::fs::write(&file_a, "alpha").unwrap();
+    std::fs::write(&file_b, "beta").unwrap();
+
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_file(file_a.clone(), Some(tx)));
+        assert!(s.open_file(file_b.clone(), Some(tx)));
+        s.activate_doc(s.docs[0].id, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Text("edited ".into()), false);
+    assert!(rt.state.active_dirty());
+
+    // Attempt Save As onto file_b (owned by tab 2) -> rejected without touching disk!
+    shortcut(&mut rt, 's', true);
+    rt.resolve_file_dialog(Some(file_b.clone())).unwrap();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.error.is_some());
+    assert!(
+        rt.state
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("already open in another tab")
+    );
+    assert_eq!(std::fs::read_to_string(&file_b).unwrap(), "beta");
+    assert!(rt.state.active_dirty());
+    assert_eq!(active_doc(&rt).path.as_deref(), Some(file_a.as_path()));
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn multi_doc_quit_and_workspace_transitions_protect_all_dirty_tabs() {
+    let dir = isolated_unique("multi-ws-guard");
+    let ws1 = dir.join("ws1");
+    let ws2 = dir.join("ws2");
+    std::fs::create_dir_all(&ws1).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+    std::fs::write(ws1.join("one.md"), "one").unwrap();
+    std::fs::write(ws1.join("two.md"), "two").unwrap();
+    std::fs::write(ws2.join("other.md"), "other").unwrap();
+
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_workspace_now(ws1.clone(), false, false));
+        assert!(s.open_file(ws1.join("one.md"), Some(tx)));
+        assert!(s.open_file(ws1.join("two.md"), Some(tx)));
+    });
+    rt.frame(1.0 / 60.0);
+
+    // Make tab 1 (one.md) dirty, then switch to tab 2 (two.md, clean) and add a clean untitled tab.
+    let id_one = rt.state.docs[0].id;
+    let id_two = rt.state.docs[1].id;
+    rt.update(|s, tx| s.activate_doc(id_one, tx));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Text("DIRTY ".into()), false);
+    rt.update(|s, tx| s.activate_doc(id_two, tx));
+    rt.frame(1.0 / 60.0);
+    shortcut(&mut rt, 't', false);
+    assert!(!rt.state.active_dirty());
+    assert!(rt.state.any_dirty());
+    assert_eq!(rt.state.dirty_count(), 1);
+    assert_eq!(rt.state.dirty_workspace_count(), 1);
+
+    // Quit must prompt even though the active tab is clean!
+    shortcut(&mut rt, 'q', false);
+    assert_eq!(rt.state.pending, Some(Action::Quit));
+    press(&mut rt, Key::Escape, false);
+    assert_eq!(rt.state.docs.len(), 3);
+
+    // Close Workspace must prompt because inactive workspace tab one.md is dirty!
+    shortcut(&mut rt, 'w', true);
+    assert_eq!(rt.state.pending, Some(Action::CloseWorkspace));
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.workspace.is_some());
+    assert_eq!(rt.state.docs.len(), 3);
+
+    // Failed workspace switch to nonexistent folder must preserve all open documents.
+    rt.update(|s, tx| s.request(Action::OpenWorkspace(dir.join("missing")), tx));
+    rt.frame(1.0 / 60.0);
+    shortcut(&mut rt, 'd', true);
+    assert!(rt.state.error.is_some());
+    assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "ws1");
+    assert_eq!(rt.state.docs.len(), 3);
+
+    // Confirmed Close Workspace closes workspace tabs (one.md, two.md) and keeps standalone untitled tab!
+    shortcut(&mut rt, 'w', true);
+    assert_eq!(rt.state.pending, Some(Action::CloseWorkspace));
+    shortcut(&mut rt, 'd', true);
+    assert!(rt.state.workspace.is_none());
+    assert_eq!(rt.state.docs.len(), 1);
+    assert!(active_doc(&rt).path.is_none());
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn explorer_rename_move_delete_affect_multiple_open_documents() {
+    let dir = isolated_unique("multi-explorer");
+    std::fs::create_dir_all(dir.join("folder")).unwrap();
+    std::fs::create_dir_all(dir.join("dest")).unwrap();
+    std::fs::write(dir.join("folder/clean.md"), "clean").unwrap();
+    std::fs::write(dir.join("folder/dirty.md"), "dirty").unwrap();
+    std::fs::write(dir.join("outside.md"), "outside").unwrap();
+
+    let mut rt = runtime("");
+    let canonical = std::fs::canonicalize(&dir).unwrap();
+    rt.update(|s, tx| {
+        assert!(s.open_workspace_now(dir.clone(), false, false));
+        assert!(s.open_file(canonical.join("folder/clean.md"), Some(tx)));
+        assert!(s.open_file(canonical.join("folder/dirty.md"), Some(tx)));
+        assert!(s.open_file(canonical.join("outside.md"), Some(tx)));
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.docs.len(), 3);
+
+    // Make folder/dirty.md dirty.
+    let id_clean = rt.state.docs[0].id;
+    let id_dirty = rt.state.docs[1].id;
+    let id_out = rt.state.docs[2].id;
+    rt.update(|s, tx| s.activate_doc(id_dirty, tx));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Text("EDITED ".into()), false);
+
+    // Rename "folder" -> "renamed": BOTH descendant open tabs update their paths!
+    rt.update(|s, tx| {
+        s.explorer.selected = Some(PathBuf::from("folder"));
+        s.start_rename_selected(tx);
+        s.explorer.input.replace_text("renamed");
+        s.commit_inline(tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.doc_by_id(id_clean).unwrap().doc.path,
+        Some(canonical.join("renamed/clean.md"))
+    );
+    assert_eq!(
+        rt.state.doc_by_id(id_dirty).unwrap().doc.path,
+        Some(canonical.join("renamed/dirty.md"))
+    );
+    assert_eq!(
+        rt.state.doc_by_id(id_dirty).unwrap().editor.source(),
+        "EDITED dirty"
+    );
+
+    // Move "renamed" into "dest": BOTH descendant open tabs update to dest/renamed/...!
+    rt.update(|s, tx| {
+        s.explorer.selected = Some(PathBuf::from("renamed"));
+        s.start_move_selected(tx);
+        s.explorer.input.replace_text("dest");
+        s.commit_inline(tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.doc_by_id(id_clean).unwrap().doc.path,
+        Some(canonical.join("dest/renamed/clean.md"))
+    );
+    assert_eq!(
+        rt.state.doc_by_id(id_dirty).unwrap().doc.path,
+        Some(canonical.join("dest/renamed/dirty.md"))
+    );
+
+    // Failed move (collision/invalid) leaves all open document paths untouched.
+    rt.update(|s, tx| {
+        s.explorer.selected = Some(PathBuf::from("dest/renamed"));
+        s.start_move_selected(tx);
+        s.explorer.input.replace_text("../escape");
+        s.commit_inline(tx);
+    });
+    assert!(rt.state.error.is_some());
+    assert_eq!(
+        rt.state.doc_by_id(id_clean).unwrap().doc.path,
+        Some(canonical.join("dest/renamed/clean.md"))
+    );
+
+    // Confirmed delete of "dest/renamed": closes clean.md, preserves dirty.md as Untitled, keeps outside.md!
+    rt.update(|s, tx| s.request(Action::DeleteEntry(PathBuf::from("dest/renamed")), tx));
+    rt.frame(1.0 / 60.0);
+    shortcut(&mut rt, 'd', true);
+    assert_eq!(rt.state.docs.len(), 2);
+    assert!(rt.state.doc_by_id(id_clean).is_none());
+    let preserved = rt.state.doc_by_id(id_dirty).unwrap();
+    assert!(preserved.doc.path.is_none());
+    assert!(preserved.dirty());
+    assert_eq!(preserved.editor.source(), "EDITED dirty");
+    assert_eq!(
+        rt.state.doc_by_id(id_out).unwrap().doc.path,
+        Some(canonical.join("outside.md"))
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn multi_doc_crash_recovery_inactive_scheduling_and_recover_all() {
+    use std::fs;
+    let dir = isolated_unique("multi-recovery");
+    let state = dir.join("drafts");
+    let file_a = dir.join("a.md");
+    fs::write(&file_a, "original-a").unwrap();
+
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.state.recovery.init(state.clone()).unwrap();
+    rt.update(|s, tx| {
+        assert!(s.open_file(file_a.clone(), Some(tx)));
+    });
+    rt.frame(0.0);
+
+    // Edit file_a, then immediately open a new untitled tab BEFORE 650ms elapses and edit it too!
+    press(&mut rt, Key::Text("A-edit ".into()), false);
+    shortcut(&mut rt, 't', false);
+    press(&mut rt, Key::Text("U-edit".into()), false);
+    assert_eq!(rt.state.docs.len(), 2);
+
+    // Advance clock past 650ms: BOTH inactive file_a and active untitled tab flush independent drafts!
+    rt.frame(0.8);
+    let draft_count = || {
+        fs::read_dir(&state)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .ok()
+                    .and_then(|d| d.path().extension().map(|ext| ext == "draft"))
+                    .unwrap_or(false)
+            })
+            .count()
+    };
+    assert_eq!(draft_count(), 2);
+
+    // Undo active untitled tab back to clean -> ONLY its draft is removed; inactive file_a draft stays!
+    shortcut(&mut rt, 'z', false);
+    assert!(!rt.state.active_dirty());
+    assert_eq!(draft_count(), 1);
+
+    // Redo untitled tab and flush again so both drafts exist on disk.
+    shortcut(&mut rt, 'z', true);
+    rt.frame(0.8);
+    assert_eq!(draft_count(), 2);
+
+    // A second live instance cannot claim either locked draft.
+    let mut peer = recovery::Recovery::default();
+    peer.init(state.clone()).unwrap();
+    assert!(!peer.has_offers());
+
+    // Simulate crash (drop rt) and externally modify a.md on disk.
+    drop(rt);
+    fs::write(&file_a, "external-change").unwrap();
+
+    // Relaunch: both drafts are offered, and Recover All restores both into independent tabs
+    // without overwriting a.md on disk!
+    let mut rt2 = runtime("");
+    rt2.update(|s, _| s.recovery.init(state.clone()).unwrap());
+    rt2.frame(0.0);
+    assert_eq!(rt2.state.recovery.offers.len(), 2);
+    click_key(&mut rt2, "recover-all");
+    assert!(!rt2.state.recovery.has_offers());
+    assert_eq!(rt2.state.docs.len(), 2);
+    assert!(rt2.state.error.is_some()); // external modification warning for a.md
+    assert_eq!(fs::read_to_string(&file_a).unwrap(), "external-change");
+
+    let sources: Vec<String> = rt2
+        .state
+        .docs
+        .iter()
+        .map(|d| d.editor.source().to_owned())
+        .collect();
+    assert!(sources.contains(&"A-edit original-a".to_owned()));
+    assert!(sources.contains(&"U-edit".to_owned()));
+
+    fs::remove_dir_all(dir).unwrap();
 }

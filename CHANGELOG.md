@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 · Multi-Document Editing & Tabs · early-alpha, unpublished
+
+- Replaced single-document ownership in `runic-app` with multi-document tabs (`OpenDocument` with stable `DocId`), each owning an independent `runic-edit::Editor`, saved baseline, dirty state, undo/redo history, selection/caret, scroll offset, Find state, and crash recovery slot while keeping inactive editors unmounted.
+- Added a compact horizontal tab bar with horizontal overflow scrolling (`scroll_x` + edge fade), per-tab unsaved indicators, close buttons, `+` new-tab button, shortest-parent disambiguation for identical filenames in different directories, duplicate-file activation, adjacent-tab selection on close, and a usable empty state when the final tab is closed.
+- Added conflict-free tab shortcuts (`Ctrl+T` / `Ctrl+N` new tab, `Ctrl+W` close active tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle tabs) while preserving all formatting, search, save, and workspace shortcuts (`Ctrl+Shift+W` close workspace).
+- Added explicit **Save / Discard / Cancel** handling when closing dirty tabs, Save As rejection for paths already owned by another open tab, and multi-document dirty guards across workspace close, workspace switch, and application quit.
+- Extended file explorer rename, move, and delete operations to synchronize every affected open document (remapping descendant paths on directory rename/move, closing clean deleted tabs, and preserving dirty deleted tabs as Untitled).
+- Extended crash recovery (`recovery.rs`) to maintain independent per-`DocId` locked `RMD1` `.draft` checkpoints (including inactive dirty tabs), clean them up independently on save/discard/undo-to-clean, and recover multiple interrupted drafts on launch via **Recover** or **Recover All**.
+- Added minimal `Editor::blur()` to `runic-edit` (independently tested) so multi-document hosts unmounting inactive editors cleanly clear model focus flags before tab switches.
+- Added comprehensive multi-document regression tests across `runic-app` and `runic-edit` (83 passing workspace tests).
+
 ## 0.2.0 · Workspace Foundation & File Explorer · early-alpha, unpublished
 
 - Introduced local-directory workspaces in `runic-app` (open, switch, close via native folder dialog or CLI directory argument, display workspace name, and reopen the last workspace on launch via private XDG state) while preserving standalone single-file editing and `runic-edit` engine independence.

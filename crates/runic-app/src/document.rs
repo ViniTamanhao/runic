@@ -7,6 +7,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub(crate) struct DocId(pub u64);
+
 #[derive(Default)]
 pub(crate) struct Document {
     pub path: Option<PathBuf>,

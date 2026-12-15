@@ -5,15 +5,20 @@ mod view;
 mod workspace;
 
 use config::{ConfigStore, ModePreference, ThemePreference};
-use document::Document;
+use document::{DocId, Document};
 use rune::{AppSpec, CloseResponse, FileDialogOptions, Key, KeyEvent, QuitResponse, TextEdit, Tx};
 use runic_edit::{Editor, HistoryMode, Mode};
-use std::path::{Path, PathBuf};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use workspace::Workspace;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Action {
-    New,
-    Open(PathBuf),
+    CloseTab(DocId),
     OpenWorkspace(PathBuf),
     CloseWorkspace,
     DeleteEntry(PathBuf),
@@ -36,12 +41,55 @@ struct Explorer {
     input: TextEdit,
 }
 
-#[derive(Default)]
+pub(crate) struct OpenDocument {
+    pub id: DocId,
+    pub editor: Editor,
+    pub doc: Document,
+    pub scroll: Rc<Cell<(f64, f64)>>,
+    pub pristine_initial: bool,
+}
+
+impl OpenDocument {
+    fn new(
+        id: DocId,
+        source: impl Into<String>,
+        doc: Document,
+        mode: Mode,
+        pristine: bool,
+    ) -> Self {
+        let mut editor = Editor::new(source);
+        editor.set_mode(mode);
+        Self {
+            id,
+            editor,
+            doc,
+            scroll: Rc::new(Cell::new((0., 0.))),
+            pristine_initial: pristine,
+        }
+    }
+
+    pub(crate) fn dirty(&self) -> bool {
+        self.doc.dirty(self.editor.source())
+    }
+
+    pub(crate) fn base_name(&self) -> String {
+        self.doc
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+}
+
 struct App {
-    editor: Editor,
-    doc: Document,
+    docs: Vec<OpenDocument>,
+    active: Option<DocId>,
+    next_doc_id: u64,
+    mode: Mode,
     dark: Option<bool>,
     pending: Option<Action>,
+    close_after_save: Option<DocId>,
     error: Option<String>,
     picking: bool,
     recovery: recovery::Recovery,
@@ -50,29 +98,240 @@ struct App {
     explorer: Explorer,
 }
 
+impl Default for App {
+    fn default() -> Self {
+        let id = DocId(1);
+        let initial = OpenDocument::new(id, "", Document::default(), Mode::Hybrid, true);
+        Self {
+            docs: vec![initial],
+            active: Some(id),
+            next_doc_id: 2,
+            mode: Mode::Hybrid,
+            dark: None,
+            pending: None,
+            close_after_save: None,
+            error: None,
+            picking: false,
+            recovery: recovery::Recovery::default(),
+            config: ConfigStore::default(),
+            workspace: None,
+            explorer: Explorer::default(),
+        }
+    }
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(path) {
+        return c;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && !parent.as_os_str().is_empty()
+        && let Ok(cparent) = std::fs::canonicalize(parent)
+    {
+        return cparent.join(name);
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn same_document_path(a: &Path, b: &Path) -> bool {
+    a == b || normalize_path(a) == normalize_path(b)
+}
+
 impl App {
+    fn alloc_id(&mut self) -> DocId {
+        let id = DocId(self.next_doc_id);
+        self.next_doc_id += 1;
+        id
+    }
+
+    pub(crate) fn active_doc(&self) -> Option<&OpenDocument> {
+        let id = self.active?;
+        self.docs.iter().find(|d| d.id == id)
+    }
+
+    fn active_doc_mut(&mut self) -> Option<&mut OpenDocument> {
+        let id = self.active?;
+        self.docs.iter_mut().find(|d| d.id == id)
+    }
+
+    pub(crate) fn active_editor_mut(&mut self) -> &mut Editor {
+        let id = self.active.expect("active editor requested in empty state");
+        &mut self
+            .docs
+            .iter_mut()
+            .find(|d| d.id == id)
+            .expect("active DocId missing from docs")
+            .editor
+    }
+
+    fn doc_by_id(&self, id: DocId) -> Option<&OpenDocument> {
+        self.docs.iter().find(|d| d.id == id)
+    }
+
+    fn doc_by_id_mut(&mut self, id: DocId) -> Option<&mut OpenDocument> {
+        self.docs.iter_mut().find(|d| d.id == id)
+    }
+
+    fn find_by_path(&self, path: &Path) -> Option<DocId> {
+        self.docs
+            .iter()
+            .find(|d| {
+                d.doc
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| same_document_path(p, path))
+            })
+            .map(|d| d.id)
+    }
+
+    fn find_other_by_path(&self, exclude: DocId, path: &Path) -> Option<DocId> {
+        self.docs
+            .iter()
+            .find(|d| {
+                d.id != exclude
+                    && d.doc
+                        .path
+                        .as_deref()
+                        .is_some_and(|p| same_document_path(p, path))
+            })
+            .map(|d| d.id)
+    }
+
+    pub(crate) fn active_dirty(&self) -> bool {
+        self.active_doc().is_some_and(OpenDocument::dirty)
+    }
+
+    pub(crate) fn any_dirty(&self) -> bool {
+        self.docs.iter().any(OpenDocument::dirty)
+    }
+
+    pub(crate) fn dirty_count(&self) -> usize {
+        self.docs.iter().filter(|d| d.dirty()).count()
+    }
+
+    pub(crate) fn dirty_workspace_count(&self) -> usize {
+        let Some(ws) = &self.workspace else {
+            return 0;
+        };
+        self.docs
+            .iter()
+            .filter(|d| d.dirty() && d.doc.path.as_deref().is_some_and(|p| ws.contains_path(p)))
+            .count()
+    }
+
+    pub(crate) fn tab_titles(&self) -> Vec<(DocId, String)> {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for d in &self.docs {
+            if d.doc.path.is_some() {
+                *counts.entry(d.base_name()).or_insert(0) += 1;
+            }
+        }
+        let parent_segments = |path: &Path| -> Vec<String> {
+            let rel_or_abs = self
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.relative_path(path))
+                .unwrap_or_else(|| path.to_path_buf());
+            let Some(parent) = rel_or_abs.parent() else {
+                return Vec::new();
+            };
+            parent
+                .components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        self.docs
+            .iter()
+            .map(|d| {
+                let base = d.base_name();
+                let Some(path) = &d.doc.path else {
+                    return (d.id, base);
+                };
+                if counts.get(&base).copied().unwrap_or(0) <= 1 {
+                    return (d.id, base);
+                }
+                let mine = parent_segments(path);
+                let others: Vec<Vec<String>> = self
+                    .docs
+                    .iter()
+                    .filter(|o| o.id != d.id && o.doc.path.is_some() && o.base_name() == base)
+                    .filter_map(|o| o.doc.path.as_deref().map(parent_segments))
+                    .collect();
+                let suffix = if mine.is_empty() {
+                    String::new()
+                } else {
+                    let mut chosen = mine.join("/");
+                    for depth in 1..=mine.len() {
+                        let tail = &mine[mine.len() - depth..];
+                        let unique = others
+                            .iter()
+                            .all(|o| o.len() < depth || &o[o.len() - depth..] != tail);
+                        if unique {
+                            chosen = tail.join("/");
+                            break;
+                        }
+                    }
+                    chosen
+                };
+                if suffix.is_empty() {
+                    (d.id, base)
+                } else {
+                    (d.id, format!("{base} · {suffix}"))
+                }
+            })
+            .collect()
+    }
+
+    fn focus_active(&self, tx: &mut Tx) {
+        if let Some(doc) = self.active_doc() {
+            doc.editor.focus(tx);
+        }
+    }
+
     fn changed(&mut self, tx: &mut Tx) {
         self.pending = None;
-        self.recovery.offer = None;
-        if !self.dirty() {
-            self.cleanup();
-        } else if let Some(due) = self.recovery.schedule(tx.clock()) {
+        self.recovery.dismiss_offers();
+        let Some(id) = self.active else {
+            return;
+        };
+        let dirty = if let Some(doc) = self.doc_by_id_mut(id) {
+            doc.pristine_initial = false;
+            doc.dirty()
+        } else {
+            return;
+        };
+        if !dirty {
+            self.cleanup_doc(id);
+        } else if let Some(due) = self.recovery.schedule(id, tx.clock()) {
             tx.wake_at_key(rune::WakeKey::new(1), due);
         }
     }
 
-    fn poll(&mut self, now: f64, _: &mut Tx) -> bool {
-        if self.recovery.due.is_some_and(|due| now >= due)
-            && let Err(e) = self.recovery.write(&self.doc, self.editor.source())
-        {
-            self.error = Some(format!("Draft update failed · {e}. Save your edits now."));
-            return true;
+    fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut updated_view = false;
+        for id in self.recovery.due_ids(now) {
+            let res = if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
+                self.recovery.write(id, &doc.doc, doc.editor.source())
+            } else {
+                self.recovery.clear(id)
+            };
+            if let Err(e) = res {
+                self.error = Some(format!("Draft update failed · {e}. Save your edits now."));
+                updated_view = true;
+            }
         }
-        false
+        if let Some(next) = self.recovery.next_due() {
+            tx.wake_at_key(rune::WakeKey::new(1), next);
+        }
+        updated_view
     }
 
-    fn cleanup(&mut self) -> bool {
-        if let Err(e) = self.recovery.clear() {
+    fn cleanup_doc(&mut self, id: DocId) -> bool {
+        if let Err(e) = self.recovery.clear(id) {
             self.error = Some(format!(
                 "Draft cleanup failed · {e}. An old copy may reappear."
             ));
@@ -81,33 +340,94 @@ impl App {
         true
     }
 
-    fn recover(&mut self, tx: &mut Tx) {
-        if self.dirty() || self.picking {
+    fn cleanup_all(&mut self) -> bool {
+        if let Err(e) = self.recovery.clear_all() {
+            self.error = Some(format!(
+                "Draft cleanup failed · {e}. An old copy may reappear."
+            ));
+            return false;
+        }
+        true
+    }
+
+    fn can_reuse_pristine_initial(&self) -> bool {
+        self.docs.len() == 1
+            && self.docs[0].pristine_initial
+            && !self.docs[0].dirty()
+            && self.docs[0].doc.path.is_none()
+            && self.docs[0].editor.is_empty()
+    }
+
+    fn recover_one(&mut self, tx: &mut Tx) {
+        if self.picking || !self.recovery.has_offers() {
             return;
         }
-        if let Some((doc, text)) = self.recovery.accept() {
-            self.error = doc.path.as_ref().filter(|p| !doc.unchanged(p)).map(|_| {
-                "Original changed or unavailable. Recovered edits are unsaved. Use Save As with a new name.".into()
-            });
-            self.doc = doc;
-            self.editor.replace_document(text, HistoryMode::Reset);
-            self.pending = None;
-            self.editor.focus(tx);
-            tx.scroll_to_instant("page", 0., 0.);
+        let reuse = self.can_reuse_pristine_initial();
+        let id = if reuse {
+            self.docs[0].id
+        } else {
+            self.alloc_id()
+        };
+        let Some((mut doc, text)) = self.recovery.accept_first(id) else {
+            return;
+        };
+        let mut warning = None;
+        if let Some(p) = doc.path.clone() {
+            if self.find_other_by_path(id, &p).is_some() {
+                doc.path = None;
+                doc.stamp = None;
+                doc.saved.clear();
+                warning = Some(
+                    "Recovered draft was already open in another tab. Opened as Untitled.".into(),
+                );
+            } else if !doc.unchanged(&p) {
+                warning = Some(
+                    "Original changed or unavailable. Recovered edits are unsaved. Use Save As with a new name.".into(),
+                );
+            }
+        }
+        if reuse {
+            let slot = &mut self.docs[0];
+            slot.doc = doc;
+            slot.editor.replace_document(text, HistoryMode::Reset);
+            slot.scroll.set((0., 0.));
+            slot.pristine_initial = false;
+        } else {
+            let mut open = OpenDocument::new(id, "", doc, self.mode, false);
+            open.editor.replace_document(text, HistoryMode::Reset);
+            self.docs.push(open);
+        }
+        self.active = Some(id);
+        self.pending = None;
+        self.error = warning;
+        tx.scroll_to_instant_f64("page", 0., 0.);
+        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        self.focus_active(tx);
+    }
+
+    fn recover_all(&mut self, tx: &mut Tx) {
+        if self.picking {
+            return;
+        }
+        let mut warnings = Vec::new();
+        while self.recovery.has_offers() {
+            self.recover_one(tx);
+            if let Some(w) = self.error.take() {
+                warnings.push(w);
+            }
+        }
+        if !warnings.is_empty() {
+            self.error = Some(warnings.join(" · "));
         }
     }
 
     fn forget(&mut self, tx: &mut Tx) {
-        if self.recovery.offer.is_some()
-            && let Err(e) = self.recovery.reject()
+        if self.recovery.has_offers()
+            && let Err(e) = self.recovery.reject_first()
         {
             self.error = Some(format!("Draft recovery · {e}"));
         }
-        self.editor.focus(tx);
-    }
-
-    fn dirty(&self) -> bool {
-        self.doc.dirty(self.editor.source())
+        self.focus_active(tx);
     }
 
     fn push_error(&mut self, msg: String) {
@@ -123,7 +443,10 @@ impl App {
     fn apply_effective_config(&mut self, update_sidebar: bool) {
         let eff = self.config.effective();
         self.dark = eff.theme.to_dark_override();
-        self.editor.set_mode(eff.mode.to_mode());
+        self.mode = eff.mode.to_mode();
+        for doc in &mut self.docs {
+            doc.editor.set_mode(self.mode);
+        }
         if update_sidebar {
             self.explorer.visible = self.workspace.is_some() && eff.sidebar_visible;
         }
@@ -141,7 +464,15 @@ impl App {
     }
 
     fn set_mode(&mut self, mode: Mode, tx: &mut Tx) {
-        self.editor.set_mode_and_follow(mode, tx);
+        self.mode = mode;
+        let active_id = self.active;
+        for doc in &mut self.docs {
+            if Some(doc.id) == active_id {
+                doc.editor.set_mode_and_follow(mode, tx);
+            } else {
+                doc.editor.set_mode(mode);
+            }
+        }
         let pref = ModePreference::from_mode(mode);
         if let Err(e) = self
             .config
@@ -152,14 +483,12 @@ impl App {
     }
 
     fn toggle_mode(&mut self, tx: &mut Tx) {
-        self.editor.toggle_mode_and_follow(tx);
-        let pref = ModePreference::from_mode(self.editor.mode());
-        if let Err(e) = self
-            .config
-            .update_preference(self.workspace.is_some(), |layer| layer.mode = Some(pref))
-        {
-            self.error = Some(e);
-        }
+        let next = if self.mode == Mode::Source {
+            Mode::Hybrid
+        } else {
+            Mode::Source
+        };
+        self.set_mode(next, tx);
     }
 
     fn toggle_sidebar(&mut self, tx: &mut Tx) {
@@ -167,7 +496,7 @@ impl App {
         if !self.explorer.visible {
             self.explorer.inline = None;
             self.explorer.input.focused = false;
-            self.editor.focus(tx);
+            self.focus_active(tx);
         }
         if self.workspace.is_some() {
             let visible = self.explorer.visible;
@@ -180,34 +509,206 @@ impl App {
         }
     }
 
-    fn load(&mut self, path: Option<PathBuf>) {
-        let doc = match path {
-            Some(path) => match Document::open(path.clone()) {
-                Ok(doc) => doc,
-                Err(e) => {
-                    self.error = Some(format!("Cannot open {} · {e}", path.display()));
-                    return;
-                }
-            },
-            None => Document::default(),
-        };
-        if !self.cleanup() {
-            return;
-        }
-        self.editor
-            .replace_document(doc.saved.clone(), HistoryMode::Reset);
+    fn sync_explorer_selection_for(&mut self, id: DocId) {
         if let Some(ws) = &mut self.workspace
-            && let Some(p) = &doc.path
-            && let Some(rel) = ws.relative_path(p)
+            && let Some(path) = self
+                .docs
+                .iter()
+                .find(|d| d.id == id)
+                .and_then(|d| d.doc.path.clone())
+            && let Some(rel) = ws.relative_path(&path)
         {
             ws.expand_ancestors(&rel);
             self.explorer.selected = Some(rel);
         }
-        self.doc = doc;
-        self.error = None;
     }
 
-    fn open_workspace_now(&mut self, dir: PathBuf, close_doc: bool, persist_state: bool) -> bool {
+    fn activate_doc(&mut self, id: DocId, tx: &mut Tx) {
+        if !self.docs.iter().any(|d| d.id == id) {
+            return;
+        }
+        if matches!(self.pending, Some(Action::Quit)) {
+            tx.cancel_quit();
+        }
+        if self.active != Some(id) {
+            if let Some(prev) = self.active_doc_mut() {
+                prev.editor.blur();
+            }
+            tx.blur();
+        }
+        self.pending = None;
+        self.explorer.inline = None;
+        self.explorer.input.focused = false;
+        self.active = Some(id);
+        if let Some(next) = self.doc_by_id_mut(id) {
+            next.editor.blur();
+        }
+        let (sx, sy) = self
+            .doc_by_id(id)
+            .map(|d| d.scroll.get())
+            .unwrap_or((0., 0.));
+        tx.scroll_to_instant_f64("page", sx, sy);
+        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        self.sync_explorer_selection_for(id);
+        self.focus_active(tx);
+    }
+
+    fn cycle_tab(&mut self, delta: isize, tx: &mut Tx) {
+        if self.docs.len() <= 1 {
+            return;
+        }
+        let cur = self
+            .active
+            .and_then(|id| self.docs.iter().position(|d| d.id == id))
+            .unwrap_or(0);
+        let next = (cur as isize + delta).rem_euclid(self.docs.len() as isize) as usize;
+        let next_id = self.docs[next].id;
+        self.activate_doc(next_id, tx);
+    }
+
+    fn new_tab(&mut self, tx: &mut Tx) -> DocId {
+        if self.picking {
+            return self.active.unwrap_or(DocId(0));
+        }
+        if matches!(self.pending, Some(Action::Quit)) {
+            tx.cancel_quit();
+        }
+        self.pending = None;
+        self.error = None;
+        self.explorer.inline = None;
+        self.explorer.input.focused = false;
+        if let Some(prev) = self.active_doc_mut() {
+            prev.editor.blur();
+        }
+        tx.blur();
+        let id = self.alloc_id();
+        self.docs.push(OpenDocument::new(
+            id,
+            "",
+            Document::default(),
+            self.mode,
+            false,
+        ));
+        self.active = Some(id);
+        tx.scroll_to_instant_f64("page", 0., 0.);
+        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        self.focus_active(tx);
+        id
+    }
+
+    fn open_file(&mut self, path: PathBuf, mut tx: Option<&mut Tx>) -> bool {
+        if let Some(existing_id) = self.find_by_path(&path) {
+            self.error = None;
+            if let Some(tx) = tx {
+                self.activate_doc(existing_id, tx);
+            } else {
+                self.active = Some(existing_id);
+                self.sync_explorer_selection_for(existing_id);
+            }
+            return true;
+        }
+        let doc = match Document::open(path.clone()) {
+            Ok(doc) => doc,
+            Err(e) => {
+                self.error = Some(format!("Cannot open {} · {e}", path.display()));
+                return false;
+            }
+        };
+        let reuse = self.can_reuse_pristine_initial();
+        if !reuse {
+            if let Some(prev) = self.active_doc_mut() {
+                prev.editor.blur();
+            }
+            if let Some(tx) = tx.as_deref_mut() {
+                tx.blur();
+            }
+        }
+        let id = if reuse {
+            let slot = &mut self.docs[0];
+            slot.editor
+                .replace_document(doc.saved.clone(), HistoryMode::Reset);
+            slot.doc = doc;
+            slot.scroll.set((0., 0.));
+            slot.pristine_initial = false;
+            slot.id
+        } else {
+            let id = self.alloc_id();
+            let source = doc.saved.clone();
+            self.docs
+                .push(OpenDocument::new(id, source, doc, self.mode, false));
+            id
+        };
+        self.active = Some(id);
+        self.pending = None;
+        self.error = None;
+        self.sync_explorer_selection_for(id);
+        if let Some(tx) = tx {
+            tx.scroll_to_instant_f64("page", 0., 0.);
+            tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+            self.focus_active(tx);
+        }
+        true
+    }
+
+    fn request_close_tab(&mut self, id: DocId, tx: &mut Tx) {
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        if doc.dirty() {
+            self.activate_doc(id, tx);
+            self.pending = Some(Action::CloseTab(id));
+            self.error = None;
+        } else {
+            self.force_close_tab(id, tx);
+        }
+    }
+
+    fn request_close_active_tab(&mut self, tx: &mut Tx) {
+        if let Some(id) = self.active {
+            self.request_close_tab(id, tx);
+        }
+    }
+
+    fn force_close_tab(&mut self, id: DocId, tx: &mut Tx) {
+        let Some(idx) = self.docs.iter().position(|d| d.id == id) else {
+            return;
+        };
+        if !self.cleanup_doc(id) {
+            return;
+        }
+        let was_active = self.active == Some(id);
+        self.docs.remove(idx);
+        self.pending = None;
+        if was_active {
+            if self.docs.is_empty() {
+                self.active = None;
+            } else {
+                let next_idx = idx.min(self.docs.len() - 1);
+                let next_id = self.docs[next_idx].id;
+                self.activate_doc(next_id, tx);
+            }
+        }
+    }
+
+    fn save_and_close_pending(&mut self, tx: &mut Tx) {
+        let Some(Action::CloseTab(id)) = self.pending.take() else {
+            return;
+        };
+        let Some(path_opt) = self.doc_by_id(id).map(|d| d.doc.path.clone()) else {
+            return;
+        };
+        if let Some(path) = path_opt {
+            if self.save_doc_to(id, path) {
+                self.force_close_tab(id, tx);
+            }
+        } else {
+            self.active = Some(id);
+            self.close_after_save = Some(id);
+            self.pick(true, tx);
+        }
+    }
+
+    fn open_workspace_now(&mut self, dir: PathBuf, close_docs: bool, persist_state: bool) -> bool {
         let (ws, scan_warn) = match Workspace::open(dir) {
             Ok(pair) => pair,
             Err(e) => {
@@ -215,13 +716,20 @@ impl App {
                 return false;
             }
         };
-        if close_doc {
-            if !self.cleanup() {
+        if close_docs {
+            if !self.cleanup_all() {
                 return false;
             }
-            self.editor
-                .replace_document(String::new(), HistoryMode::Reset);
-            self.doc = Document::default();
+            self.docs.clear();
+            let id = self.alloc_id();
+            self.docs.push(OpenDocument::new(
+                id,
+                "",
+                Document::default(),
+                self.mode,
+                true,
+            ));
+            self.active = Some(id);
         }
         let cfg_warn = self.config.load_workspace(ws.root());
         let state_warn = if persist_state {
@@ -241,19 +749,41 @@ impl App {
         true
     }
 
-    fn close_workspace_now(&mut self, persist_state: bool) {
-        let doc_in_ws = self
+    fn close_workspace_now(&mut self, persist_state: bool, tx: Option<&mut Tx>) {
+        let ws_doc_ids: Vec<DocId> = self
             .workspace
             .as_ref()
-            .zip(self.doc.path.as_ref())
-            .is_some_and(|(ws, p)| ws.contains_path(p));
-        if doc_in_ws {
-            if !self.cleanup() {
+            .map(|ws| {
+                self.docs
+                    .iter()
+                    .filter(|d| d.doc.path.as_deref().is_some_and(|p| ws.contains_path(p)))
+                    .map(|d| d.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for &id in &ws_doc_ids {
+            if !self.cleanup_doc(id) {
                 return;
             }
-            self.editor
-                .replace_document(String::new(), HistoryMode::Reset);
-            self.doc = Document::default();
+        }
+        let active_removed = self.active.is_some_and(|a| ws_doc_ids.contains(&a));
+        let prev_active_idx = self
+            .active
+            .and_then(|a| self.docs.iter().position(|d| d.id == a))
+            .unwrap_or(0);
+        self.docs.retain(|d| !ws_doc_ids.contains(&d.id));
+        if active_removed {
+            if self.docs.is_empty() {
+                self.active = None;
+            } else {
+                let next_idx = prev_active_idx.min(self.docs.len() - 1);
+                let next_id = self.docs[next_idx].id;
+                if let Some(tx) = tx {
+                    self.activate_doc(next_id, tx);
+                } else {
+                    self.active = Some(next_id);
+                }
+            }
         }
         self.workspace = None;
         self.explorer.inline = None;
@@ -286,14 +816,17 @@ impl App {
     }
 
     fn request(&mut self, action: Action, tx: &mut Tx) {
-        if self.picking && matches!(action, Action::New) {
-            return;
-        }
-        self.recovery.offer = None;
+        self.recovery.dismiss_offers();
         self.explorer.inline = None;
         self.explorer.input.focused = false;
         self.error = None;
-        let needs_confirm = matches!(action, Action::DeleteEntry(_)) || self.dirty();
+        let needs_confirm = match &action {
+            Action::CloseTab(id) => self.doc_by_id(*id).is_some_and(OpenDocument::dirty),
+            Action::OpenWorkspace(_) => self.any_dirty(),
+            Action::CloseWorkspace => self.dirty_workspace_count() > 0,
+            Action::DeleteEntry(_) => true,
+            Action::Quit => self.any_dirty(),
+        };
         self.pending = Some(action);
         if !needs_confirm {
             self.confirm_pending(tx);
@@ -306,79 +839,106 @@ impl App {
         };
         match action {
             Action::Quit => {
-                if self.cleanup() {
+                if self.cleanup_all() {
                     tx.quit();
                 }
-                return;
             }
-            Action::Open(path) => self.load(Some(path)),
-            Action::New => self.load(None),
+            Action::CloseTab(id) => {
+                self.force_close_tab(id, tx);
+            }
             Action::OpenWorkspace(dir) => {
                 if self.open_workspace_now(dir, true, true) {
-                    tx.scroll_to_instant("page", 0., 0.);
+                    tx.scroll_to_instant_f64("page", 0., 0.);
+                    self.focus_active(tx);
                 }
             }
             Action::CloseWorkspace => {
-                self.close_workspace_now(true);
-                tx.scroll_to_instant("page", 0., 0.);
+                self.close_workspace_now(true, Some(tx));
+                self.focus_active(tx);
             }
             Action::DeleteEntry(rel) => {
                 self.delete_entry_confirmed(rel, tx);
-                return;
             }
         }
-        tx.scroll_to_instant("page", 0., 0.);
-        self.editor.focus(tx);
     }
 
     fn delete_entry_confirmed(&mut self, rel: PathBuf, tx: &mut Tx) {
-        let Some(ws) = &mut self.workspace else {
-            return;
-        };
-        match ws.delete_entry(&rel) {
-            Ok(deleted_abs) => {
-                if self
-                    .explorer
-                    .selected
-                    .as_ref()
-                    .is_some_and(|s| s == &rel || s.starts_with(&rel))
-                {
-                    self.explorer.selected = None;
+        let deleted_abs = {
+            let Some(ws) = &mut self.workspace else {
+                return;
+            };
+            match ws.delete_entry(&rel) {
+                Ok(abs) => abs,
+                Err(e) => {
+                    self.error = Some(e);
+                    self.focus_active(tx);
+                    return;
                 }
-                if self
-                    .doc
-                    .path
-                    .as_ref()
-                    .is_some_and(|p| workspace::path_affected_by_delete(p, &deleted_abs))
-                {
-                    if self.dirty() {
-                        // Preserve unsaved edits as an untitled buffer.
-                        self.doc.path = None;
-                        self.doc.stamp = None;
-                        self.doc.saved.clear();
-                        if let Some(due) = self.recovery.schedule(tx.clock()) {
-                            tx.wake_at_key(rune::WakeKey::new(1), due);
-                        }
-                    } else if self.cleanup() {
-                        self.editor
-                            .replace_document(String::new(), HistoryMode::Reset);
-                        self.doc = Document::default();
-                        tx.scroll_to_instant("page", 0., 0.);
-                    }
-                }
-                self.error = None;
             }
-            Err(e) => self.error = Some(e),
+        };
+        if self
+            .explorer
+            .selected
+            .as_ref()
+            .is_some_and(|s| s == &rel || s.starts_with(&rel))
+        {
+            self.explorer.selected = None;
         }
-        self.editor.focus(tx);
+        let affected: Vec<(DocId, bool)> = self
+            .docs
+            .iter()
+            .filter(|d| {
+                d.doc
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| workspace::path_affected_by_delete(p, &deleted_abs))
+            })
+            .map(|d| (d.id, d.dirty()))
+            .collect();
+
+        let mut close_ids = Vec::new();
+        for (id, is_dirty) in affected {
+            if is_dirty {
+                if let Some(d) = self.doc_by_id_mut(id) {
+                    d.doc.path = None;
+                    d.doc.stamp = None;
+                    d.doc.saved.clear();
+                }
+                if let Some(due) = self.recovery.schedule(id, tx.clock()) {
+                    tx.wake_at_key(rune::WakeKey::new(1), due);
+                }
+            } else {
+                close_ids.push(id);
+            }
+        }
+        for id in close_ids {
+            self.force_close_tab(id, tx);
+        }
+        self.error = None;
+        self.focus_active(tx);
     }
 
-    fn save_to(&mut self, path: PathBuf) {
+    fn save_doc_to(&mut self, id: DocId, path: PathBuf) -> bool {
         self.pending = None;
         self.error = None;
-        match self.doc.save(path.clone(), self.editor.source()) {
+        if self.find_other_by_path(id, &path).is_some() {
+            self.error = Some(format!(
+                "Cannot save {} · File is already open in another tab. Choose a different name.",
+                path.display()
+            ));
+            return false;
+        }
+        let Some(idx) = self.docs.iter().position(|d| d.id == id) else {
+            return false;
+        };
+        let save_res = {
+            let open = &mut self.docs[idx];
+            open.doc.save(path.clone(), open.editor.source())
+        };
+        match save_res {
             Ok(()) => {
-                self.cleanup();
+                self.docs[idx].pristine_initial = false;
+                self.cleanup_doc(id);
                 if let Some(ws) = &mut self.workspace
                     && let Some(rel) = ws.relative_path(&path)
                 {
@@ -386,12 +946,17 @@ impl App {
                     let _ = ws.refresh();
                     self.explorer.selected = Some(rel);
                 }
+                true
             }
             Err(e) => {
-                let status = if !self.dirty() {
+                let status = if !self.docs[idx].dirty() {
                     "No unsaved changes from baseline.".to_owned()
                 } else {
-                    match self.recovery.write(&self.doc, self.editor.source()) {
+                    match self.recovery.write(
+                        id,
+                        &self.docs[idx].doc,
+                        self.docs[idx].editor.source(),
+                    ) {
                         Ok(()) => "Unsaved. Recovery copy updated.".to_owned(),
                         Err(reason) => {
                             format!("Unsaved. No confirmed current recovery copy · {reason}.")
@@ -402,6 +967,7 @@ impl App {
                     "Cannot save {} · {e}. {status} Check the file and Save As a new name.",
                     path.display()
                 ));
+                false
             }
         }
     }
@@ -410,13 +976,20 @@ impl App {
         if self.picking {
             return;
         }
-        self.recovery.offer = None;
+        let target_id = if save {
+            let Some(id) = self.active else {
+                return;
+            };
+            Some(id)
+        } else {
+            None
+        };
+        self.recovery.dismiss_offers();
         self.picking = true;
         self.pending = None;
         let directory = self
-            .doc
-            .path
-            .as_ref()
+            .active_doc()
+            .and_then(|d| d.doc.path.as_ref())
             .and_then(|p| p.parent())
             .filter(|p| p.is_absolute())
             .map(Path::to_path_buf)
@@ -431,13 +1004,25 @@ impl App {
         .filter("All files", &["*"]);
         let answer = move |s: &mut App, result: rune::FileDialogResult, tx: &mut Tx| {
             s.picking = false;
-            s.editor.focus(tx);
+            let close_target = s.close_after_save.take();
             match result {
-                Ok(Some(p)) if save => s.save_to(p),
-                Ok(Some(p)) => s.request(Action::Open(p), tx),
+                Ok(Some(p)) if save => {
+                    if let Some(id) = target_id
+                        && s.save_doc_to(id, p)
+                        && close_target == Some(id)
+                    {
+                        s.force_close_tab(id, tx);
+                        return;
+                    }
+                }
+                Ok(Some(p)) => {
+                    s.open_file(p, Some(tx));
+                    return;
+                }
                 Ok(None) => (),
                 Err(e) => s.error = Some(format!("File dialog unavailable · {e}")),
             }
+            s.focus_active(tx);
         };
         if save {
             tx.save_file(options, answer);
@@ -450,7 +1035,7 @@ impl App {
         if self.picking {
             return;
         }
-        self.recovery.offer = None;
+        self.recovery.dismiss_offers();
         self.picking = true;
         self.pending = None;
         let directory = self
@@ -466,29 +1051,39 @@ impl App {
             options,
             |s: &mut App, result: rune::FileDialogResult, tx: &mut Tx| {
                 s.picking = false;
-                s.editor.focus(tx);
                 match result {
                     Ok(Some(dir)) => s.request(Action::OpenWorkspace(dir), tx),
-                    Ok(None) => (),
-                    Err(e) => s.error = Some(format!("Folder dialog unavailable · {e}")),
+                    Ok(None) => s.focus_active(tx),
+                    Err(e) => {
+                        s.error = Some(format!("Folder dialog unavailable · {e}"));
+                        s.focus_active(tx);
+                    }
                 }
             },
         );
     }
 
     fn save(&mut self, tx: &mut Tx) {
-        if let Some(path) = self.doc.path.clone() {
-            self.save_to(path);
+        let Some(id) = self.active else {
+            return;
+        };
+        if let Some(path) = self.doc_by_id(id).and_then(|d| d.doc.path.clone()) {
+            self.save_doc_to(id, path);
         } else {
             self.pick(true, tx);
         }
     }
 
     fn search(&mut self, tx: &mut Tx) {
+        if self.active.is_none() {
+            return;
+        }
         self.pending = None;
         self.explorer.inline = None;
         self.explorer.input.focused = false;
-        self.editor.open_search(tx);
+        if let Some(doc) = self.active_doc_mut() {
+            doc.editor.open_search(tx);
+        }
     }
 
     fn start_create_file(&mut self, tx: &mut Tx) {
@@ -585,7 +1180,7 @@ impl App {
     fn cancel_inline(&mut self, tx: &mut Tx) {
         self.explorer.inline = None;
         self.explorer.input.focused = false;
-        self.editor.focus(tx);
+        self.focus_active(tx);
     }
 
     fn commit_inline(&mut self, tx: &mut Tx) {
@@ -603,7 +1198,7 @@ impl App {
                     let abs = ws.abs_path(&rel);
                     self.explorer.selected = Some(rel);
                     self.error = None;
-                    self.request(Action::Open(abs), tx);
+                    self.open_file(abs, Some(tx));
                     return;
                 }
                 Err(e) => self.error = Some(e),
@@ -618,7 +1213,7 @@ impl App {
             },
             InlineOp::Rename { target, .. } => match ws.rename_entry(&target, &raw) {
                 Ok((old_abs, new_abs, new_rel)) => {
-                    self.remap_active_document(&old_abs, &new_abs, tx);
+                    self.remap_open_documents(&old_abs, &new_abs, tx);
                     self.explorer.selected = Some(new_rel);
                     self.error = None;
                 }
@@ -626,26 +1221,30 @@ impl App {
             },
             InlineOp::Move { target, .. } => match ws.move_entry(&target, &raw) {
                 Ok((old_abs, new_abs, new_rel)) => {
-                    self.remap_active_document(&old_abs, &new_abs, tx);
+                    self.remap_open_documents(&old_abs, &new_abs, tx);
                     self.explorer.selected = Some(new_rel);
                     self.error = None;
                 }
                 Err(e) => self.error = Some(e),
             },
         }
-        self.editor.focus(tx);
+        self.focus_active(tx);
     }
 
-    fn remap_active_document(&mut self, old_abs: &Path, new_abs: &Path, tx: &mut Tx) {
-        if let Some(doc_path) = self.doc.path.clone()
-            && let Some(updated) = workspace::remap_path_after_move(&doc_path, old_abs, new_abs)
-        {
-            self.doc.path = Some(updated);
-            if self.dirty()
-                && let Some(due) = self.recovery.schedule(tx.clock())
+    fn remap_open_documents(&mut self, old_abs: &Path, new_abs: &Path, tx: &mut Tx) {
+        let mut rescheduled = false;
+        for open in &mut self.docs {
+            if let Some(doc_path) = open.doc.path.clone()
+                && let Some(updated) = workspace::remap_path_after_move(&doc_path, old_abs, new_abs)
             {
-                tx.wake_at_key(rune::WakeKey::new(1), due);
+                open.doc.path = Some(updated);
+                if open.dirty() && self.recovery.schedule(open.id, tx.clock()).is_some() {
+                    rescheduled = true;
+                }
             }
+        }
+        if rescheduled && let Some(due) = self.recovery.next_due() {
+            tx.wake_at_key(rune::WakeKey::new(1), due);
         }
     }
 
@@ -663,7 +1262,7 @@ impl App {
             tx.focus("explorer-tree", false);
         } else {
             let abs = ws.abs_path(&rel);
-            self.request(Action::Open(abs), tx);
+            self.open_file(abs, Some(tx));
         }
     }
 
@@ -754,21 +1353,24 @@ impl App {
         }
         if self.pending.take().is_some() {
             tx.cancel_quit();
-        } else if self.error.take().is_none()
-            && self.recovery.offer.take().is_none()
-            && self.editor.search().is_open()
-        {
-            self.editor.close_search(tx);
-            return;
+        } else if self.error.take().is_none() {
+            if self.recovery.has_offers() {
+                self.recovery.dismiss_offers();
+            } else if let Some(doc) = self.active_doc_mut()
+                && doc.editor.search().is_open()
+            {
+                doc.editor.close_search(tx);
+                return;
+            }
         }
-        self.editor.focus(tx);
+        self.focus_active(tx);
     }
 
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.editor.is_composing()
-            || self.editor.search().is_composing()
-            || self.explorer.input.is_composing()
-        {
+        let active_composing = self
+            .active_doc()
+            .is_some_and(|d| d.editor.is_composing() || d.editor.search().is_composing());
+        if active_composing || self.explorer.input.is_composing() {
             return false;
         }
         if self.explorer.inline.is_some() && self.explorer.input.focused {
@@ -785,21 +1387,26 @@ impl App {
             };
         }
         let shift = event.mods.shift;
+        let ctrl_or_cmd = event.mods.ctrl || event.mods.cmd;
         match event.key {
-            Key::Command('r')
-                if !shift && self.recovery.offer.is_some() && self.error.is_none() =>
-            {
-                self.recover(tx)
+            Key::Tab if ctrl_or_cmd && !event.mods.alt => {
+                self.cycle_tab(if shift { -1 } else { 1 }, tx);
             }
-            Key::Command('d') if shift && self.recovery.offer.is_some() && self.error.is_none() => {
+            Key::Command('r') if !shift && self.recovery.has_offers() && self.error.is_none() => {
+                self.recover_one(tx)
+            }
+            Key::Command('d') if shift && self.recovery.has_offers() && self.error.is_none() => {
                 self.forget(tx)
             }
-            Key::Command('n') if !shift => self.request(Action::New, tx),
+            Key::Command('t') | Key::Command('n') if !shift => {
+                self.new_tab(tx);
+            }
             Key::Command('o') if shift => self.pick_workspace(tx),
             Key::Command('o') => self.pick(false, tx),
             Key::Command('w') if shift && self.workspace.is_some() => {
                 self.request(Action::CloseWorkspace, tx)
             }
+            Key::Command('w') if !shift => self.request_close_active_tab(tx),
             Key::Command('b') if shift => self.toggle_sidebar(tx),
             Key::Command('s') if shift => self.pick(true, tx),
             Key::Command('s') => self.save(tx),
@@ -812,7 +1419,7 @@ impl App {
             Key::Function(5) if self.workspace.is_some() => self.refresh_workspace(),
             Key::Function(6) if self.explorer.visible && self.workspace.is_some() => {
                 if tx.focused() == Some("explorer-tree") {
-                    self.editor.focus(tx);
+                    self.focus_active(tx);
                 } else {
                     if self.explorer.selected.is_none()
                         && let Some(first) = self
@@ -827,15 +1434,17 @@ impl App {
             }
             Key::Escape
                 if self.explorer.inline.is_some()
-                    || self.recovery.offer.is_some()
-                    || self.editor.search().is_open()
+                    || self.recovery.has_offers()
+                    || self
+                        .active_doc()
+                        .is_some_and(|d| d.editor.search().is_open())
                     || self.pending.is_some()
                     || self.error.is_some() =>
             {
                 self.escape(tx)
             }
             Key::Escape if tx.focused() == Some("explorer-tree") => {
-                self.editor.focus(tx);
+                self.focus_active(tx);
             }
             _ if tx.focused() == Some("explorer-tree")
                 && self.explorer.visible
@@ -843,7 +1452,11 @@ impl App {
             {
                 return self.explorer_key(event, tx);
             }
-            _ => return self.editor.handle_search_key(event, tx),
+            _ => {
+                return self
+                    .active_doc_mut()
+                    .is_some_and(|d| d.editor.handle_search_key(event, tx));
+            }
         }
         true
     }
@@ -874,7 +1487,7 @@ fn initial() -> App {
         if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             app.open_workspace_now(path, false, true);
         } else {
-            app.load(Some(path));
+            app.open_file(path, None);
         }
     } else {
         match app.config.load_last_workspace() {
@@ -900,7 +1513,7 @@ fn main() {
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
         .on_close_request(|s, tx| {
-            if s.dirty() {
+            if s.any_dirty() {
                 s.request(Action::Quit, tx);
                 CloseResponse::Defer
             } else {
@@ -908,7 +1521,7 @@ fn main() {
             }
         })
         .on_quit_request(|s, tx| {
-            if s.dirty() {
+            if s.any_dirty() {
                 s.request(Action::Quit, tx);
                 QuitResponse::Defer
             } else {
