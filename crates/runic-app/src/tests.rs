@@ -825,3 +825,395 @@ fn bounded_debounce_and_later_preserve_an_untitled_draft() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn isolated_unique(label: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "runic-{label}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn config_parsing_precedence_and_malformed_preservation() {
+    use crate::config::{
+        ConfigLayer, ConfigStore, EffectiveConfig, LayerStatus, ModePreference, ThemePreference,
+    };
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    // Valid TOML with comments, dotted keys, tables, and round-trip serialization.
+    let parsed = ConfigLayer::parse_toml(
+        "# User preferences\nversion = 1\n[appearance]\ntheme = \"dark\" # comment\n[editor]\nmode = 'markdown'\n[explorer]\nsidebar_visible = false\n",
+    )
+    .unwrap();
+    assert_eq!(parsed.theme, Some(ThemePreference::Dark));
+    assert_eq!(parsed.mode, Some(ModePreference::Markdown));
+    assert_eq!(parsed.sidebar_visible, Some(false));
+    assert_eq!(ConfigLayer::parse_toml(&parsed.to_toml()).unwrap(), parsed);
+
+    // Invalid version, missing version, malformed syntax, unknown key, invalid enum.
+    assert!(ConfigLayer::parse_toml("version = 2\n").is_err());
+    assert!(ConfigLayer::parse_toml("[appearance]\ntheme = \"dark\"\n").is_err());
+    assert!(ConfigLayer::parse_toml("version = 1\n[appearance]\ntheme = \"sepia\"\n").is_err());
+    assert!(ConfigLayer::parse_toml("version = 1\nunknown = true\n").is_err());
+    assert!(ConfigLayer::parse_toml("version = 1\nbroken line\n").is_err());
+
+    // Precedence: defaults -> global -> workspace.
+    let global = ConfigLayer {
+        theme: Some(ThemePreference::Dark),
+        mode: Some(ModePreference::Markdown),
+        sidebar_visible: None,
+    };
+    let ws_layer = ConfigLayer {
+        theme: Some(ThemePreference::Light),
+        mode: None,
+        sidebar_visible: Some(false),
+    };
+    let eff = EffectiveConfig::resolve(Some(&global), Some(&ws_layer));
+    assert_eq!(eff.theme, ThemePreference::Light);
+    assert_eq!(eff.mode, ModePreference::Markdown);
+    assert!(!eff.sidebar_visible);
+
+    // Persistence, workspace independence, private state permissions, and never overwriting malformed files.
+    let root = isolated_unique("cfg");
+    let global_path = root.join("xdg-config/runic/config.toml");
+    let state_path = root.join("xdg-state/runic/state.json");
+    let ws_a = root.join("ws-a");
+    let ws_b = root.join("ws-b");
+    fs::create_dir_all(&ws_a).unwrap();
+    fs::create_dir_all(&ws_b).unwrap();
+
+    let (mut store, warn) = ConfigStore::with_paths(global_path.clone(), state_path.clone());
+    assert!(warn.is_none());
+    store
+        .update_preference(false, |l| l.theme = Some(ThemePreference::Dark))
+        .unwrap();
+    assert_eq!(global_path.metadata().unwrap().mode() & 0o777, 0o600);
+
+    // Workspace A overrides theme to Light independently of global Dark.
+    assert!(store.load_workspace(&ws_a).is_none());
+    store
+        .update_preference(true, |l| l.theme = Some(ThemePreference::Light))
+        .unwrap();
+    assert_eq!(store.effective().theme, ThemePreference::Light);
+    assert_eq!(
+        store.global.layer().unwrap().theme,
+        Some(ThemePreference::Dark)
+    );
+
+    // Workspace B has no config, so it inherits global Dark.
+    assert!(store.load_workspace(&ws_b).is_none());
+    assert_eq!(store.effective().theme, ThemePreference::Dark);
+
+    // Malformed workspace config is reported and NEVER overwritten.
+    let bad_toml = "version = 99\n[appearance]\ntheme = \"neon\"\n";
+    fs::create_dir_all(ws_b.join(".runic")).unwrap();
+    fs::write(ws_b.join(".runic/config.toml"), bad_toml).unwrap();
+    let warn = store.load_workspace(&ws_b);
+    assert!(warn.is_some());
+    assert!(matches!(store.workspace, LayerStatus::Invalid(_)));
+    assert!(
+        store
+            .update_preference(true, |l| l.theme = Some(ThemePreference::Light))
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(ws_b.join(".runic/config.toml")).unwrap(),
+        bad_toml
+    );
+
+    // Private XDG state round-trip for last_workspace.
+    store.save_last_workspace(Some(&ws_a)).unwrap();
+    assert_eq!(state_path.metadata().unwrap().mode() & 0o777, 0o600);
+    assert_eq!(
+        state_path.parent().unwrap().metadata().unwrap().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(store.load_last_workspace().unwrap(), Some(ws_a));
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn workspace_tree_sorting_filtering_and_safety_checks() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let root = isolated_unique("ws-tree");
+    fs::create_dir_all(root.join("zebra")).unwrap();
+    fs::create_dir_all(root.join("Alpha/sub")).unwrap();
+    fs::create_dir_all(root.join(".runic")).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join(".runic/config.toml"), "version = 1\n").unwrap();
+    fs::write(root.join(".hidden.md"), "hidden").unwrap();
+    fs::write(root.join("readme.txt"), "unsupported").unwrap();
+    fs::write(root.join("beta.md"), "# Beta").unwrap();
+    fs::write(root.join("alpha.MD"), "# Alpha").unwrap();
+    fs::write(root.join("Alpha/note.markdown"), "# Note").unwrap();
+    fs::write(root.join("Alpha/sub/deep.mdown"), "# Deep").unwrap();
+
+    // Symlinks to external file/dir must be ignored and blocked from operations.
+    let outside = isolated_unique("ws-outside");
+    fs::write(outside.join("secret.md"), "secret").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.md"), root.join("link.md")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("linkdir")).unwrap();
+
+    let (mut ws, warn) = workspace::Workspace::open(root.clone()).unwrap();
+    assert!(warn.is_none());
+
+    // Deterministic order: directories first (Alpha, zebra), then Markdown files (alpha.MD, beta.md).
+    let names: Vec<String> = ws.visible_rows().into_iter().map(|r| r.name).collect();
+    assert_eq!(names, vec!["Alpha", "zebra", "alpha.MD", "beta.md"]);
+
+    // Expanding nested directories reveals children in deterministic order.
+    ws.expand(Path::new("Alpha"));
+    ws.expand(Path::new("Alpha/sub"));
+    let expanded_names: Vec<String> = ws.visible_rows().into_iter().map(|r| r.name).collect();
+    assert_eq!(
+        expanded_names,
+        vec![
+            "Alpha",
+            "sub",
+            "deep.mdown",
+            "note.markdown",
+            "zebra",
+            "alpha.MD",
+            "beta.md"
+        ]
+    );
+
+    // Reject collisions, invalid names, workspace escapes, hidden names, unsupported extensions, and symlinks.
+    assert!(ws.create_file(Path::new(""), "beta.md").is_err());
+    assert!(ws.create_file(Path::new(""), "../escape.md").is_err());
+    assert!(ws.create_file(Path::new(""), ".runic").is_err());
+    assert!(ws.create_file(Path::new(""), ".secret.md").is_err());
+    assert!(ws.create_file(Path::new(""), "plain.txt").is_err());
+    assert!(ws.create_file(Path::new("linkdir"), "escape.md").is_err());
+    assert!(ws.create_dir(Path::new(""), "zebra").is_err());
+    assert!(ws.rename_entry(Path::new("beta.md"), "alpha.MD").is_err());
+    assert!(ws.rename_entry(Path::new("beta.md"), "bad.txt").is_err());
+    assert!(ws.rename_entry(Path::new("link.md"), "stolen.md").is_err());
+    assert!(ws.move_entry(Path::new("Alpha"), "Alpha/sub").is_err());
+    assert!(ws.move_entry(Path::new("beta.md"), "../outside").is_err());
+    assert!(ws.delete_entry(Path::new("link.md")).is_err());
+    assert!(ws.delete_entry(Path::new(".runic")).is_err());
+
+    // Auto-append .md on create_file and verify create/rename/move/delete succeed cleanly.
+    let created = ws.create_file(Path::new("zebra"), "journal").unwrap();
+    assert_eq!(created, PathBuf::from("zebra/journal.md"));
+    let (_, _, moved) = ws.move_entry(&created, "").unwrap();
+    assert_eq!(moved, PathBuf::from("journal.md"));
+    let (_, _, renamed) = ws.rename_entry(&moved, "log.md").unwrap();
+    assert_eq!(renamed, PathBuf::from("log.md"));
+    ws.delete_entry(&renamed).unwrap();
+    assert!(!root.join("log.md").exists());
+
+    // Permission failure on a read-only directory surfaces error without corrupting workspace.
+    let ro = root.join("readonly");
+    fs::create_dir(&ro).unwrap();
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(ws.create_file(Path::new("readonly"), "blocked.md").is_err());
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o700)).unwrap();
+
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(outside).unwrap();
+}
+
+#[test]
+fn workspace_open_switch_close_restore_and_dirty_transitions() {
+    use crate::config::ConfigStore;
+    use std::fs;
+
+    let root = isolated_unique("ws-lifecycle");
+    let global_path = root.join("cfg/config.toml");
+    let state_path = root.join("state/state.json");
+    let ws1 = root.join("notes-one");
+    let ws2 = root.join("notes-two");
+    fs::create_dir_all(&ws1).unwrap();
+    fs::create_dir_all(&ws2).unwrap();
+    fs::write(ws1.join("first.md"), "# First").unwrap();
+    fs::write(ws2.join("second.md"), "# Second").unwrap();
+
+    let mut rt = Runtime::new(
+        App {
+            config: ConfigStore::with_paths(global_path.clone(), state_path.clone()).0,
+            ..App::default()
+        },
+        view,
+        (860.0, 620.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Open workspace 1 via Ctrl+Shift+O native folder dialog.
+    shortcut(&mut rt, 'o', true);
+    assert!(rt.file_dialog().is_some());
+    rt.resolve_file_dialog(Some(ws1.clone())).unwrap();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "notes-one");
+    assert!(rt.state.explorer.visible);
+
+    // Toggle theme in workspace 1 -> saved to workspace 1 config only.
+    shortcut(&mut rt, 'k', true);
+    assert_eq!(rt.state.dark, Some(true));
+    assert!(ws1.join(".runic/config.toml").exists());
+
+    // Open first.md and make unsaved edits.
+    rt.update(|s, tx| s.request(Action::Open(ws1.join("first.md")), tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.editor.source(), "# First");
+    press(&mut rt, Key::Text("!".into()), false);
+    assert!(rt.state.dirty());
+
+    // Attempt to switch to workspace 2 -> requires confirmation; Cancel preserves workspace 1 and edits.
+    shortcut(&mut rt, 'o', true);
+    rt.resolve_file_dialog(Some(ws2.clone())).unwrap();
+    rt.frame(1.0 / 60.0);
+    assert!(matches!(rt.state.pending, Some(Action::OpenWorkspace(_))));
+    press(&mut rt, Key::Escape, false);
+    assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "notes-one");
+    assert_eq!(rt.state.editor.source(), "!# First");
+
+    // Failed transition to a missing directory preserves existing workspace and active buffer.
+    rt.update(|s, _| {
+        assert!(!s.open_workspace_now(root.join("does-not-exist"), true, true));
+    });
+    assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "notes-one");
+    assert!(rt.state.error.is_some());
+    assert_eq!(rt.state.editor.source(), "!# First");
+
+    // Confirm switching to workspace 2 -> resets dirty buffer, restores global/default theme (None).
+    shortcut(&mut rt, 'o', true);
+    rt.resolve_file_dialog(Some(ws2.clone())).unwrap();
+    rt.frame(1.0 / 60.0);
+    shortcut(&mut rt, 'd', true);
+    assert_eq!(rt.state.workspace.as_ref().unwrap().name(), "notes-two");
+    assert!(rt.state.editor.is_empty());
+    assert_eq!(rt.state.dark, None);
+
+    // State recorded workspace 2 as last_workspace; simulated restart restores it.
+    let (reloaded_cfg, _) = ConfigStore::with_paths(global_path, state_path);
+    assert_eq!(
+        reloaded_cfg.load_last_workspace().unwrap(),
+        Some(fs::canonicalize(&ws2).unwrap())
+    );
+
+    // Close workspace via Ctrl+Shift+W returns cleanly to standalone mode.
+    shortcut(&mut rt, 'w', true);
+    assert!(rt.state.workspace.is_none());
+    assert!(!rt.state.explorer.visible);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn explorer_keyboard_navigation_and_active_document_sync() {
+    use std::fs;
+    let root = isolated_unique("ws-nav");
+    fs::create_dir_all(root.join("folder")).unwrap();
+    fs::write(root.join("folder/note.md"), "# Note").unwrap();
+    fs::write(root.join("top.md"), "# Top").unwrap();
+
+    let mut rt = Runtime::new(App::default(), view, (860.0, 620.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(rt.state.open_workspace_now(root.clone(), false, false));
+    rt.frame(1.0 / 60.0);
+
+    // F6 focuses the explorer tree and selects first row ("folder").
+    press(&mut rt, Key::Function(6), false);
+    assert_eq!(rt.state.explorer.selected, Some(PathBuf::from("folder")));
+
+    // Right expands "folder", Right again selects "folder/note.md", Enter opens it in editor!
+    press(&mut rt, Key::Right, false);
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("folder"))
+    );
+    press(&mut rt, Key::Right, false);
+    assert_eq!(
+        rt.state.explorer.selected,
+        Some(PathBuf::from("folder/note.md"))
+    );
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.editor.source(), "# Note");
+    assert!(rt.state.editor.is_focused());
+
+    // Edit the active document so it's dirty, then rename its parent directory via inline UI!
+    press(&mut rt, Key::Text("X".into()), false);
+    assert!(rt.state.dirty());
+    assert_eq!(rt.state.editor.source(), "X# Note");
+
+    // Focus tree, move Left to parent "folder", press F2 to rename to "docs".
+    press(&mut rt, Key::Function(6), false);
+    press(&mut rt, Key::Left, false);
+    assert_eq!(rt.state.explorer.selected, Some(PathBuf::from("folder")));
+    press(&mut rt, Key::Function(2), false);
+    assert!(rt.state.explorer.inline.is_some());
+    assert!(rt.state.explorer.input.focused);
+    press(&mut rt, Key::Text("docs".into()), false);
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.explorer.inline.is_none());
+    assert_eq!(
+        rt.state.doc.path,
+        Some(fs::canonicalize(&root).unwrap().join("docs/note.md"))
+    );
+    assert_eq!(rt.state.editor.source(), "X# Note");
+    assert!(rt.state.dirty());
+
+    // Saving now writes cleanly to the renamed path!
+    shortcut(&mut rt, 's', false);
+    assert!(!rt.state.dirty());
+    assert_eq!(
+        fs::read_to_string(root.join("docs/note.md")).unwrap(),
+        "X# Note"
+    );
+
+    // Make dirty again, then delete the active document (with confirmation) -> preserves unsaved content!
+    press(&mut rt, Key::Text("!".into()), false);
+    assert!(rt.state.dirty());
+    rt.update(|s, tx| s.request(Action::DeleteEntry(PathBuf::from("docs/note.md")), tx));
+    rt.frame(1.0 / 60.0);
+    assert!(matches!(rt.state.pending, Some(Action::DeleteEntry(_))));
+    shortcut(&mut rt, 'd', true);
+    assert!(!root.join("docs/note.md").exists());
+    assert_eq!(rt.state.editor.source(), "X!# Note");
+    assert!(rt.state.doc.path.is_none());
+    assert!(rt.state.dirty());
+
+    // Verify clean active document is closed when deleted.
+    rt.update(|s, tx| {
+        s.load(Some(fs::canonicalize(&root).unwrap().join("top.md")));
+        s.request(Action::DeleteEntry(PathBuf::from("top.md")), tx);
+    });
+    rt.frame(1.0 / 60.0);
+    shortcut(&mut rt, 'd', true);
+    assert!(!root.join("top.md").exists());
+    assert!(rt.state.editor.is_empty());
+    assert!(rt.state.doc.path.is_none());
+
+    // Verify F5 refresh picks up externally added files while preserving expanded folders.
+    fs::write(root.join("docs/external.md"), "# Ext").unwrap();
+    press(&mut rt, Key::Function(5), false);
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .find_entry(Path::new("docs/external.md"))
+            .is_some()
+    );
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("docs"))
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}

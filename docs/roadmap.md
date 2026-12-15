@@ -10,11 +10,9 @@
 | v0.1.2 | Editor engine consolidation | Self-contained `runic-edit::Editor` engine, pure `runic-markdown::format` commands & shortcuts, genuine contextual concealment via Rune `El::conceal` & `DisplayMap`, standalone `embed` example, `runic-app` refactored onto public API, 57 passing tests and Linux x86_64 release package. |
 | v0.1.3 | Editing refinement | Genuine semantic formatting toggles (no delimiter accumulation across nested, multi-paragraph, mixed, task/list/blockquote/heading and repeated shortcuts), `Tx::key_repeat()` guard, **Live Preview** / **Markdown** user-facing mode terminology, 65 passing workspace tests, headless & native Wayland validation and Linux x86_64 release package. |
 | v0.1.4 | External engine integration | Independent two-editor Rune workspace and lockfile, `EditorConfig::named` and host-controlled Rune features, committed-byte `revision()` contract, MIT crate metadata and tested Rustdoc examples, green workspace/external CI, private Git `v0.1.4` tag validation outside the checkout and Linux x86_64 release archive. |
+| v0.2.0 | Workspace foundation & file explorer | Ordinary local-directory workspaces, hierarchical keyboard-accessible file explorer sidebar (consolidating the former v0.2.1 file explorer milestone), safe create/rename/move/delete with active-document sync, typed versioned TOML configuration (`defaults → global → workspace`), private XDG state for last workspace restoration, preserved standalone editing and engine independence. |
 
-**v0.1.4 · External Engine Integration** concludes the dedicated v0.1.x
-pre-alpha engine phase. Next is the v0.2.x workspace and early alpha phase;
-retain single-file persistence and recovery tests as acceptance criteria when
-designing multi-document ownership.
+**v0.2.0 · Workspace Foundation & File Explorer** begins the v0.2.x early-alpha desktop application phase (consolidating workspace foundation and file explorer into one cohesive release) while preserving single-file persistence, crash recovery, and independent `runic-edit` embedding.
 
 ## Planned phases
 

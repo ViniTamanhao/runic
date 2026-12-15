@@ -1,8 +1,8 @@
 # Runic.md
 
-Runic.md is an experimental native Linux editor for one Markdown file at a time. Write in ordinary UTF-8 text with no account, database or workspace. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
+Runic.md is an experimental native Linux Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
-**v0.1.4 · experimental pre-alpha release.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
+**v0.2.0 · early-alpha release.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
@@ -14,13 +14,29 @@ Use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session 
 From the directory containing the downloaded or locally built archive and checksum, run
 
 ```sh
-sha256sum -c runic-0.1.4-linux-x86_64.tar.gz.sha256
-tar -xzf runic-0.1.4-linux-x86_64.tar.gz
-install -Dm755 runic-0.1.4-linux-x86_64/runic "$HOME/.local/bin/runic"
-"$HOME/.local/bin/runic" runic-0.1.4-linux-x86_64/example.md
+sha256sum -c runic-0.2.0-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.2.0-linux-x86_64.tar.gz
+install -Dm755 runic-0.2.0-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.2.0-linux-x86_64/example.md
 ```
 
-Launch `runic` for an empty document or `runic notes.md` for an existing file. The dot beside the name marks unsaved edits. New, Open and Quit offer Cancel or Discard when edits are pending. Cancel and save first to keep them.
+Launch `runic` to reopen your last workspace (or start an empty document), `runic notes.md` for standalone single-file editing, or `runic path/to/folder` to open a local workspace directory. The dot beside the name marks unsaved edits. New, Open, Workspace transitions, and Quit offer Cancel or Discard when edits are pending. Cancel and save first to keep them.
+
+## Workspaces, file explorer and configuration
+
+Workspaces are ordinary local directories with a restrained, keyboard-accessible left sidebar (`Files` or `Ctrl+Shift+B`):
+
+- Open, switch, or close workspaces (`Ctrl+Shift+O`, `Ctrl+Shift+W`) while keeping standalone single-file editing intact.
+- Browse nested directories deterministically (directories before files; `.runic`, hidden entries, symlinks, and non-Markdown files are hidden).
+- Create Markdown files and folders, rename (`F2`), move, refresh (`F5`), and delete (with explicit confirmation) safely without silent overwrites or symlink escapes.
+- Configure appearance, editing mode, and sidebar visibility with versioned TOML (`version = 1`):
+  - Global: `$XDG_CONFIG_HOME/runic/config.toml` (default `~/.config/runic/config.toml`)
+  - Workspace: `<workspace>/.runic/config.toml` (portable preferences only)
+  - Precedence: `Built-in defaults → Global configuration → Workspace configuration`
+  - Machine-local state (`last_workspace`) is stored privately in `$XDG_STATE_HOME/runic/state.json`.
+  - Malformed or unsupported config versions are reported and never silently overwritten.
+
+See [workspace architecture](docs/workspace.md) for full safety guarantees and schema details.
 
 ## Interrupted writing
 
@@ -33,6 +49,10 @@ Runic stores plaintext copies of committed text and the saved baseline in `$XDG_
 | Action | Keys |
 | --- | --- |
 | New, Open, Save, Save As | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S |
+| Open Workspace, Close Workspace | Ctrl+Shift+O, Ctrl+Shift+W |
+| Toggle file explorer sidebar, focus tree | Ctrl+Shift+B, F6 |
+| Refresh workspace tree | F5 |
+| Explorer navigation, open/toggle, rename, delete | Arrows, Enter, F2, Delete (when tree is focused) |
 | Quit, discard at a pending prompt | Ctrl+Q, Ctrl+Shift+D |
 | Find, toggle case in Find | Ctrl+F, Alt+C |
 | Next, previous | F3 or Ctrl+G, add Shift for previous. Enter and Shift+Enter also work in Find |
@@ -80,4 +100,4 @@ mise run example
 mise run package
 ```
 
-`mise run example` launches the standalone `runic-edit` embedding host (no `runic-app` dependency). See the [distribution review](docs/distribution.md) before sharing any build. The locked Rust build produces `target/release/runic`. Packaging writes the archive and SHA-256 under `target/dist/`. See [contributing](docs/contributing.md), [editor API](docs/editor-api.md), [architecture](docs/architecture.md), [design](docs/design.md), [vision](docs/vision.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).
+`mise run example` launches the standalone `runic-edit` embedding host (no `runic-app` dependency). See the [distribution review](docs/distribution.md) before sharing any build. The locked Rust build produces `target/release/runic`. Packaging writes the archive and SHA-256 under `target/dist/`. See [contributing](docs/contributing.md), [workspace](docs/workspace.md), [editor API](docs/editor-api.md), [architecture](docs/architecture.md), [design](docs/design.md), [vision](docs/vision.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).

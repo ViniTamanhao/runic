@@ -8,6 +8,9 @@ run = "cargo build --workspace --locked"
 [tasks.run]
 run = "cargo run --locked -p runic-app --"
 
+[tasks.sandbox]
+run = "python scripts/sandbox.py"
+
 [tasks.example]
 run = "cargo run --locked -p runic-edit --example embed --"
 

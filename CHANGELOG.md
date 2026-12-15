@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 · Workspace Foundation & File Explorer · early-alpha, unpublished
+
+- Introduced local-directory workspaces in `runic-app` (open, switch, close via native folder dialog or CLI directory argument, display workspace name, and reopen the last workspace on launch via private XDG state) while preserving standalone single-file editing and `runic-edit` engine independence.
+- Consolidated the file explorer into v0.2.0 as a minimal, keyboard-accessible left sidebar (`Ctrl+Shift+B` to toggle, `F6` to focus, arrow/Enter/`F2`/`Delete`/`F5` navigation) with deterministic sorting (directories before files) and hiding of `.runic`, hidden entries, symlinks, and non-Markdown files.
+- Added safe workspace file and directory creation, rename, move, and confirmed deletion with path confinement, symlink rejection, Linux `NOREPLACE` collision protection, and active-document synchronization (remapping paths on rename/move and preserving unsaved content as Untitled on delete).
+- Added typed, versioned (`version = 1`) TOML configuration with `Built-in defaults → Global ($XDG_CONFIG_HOME/runic/config.toml) → Workspace (<workspace>/.runic/config.toml)` precedence, atomic durable writes, and safe handling of malformed or unsupported configs without overwriting user files.
+- Added [docs/workspace.md](docs/workspace.md) and expanded regression tests covering workspace lifecycle, configuration precedence and failure handling, nested navigation, filesystem safety, active-document sync, and dirty transitions.
+
 ## 0.1.4 · External Engine Integration · experimental, pre-alpha
 
 - Added a separately locked Rune application with independent editors, search and history, headless CI and a [Git integration guide](docs/external-integration.md).
