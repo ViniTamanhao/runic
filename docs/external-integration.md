@@ -20,8 +20,9 @@ chooser are only needed by hosts requesting dialogs.
 Create a directory with the following Cargo.toml and paste the
 [minimal host](editor-api.md#minimal-host) into src/main.rs. The private
 repository requires SSH access. Use your authorized Git identity or SSH agent.
-The pin below is the tested library commit on the feature branch, pending
-the reviewed release tag. Keep the exact same Runic revision for both libraries.
+The pin below targets the finalized `v0.1.4` release tag; Cargo records the
+exact commit in `Cargo.lock`, or you can pin that full `rev` directly. Keep
+the exact same Runic tag or revision for both libraries.
 
 ```toml
 [workspace]
@@ -35,7 +36,7 @@ rust-version = "1.99.1"
 publish = false
 
 [dependencies]
-runic-edit = { git = "ssh://git@github.com/ViniTamanhao/runic.git", rev = "f62b6ebe5ddf23631e581fd6f79d2e88e435cd5d" }
+runic-edit = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.1.4" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031", default-features = false, features = ["embedded-fonts", "wayland-csd-title"] }
 
 [profile.dev]
@@ -63,7 +64,7 @@ Markdown-only program use just the following dependency, with no Rune patches.
 
 ```toml
 [dependencies]
-runic-markdown = { git = "ssh://git@github.com/ViniTamanhao/runic.git", rev = "f62b6ebe5ddf23631e581fd6f79d2e88e435cd5d" }
+runic-markdown = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.1.4" }
 ```
 
 Cargo reads the libraries' workspace metadata from their checkout. It resolves

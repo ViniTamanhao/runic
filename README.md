@@ -2,7 +2,7 @@
 
 Runic.md is an experimental native Linux editor for one Markdown file at a time. Write in ordinary UTF-8 text with no account, database or workspace. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
-**v0.1.4 · local experimental build.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
+**v0.1.4 · experimental pre-alpha release.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
@@ -11,7 +11,7 @@ Runic.md is an experimental native Linux editor for one Markdown file at a time.
 
 Use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. The native test used the local Fedora libraries. See [measurements](docs/performance.md).
 
-From the directory containing your locally built archive and checksum, run
+From the directory containing the downloaded or locally built archive and checksum, run
 
 ```sh
 sha256sum -c runic-0.1.4-linux-x86_64.tar.gz.sha256
@@ -60,10 +60,11 @@ Scroll with the wheel. Find uses literal, non-overlapping matches across source 
 
 Use [runic-edit](crates/runic-edit) for Rune applications or
 [runic-markdown](crates/runic-markdown) for pure source transformations.
-The [external integration guide](docs/external-integration.md) includes a tested
-private Git pin, Cargo patches and a two-document host. Run `mise run external`
-to try it, `mise run integration` to test it and `mise run docs` for Rustdoc.
-Both APIs are experimental. Registry publication remains disabled.
+The [external integration guide](docs/external-integration.md) pins the `v0.1.4`
+private Git tag with the required Rune patches and a two-document host. Run
+`mise run external` to try it, `mise run integration` to test it and
+`mise run docs` for Rustdoc. Both APIs are experimental and conclude the v0.1.x
+pre-alpha engine phase; registry publication remains disabled.
 
 ## Develop
 

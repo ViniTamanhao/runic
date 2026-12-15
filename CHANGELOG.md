@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.1.4 · External Engine Integration · release candidate
+## 0.1.4 · External Engine Integration · experimental, pre-alpha
 
 - Added a separately locked Rune application with independent editors, search and history, headless CI and a [Git integration guide](docs/external-integration.md).
 - Added `EditorConfig::named` and applied editor theme overrides to Find. Hosts now select their own Rune features including fonts, decorations, X11 and dialogs.
 - Fixed equal-byte revision increments, lingering syntax reveal after closing Find and nested read-only inspection of the parse cache. See [migration notes](docs/editor-api.md).
-- Added library metadata, MIT notices and tested Rustdoc examples. This concludes dedicated pre-alpha engine work subject to review and release.
+- Added library metadata, MIT notices and tested Rustdoc examples. Finalized the `v0.1.4` release tag and external Git consumer validation, concluding dedicated pre-alpha engine work before v0.2.0.
 
 ## 0.1.3 · Editing Refinement · experimental, unpublished
 
