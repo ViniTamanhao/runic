@@ -73,6 +73,10 @@ impl SearchState {
         current
     }
 
+    pub(crate) fn blur(&mut self) {
+        self.query.focused = false;
+    }
+
     pub(crate) fn reset(&mut self) {
         self.open = false;
         self.query = TextEdit::default();
