@@ -1,6 +1,8 @@
 mod config;
 mod document;
+mod navigator;
 mod recovery;
+mod search;
 mod view;
 mod workspace;
 
@@ -96,6 +98,7 @@ struct App {
     config: ConfigStore,
     workspace: Option<Workspace>,
     explorer: Explorer,
+    nav: navigator::Navigator,
 }
 
 impl Default for App {
@@ -116,6 +119,7 @@ impl Default for App {
             config: ConfigStore::default(),
             workspace: None,
             explorer: Explorer::default(),
+            nav: Default::default(),
         }
     }
 }
@@ -312,7 +316,7 @@ impl App {
     }
 
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let mut updated_view = false;
+        let mut updated_view = self.poll_navigation(now, tx);
         for id in self.recovery.due_ids(now) {
             let res = if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
                 self.recovery.write(id, &doc.doc, doc.editor.source())
@@ -596,7 +600,7 @@ impl App {
         id
     }
 
-    fn open_file(&mut self, path: PathBuf, mut tx: Option<&mut Tx>) -> bool {
+    fn open_file(&mut self, path: PathBuf, tx: Option<&mut Tx>) -> bool {
         if let Some(existing_id) = self.find_by_path(&path) {
             self.error = None;
             if let Some(tx) = tx {
@@ -614,6 +618,11 @@ impl App {
                 return false;
             }
         };
+        self.install_document(doc, tx);
+        true
+    }
+
+    fn install_document(&mut self, doc: Document, mut tx: Option<&mut Tx>) {
         let reuse = self.can_reuse_pristine_initial();
         if !reuse {
             if let Some(prev) = self.active_doc_mut() {
@@ -647,7 +656,6 @@ impl App {
             tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
             self.focus_active(tx);
         }
-        true
     }
 
     fn request_close_tab(&mut self, id: DocId, tx: &mut Tx) {
@@ -737,6 +745,7 @@ impl App {
         } else {
             None
         };
+        self.nav.close();
         self.workspace = Some(ws);
         self.explorer.inline = None;
         self.explorer.input.focused = false;
@@ -785,6 +794,7 @@ impl App {
                 }
             }
         }
+        self.nav.close();
         self.workspace = None;
         self.explorer.inline = None;
         self.explorer.input.focused = false;
@@ -816,6 +826,7 @@ impl App {
     }
 
     fn request(&mut self, action: Action, tx: &mut Tx) {
+        self.nav.close();
         self.recovery.dismiss_offers();
         self.explorer.inline = None;
         self.explorer.input.focused = false;
@@ -1366,6 +1377,16 @@ impl App {
         self.focus_active(tx);
     }
 
+    // Rune previews require a focused descendant. The empty shell and a
+    // click on read-only preview text can leave the window without one.
+    fn unfocused_navigation(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        tx.focused().is_none()
+            && (self.nav.panel.is_some()
+                || matches!(event.key, Key::Command('p'))
+                || (event.mods.shift && event.key == Key::Command('f')))
+            && self.key(event, tx)
+    }
+
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         let active_composing = self
             .active_doc()
@@ -1385,6 +1406,9 @@ impl App {
                 }
                 _ => false,
             };
+        }
+        if self.nav.panel.is_some() {
+            return self.navigation_key(event, tx);
         }
         let shift = event.mods.shift;
         let ctrl_or_cmd = event.mods.ctrl || event.mods.cmd;
@@ -1411,6 +1435,12 @@ impl App {
             Key::Command('s') if shift => self.pick(true, tx),
             Key::Command('s') => self.save(tx),
             Key::Command('q') if !shift => self.request(Action::Quit, tx),
+            Key::Command('p') if !shift && !event.mods.alt => {
+                self.navigate(search::Kind::Files, tx)
+            }
+            Key::Command('f') if shift && !event.mods.alt => {
+                self.navigate(search::Kind::Content, tx)
+            }
             Key::Command('f') if !shift => self.search(tx),
             Key::Command('e') if !shift => self.toggle_mode(tx),
             Key::Command('l') if shift => self.set_dark(Some(false)),
@@ -1512,6 +1542,7 @@ fn main() {
     spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
+        .on_key_capture(App::unfocused_navigation)
         .on_close_request(|s, tx| {
             if s.any_dirty() {
                 s.request(Action::Quit, tx);

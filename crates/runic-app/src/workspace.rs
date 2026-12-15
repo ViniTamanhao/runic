@@ -7,7 +7,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const MAX_SCAN_DEPTH: usize = 64;
+pub(super) const MAX_SCAN_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -429,7 +429,7 @@ pub fn path_affected_by_delete(doc_path: &Path, deleted_abs: &Path) -> bool {
     doc_path == deleted_abs || doc_path.starts_with(deleted_abs)
 }
 
-fn validate_segment_basic(name: &str) -> Result<(), String> {
+pub(super) fn validate_segment_basic(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("Name cannot be empty".into());
     }

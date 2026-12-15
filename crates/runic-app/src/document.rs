@@ -29,7 +29,10 @@ pub(super) struct Stamp {
 }
 
 fn inspect(path: &Path) -> io::Result<Stamp> {
-    let m = path.symlink_metadata()?;
+    stamp_for(&path.symlink_metadata()?)
+}
+
+pub(super) fn stamp_for(m: &fs::Metadata) -> io::Result<Stamp> {
     if !m.is_file() {
         return Err(Error::other("Choose a regular file, not a link or device"));
     }
