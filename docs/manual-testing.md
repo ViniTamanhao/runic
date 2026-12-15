@@ -30,3 +30,14 @@ save, real SIGKILL and explicit recovery save, unavailable portal, cancelled qui
 and discard. Runtime tests use in-memory clipboard and simulated IME. Headless
 PNGs and element trees cover both hosts separately. These checks leave physical
 input, real portal selection, screen readers, scaling and X11 unverified.
+
+## Workspace navigation in 0.2.2
+
+After `mise run build`, run `mise exec -- python scripts/navigation.py`. Inspect the finder, content, compact and jump PNGs and JSON trees under `target/smoke`. On Wayland run `mise exec -- python scripts/navigation.py --native`. Both use private temporary XDG locations and documents.
+
+- [ ] Start without a workspace and try both shortcuts. Check the guidance and dismiss it. Open a workspace with duplicate filenames under collapsed folders. From the editor, local Find, explorer and empty tab state, use Ctrl+P, type a non-contiguous path, move with arrows and check Esc restores focus.
+- [ ] Make an unsaved change in an inactive note and a similar one in an untitled tab. Use Ctrl+Shift+F, toggle Alt+C and check only workspace text appears. Navigate to the second distant match inside Markdown delimiters, check selection and focus, then undo the original edit.
+- [ ] Type rapidly during scanning, switch folders with Ctrl+Shift+O, and verify no previous hits appear. Add, rename, move, delete and externally change files between queries. Replace a result with a symlink before Enter. Check refusal, limits, partial errors and no unexpected tabs or writes.
+- [ ] Inspect long paths, high scaling, real IME composition and both themes, including 580 × 320 and stacked layouts. Check independent draft recovery after termination.
+
+Automated local evidence for this revision includes light and dark headless trees and captures, a scripted Wayland finder → content search → second occurrence → replacement and explicit save, and the separate native save, SIGKILL recovery and portal-failure replays. Physical keyboard and IME checks remain manual.

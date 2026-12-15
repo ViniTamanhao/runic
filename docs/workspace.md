@@ -1,6 +1,6 @@
-# Workspace Foundation & File Explorer
+# Workspaces, tabs and search
 
-Runic.md v0.2.0 introduces local-directory workspaces, a keyboard-accessible file explorer sidebar, and typed, versioned TOML configuration while keeping single-file standalone editing and the embeddable `runic-edit` engine independent.
+Runic.md supports local-directory workspaces, a keyboard-accessible file explorer sidebar, and typed, versioned TOML configuration while keeping single-file standalone editing and the embeddable `runic-edit` engine independent.
 
 ## Engine and application boundaries
 
@@ -8,7 +8,7 @@ The dependency direction remains strictly `runic-app → runic-edit → runic-ma
 
 - **`runic-markdown`** remains pure CommonMark parsing and formatting with no UI or filesystem dependencies.
 - **`runic-edit`** remains a self-contained, embeddable editor engine (`Editor`) with no knowledge of workspaces, directories, configuration files, or persistence policy. External hosts continue to embed `runic-edit` without depending on `runic-app`.
-- **`runic-app`** exclusively owns workspace lifecycle (`workspace.rs`), typed TOML configuration and private XDG state (`config.rs`), active-document persistence (`document.rs`), crash recovery (`recovery.rs`), native directory/file dialogs, and the file explorer UI (`view.rs`).
+- **`runic-app`** exclusively owns workspace lifecycle (`workspace.rs`), typed TOML configuration and private XDG state (`config.rs`), per-document persistence (`document.rs`), crash recovery (`recovery.rs`), native directory/file dialogs, workspace navigation (`search.rs` and `navigator.rs`), and the file explorer UI (`view.rs`).
 
 ## Workspace lifecycle and ownership
 
@@ -18,7 +18,7 @@ A workspace is an ordinary local filesystem directory—no database, index file,
 - **Closing**: Users may close the active workspace (`Ctrl+Shift+W` or sidebar **Close**) and return to standalone single-file editing at any time.
 - **Standalone preservation**: Launching `runic path/to/note.md` opens that file directly in standalone mode without altering the saved last-workspace pointer. Launching `runic` with no path argument attempts to reopen the last workspace recorded in private XDG state; if none is recorded, Runic starts in standalone mode.
 - **Missing or inaccessible workspaces**: If the last workspace no longer exists or cannot be read on launch, or if a directory dialog selects an inaccessible path, Runic surfaces a clear non-fatal error banner and preserves valid application state (retaining the previous workspace on failed switch, or falling back to standalone mode on launch).
-- **Unsaved changes and recovery**: Switching workspaces, closing a workspace, or opening another Markdown file from the explorer checks `doc.dirty(editor.source())`. When unsaved edits are pending, Runic requires explicit discard confirmation (`Cancel` / `Discard`) before replacing the active document or workspace. Crash recovery checkpoints remain active across both standalone and workspace sessions and are cleared only on successful save, undo back to clean, or confirmed discard.
+- **Unsaved changes and recovery** — Opening another note activates its existing tab or creates a new one. Only the untouched initial tab can be reused for a different file. Workspace close protects dirty tabs belonging to that folder. A workspace switch protects all dirty tabs. See [tab ownership](#multi-document-lifecycle-and-tabs) for the exact transitions.
 
 ## File explorer and filesystem safety
 
@@ -49,7 +49,7 @@ Every create, rename, move, and delete operation is validated against the canoni
 
 ## Multi-document lifecycle and tabs
 
-Runic v0.2.1 replaces the single-document model with a horizontal tab bar managing multiple independent open documents inside `runic-app`:
+The horizontal tab bar represents independent open documents owned by `runic-app`.
 
 - **Per-document ownership**: Each open tab owns a stable `DocId`, an independent `runic-edit::Editor` (committed source, undo/redo history, selection, caret, parse cache and Find state), its filesystem path and saved baseline (`Document`), tracked scroll position, and independent crash recovery slot.
 - **Tab switching**: Switching tabs (`Ctrl+Tab` / `Ctrl+Shift+Tab` or clicking a tab) mounts the target `Editor`, restores its scroll offset and focuses it without reconstructing the editor, losing history, or discarding unsaved edits. Inactive editors are unmounted so they do not intercept input or perform rendering work.
@@ -75,6 +75,21 @@ Runic v0.2.1 replaces the single-document model with a horizontal tab bar managi
 - Checkpoints are removed independently on save, confirmed discard, tab close, or undo back to clean.
 - On launch, Runic claims all unlocked valid drafts so multiple interrupted documents can be recovered into independent tabs (individually or via **Recover All**) with original saved baselines and external-modification checks intact, without ever overwriting originals on disk.
 - Automatic restoration of clean open tabs across launches is deferred to v0.2.3.
+
+## Workspace search
+
+**Ctrl+P** lists Markdown files. Type an ordered subsequence of a filename or path. Matching lowercases Unicode scalars and greedily takes the first available character for each query character. Exact filenames come first, then basename subsequences, then relative path subsequences. Ties prefer fewer skipped UTF-8 bytes, earlier starts, shorter candidates and finally the exact relative path in Rust path order. The empty query uses path order. Matching does not normalize accents or try every possible alignment.
+
+**Ctrl+Shift+F** finds literal, non-overlapping occurrences in path and source order. Search uses the same Unicode folding and original byte boundaries as local Find. **Alt+C** or **Match case** toggles exact matching. Type a single line of up to 256 UTF-8 bytes. An empty text query waits for input. ↑ and ↓ move through the bounded list. Enter opens the selected file or selects the occurrence. Esc restores the previous focus. Without a workspace the shortcut explains how to open one.
+
+Each query discovers files again, regardless of explorer expansion or refresh. The worker validates names, skips hidden paths, symlinks and unsupported extensions, and opens descriptors with Linux `openat2` and `RESOLVE_NO_SYMLINKS` (Linux 5.6+ with that syscall permitted). An inaccessible root yields a skipped entry. A file must still be discoverable in the workspace. Open tabs override disk text even when clean. Untitled, externally removed and outside-workspace notes are excluded. New disk text becomes searchable in a closed file on the next query. There is no watcher.
+
+| Resource | Behavior |
+| --- | --- |
+| Discovery | Up to 64 directory levels including the root, 50,000 Markdown paths and 8 MiB of relative path bytes. A scan warning means only a subset was considered. Directory enumeration order can affect that subset. |
+| Text | Up to 2 MiB per file, 32 MiB of open text snapshots and a separate 32 MiB cache budget for disk text and estimated entry costs. Over-budget open buffers are skipped without falling back to disk. Unreadable, invalid UTF-8, NUL-containing disk files and oversized files count as skipped. |
+| Results | Up to 200 occurrences or top-ranked file candidates, with a limit indicator. Invalid candidates can reduce the displayed count. Narrow the query to see more. Counts describe the visited subset. |
+| Preview | First 1,024 bytes for files. For occurrences, up to 40 bytes before and 840 after the match, shortened at UTF-8 boundaries and preceding line breaks. Snippets include up to 16 bytes before and 64 after. Longer text and paths may fade at the edge. |
 
 ## Configuration architecture
 
@@ -121,7 +136,6 @@ sidebar_visible = true # true | false
 ## Known limitations and deferred functionality
 
 - **Session restoration**: Automatic restoration of clean open tabs across launches is deferred to v0.2.3 (interrupted dirty drafts are recovered via private XDG state).
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.1.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.2.
 - **Manual refresh**: External filesystem changes are reflected on explicit refresh (`F5` / **Refresh**) and after in-app operations; live OS filesystem watching (`inotify`) is deferred.
-- **Scoped search**: Find (`Ctrl+F`) operates on the active document only; workspace-wide search and fuzzy file finding are deferred.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.1.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.2.

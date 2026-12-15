@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 · Workspace Search & Fuzzy Navigation · early-alpha, unpublished
+
+- Added Ctrl+P fuzzy file navigation and Ctrl+Shift+F literal workspace search with case control, path and line context, highlighted read-only previews and keyboard selection.
+- Search uses a cancellable worker, bounded temporary snapshots and the latest committed text in open workspace tabs. Results report limits and skipped entries.
+- Enter checks the selected source before reusing or opening a tab, selecting and revealing the match. Esc restores focus. Local Find and the editor API remain unchanged.
+- Added isolated Runtime, filesystem, headless and native navigation checks and a reproducible workspace benchmark.
+
 ## 0.2.1 · Multi-Document Editing & Tabs · early-alpha, unpublished
 
 - Replaced single-document ownership in `runic-app` with multi-document tabs (`OpenDocument` with stable `DocId`), each owning an independent `runic-edit::Editor`, saved baseline, dirty state, undo/redo history, selection/caret, scroll offset, Find state, and crash recovery slot while keeping inactive editors unmounted.

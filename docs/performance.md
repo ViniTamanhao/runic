@@ -55,3 +55,24 @@ During v0.1.2 benchmarking, an initial $O(N^2)$ linear scan over `doc.syntax()` 
 ## Historical v0.1.1 measurements
 
 See git history (`v0.1.1` tag) for the full v0.1.1 native `/proc/PID/smaps_rollup` RSS/PSS breakdown (97,848 KiB RSS / 67,081 KiB PSS) and v0.1.0 baseline samples.
+
+## Workspace search in 0.2.2
+
+Release tests on a Ryzen 7 5700U, Fedora 45 x86_64, Linux 7.3.8, pinned Rust 1.99.1. The fixture writes 100 notes per directory, each with 4,050 bytes of ASCII prose and one extra `TARGET` per 100 notes. Files were just written, so the OS page cache was warm. Each mode starts with an empty application cache. Times include discovery, matching and excerpts. Repeat times are the median of five further runs with the same query.
+
+| Notes | Text `target` first / repeat | Files `smp0` first / repeat | Peak RSS, search test | Peak RSS, with Runtime |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 2.46 / 0.93 ms | 1.89 / 0.56 ms | 6,828 KiB | 31,172 KiB |
+| 5,000 | 89.20 / 37.78 ms | 13.14 / 11.67 ms | 27,516 KiB | 70,004 KiB |
+
+The large content query returned 50 occurrences, the finder reached its 200-candidate limit. The cache reduced repeated content latency while keeping a fresh directory walk. In separate 500 × 320 Rune Runtime runs, five successive key-plus-frame calls typing `arget` after dispatching `t` took 0.39–0.57 ms each for 100 files and 0.56–0.70 ms for 5,000. The final query returned the expected count. These are CPU-side headless calls with simulated frame time. The measurements exclude native input and display latency, the 75 ms debounce and completion polling from the worker timings. Peak RSS is for the entire test process, including fixture setup. The Runtime variant also mounts the app and explorer. Neither figure measures native GPU memory.
+
+To reproduce, run `mise exec -- cargo test --locked --release -p runic-app --no-run`. Use the printed test executable in place of `$TEST_BIN` and repeat with 100 and 5000 files.
+
+```sh
+export XDG_STATE_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" RUNIC_FILES=5000
+/usr/bin/time -f '%M KiB' "$TEST_BIN" measure_workspace_queries --ignored --nocapture
+RUNIC_FRAMES=1 /usr/bin/time -f '%M KiB' "$TEST_BIN" measure_workspace_queries --ignored --nocapture
+```
+
+Slow storage, huge directories, many dirty tabs and dense Unicode matches can cost more. The literal matcher allocates temporary folded offsets and all ranges for one bounded file before the result cap is applied. Discovery, cache and editor snapshots have [separate budgets](workspace.md#workspace-search). There is no global RSS guarantee. A cold or blocked filesystem call may delay cancellation. Large-document first mount and post-layout caret following retain the Rune costs discussed above.

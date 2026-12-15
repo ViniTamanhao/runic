@@ -1,25 +1,31 @@
-# feat(app): stabilize interrupted writing and document saves for v0.1.1
+# feat(app): add workspace search and fuzzy file navigation for v0.2.2
 
-Changes from `feat/pre-alpha-stabilization` into `main`. Experimental Linux build only.
+Local draft from `feat/workspace-search` into `main`. Base `dc47122` was current with successful GitHub push checks. No push or publication.
 
-## Changes and decisions
+## Changes
 
-Recover named and untitled drafts from private XDG state. Keep recovery in runic-app, lock each session through atomic replacement and restore the old baseline so a save must still pass conflict checks. Keep the displaced entry through the first directory sync. Report post-install failures without advancing the baseline. Compare SELinux labels and preserve unsupported metadata restrictions.
+Ctrl+P ranks filenames and workspace-relative paths. Ctrl+Shift+F finds literal occurrences in open buffers and on disk. A single cancellable worker keeps traversal and matching off the Rune thread. A 75 ms debounce, fresh directory walk and session-only text cache keep the implementation independent of explorer expansion and avoid an index. [Architecture](architecture.md#workspace-navigation) · [Limits and ranking](workspace.md#workspace-search)
 
-Avoid repeat parsing on exact source matches. Keep decorations selection-aware. The strong and emphasis probe skips source positions on the pinned Rune, so Hybrid retains contextual colors. Restore editor focus after dialog callbacks and guard against New during Save As. Preserve the locked toolchain and dependency versions. Apply the MIT license and include Rune notices, supplemental licenses and an indexed dependency inventory.
+Only acceptance opens a tab. Activation validates the current editor identity, revision and text or reopens the file without following links and checks metadata and bytes. Selection and post-layout following use the existing public editor API. The Rune pin, dependency graph, editor implementation and save and recovery formats are unchanged.
 
-[Before](images/runic-light.png) · [Recovery in light](images/recovery-light.png) · [Recovery in dark](images/recovery-dark.png) · [Architecture](architecture.md) · [Measurements](performance.md) · [Rune evidence](rune.md)
+[Before, workspace tabs](images/tabs-light.png) · [Finder](images/finder-light.png) · [Content](images/search-dark.png) · [Compact](images/search-compact.png)
 
 ## Acceptance and evidence
 
-- [x] Reopen interrupted text without touching the original, reject external changes, isolate concurrent sessions, skip damaged records and clean up on save or discard.
-- [x] Retain a racing version and test failed directory sync. Preserve source navigation, history, search and IME behavior with caching enabled.
-- [x] Run mise fmt and check, including pins, Clippy, build, 41 debug tests and both headless replays. Run all 43 optimized tests including two profiling fixtures.
-- [x] Complete the scripted Wayland save, process kill, recovery, unavailable portal, cancelled dirty Quit and discard sequence. Inspect recovery trees and screenshots separately. One repeat after adding startup delay still left the original and draft intact without recovering. Five isolated recovery probes and the final full sequence passed. The cause remains unresolved.
-- [x] Package locally, verify checksum, extract separately, check 488 entries including notice paths for 274 packages and launch the extracted executable.
-- [ ] Complete the [physical desktop checklist](manual-testing.md) and investigate native replay variability.
-- [ ] Review notices before publishing binary releases. See [distribution](distribution.md).
+- [x] Rank exact, partial, Unicode and nested duplicate filenames deterministically. Show matched characters and a read-only excerpt.
+- [x] Search case-folded and exact text with multiple hits, including unsaved tabs. Skip unsupported, inaccessible, symlinked, oversized and invalid files. Indicate limits.
+- [x] Cancel superseded work and reject stale results across query and workspace changes, modified buffers, moved paths and deleted files.
+- [x] Reuse open tabs, reveal distant Markdown syntax and restore focus without changing history, dirty bytes or recovery scheduling. Keep Ctrl+F local.
+- [x] Run `mise run fmt`, `check`, `integration`, `docs` and `package`. Workspace debug suite passed 87 tests including doctests, with three profiling cases ignored by default. The optimized workspace run passed all 90 including profiles. The independent host passed with its own lockfile. Verified the documented private Git tag v0.1.4 from Cargo's cache outside the checkout at `432d923`.
+- [x] Headless Rune — inspected light, dark, compact, jump and both external PNGs and element trees. The jump focused the editor and selected bytes 24..33. Run `mise exec -- python scripts/navigation.py`.
+- [x] Native Wayland — `scripts/navigation.py --native` saved the expected replacement in a disposable note. `scripts/native.py` passed save, real SIGKILL recovery and unavailable portal flows.
+- [x] Verify SHA-256 `0578e9f867c211fb64c19c85471c42e15d0d49f81c550653d47642fdc689662a`, extract separately, compare executable and lockfile, check notice references for 274 packages and observe the extracted application attach buffers and commit Wayland surfaces.
+- [ ] Run branch CI after authorization to push. Complete [physical keyboard and IME checks](manual-testing.md#workspace-navigation-in-022) and review notices before distribution.
 
-## Remaining risks
+## Performance and risks
 
-Recent changes before the first or next checkpoint can be lost. Recovery is plaintext and synchronous. Power loss and real filesystem failures need broader testing. Open file descriptors can outlive a rename. Large-document navigation is still slow. At 1 MiB median Left time was 30.49 → 31.29 ms despite the reduction in repeated decoration work. Prioritize desktop interaction and large-field profiling next.
+On 5,000 generated notes, first / median repeat took 89.20 / 37.78 ms for content and 13.14 / 11.67 ms for files. Rapid simulated key frames took 0.56–0.70 ms. Peak search test RSS was 27,516 KiB. See [method, 100-file sample and exclusions](performance.md#workspace-search-in-022). Slow reads can delay cancellation. Opening and laying out an individual file remain synchronous.
+
+Queries cover discoverable paths only. The 200-result, 2 MiB file and directory budgets can omit matches, with status indicators. Linux must allow openat2. Greedy filename scoring can miss a tighter later alignment. There is no live watcher.
+
+Pinned Rune ab451bd scopes key previews to focused descendants. Window capture handles unfocused navigation. Post-layout following still takes a frame. Release builds without the tooling feature ignore snapshot and script arguments (references/rune/crates/rune/src/tooling/args.rs). The initial extracted headless attempt consequently required a compositor. The packaged binary was verified natively, and scripted captures used the debug build.
