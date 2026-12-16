@@ -105,6 +105,7 @@ impl ModePreference {
 pub struct ConfigLayer {
     pub theme: Option<ThemePreference>,
     pub mode: Option<ModePreference>,
+    pub restore: Option<bool>,
     pub sidebar_visible: Option<bool>,
 }
 
@@ -113,6 +114,7 @@ pub struct ConfigLayer {
 pub struct EffectiveConfig {
     pub theme: ThemePreference,
     pub mode: ModePreference,
+    pub restore: bool,
     pub sidebar_visible: bool,
 }
 
@@ -121,6 +123,7 @@ impl Default for EffectiveConfig {
         Self {
             theme: ThemePreference::System,
             mode: ModePreference::LivePreview,
+            restore: true,
             sidebar_visible: true,
         }
     }
@@ -130,6 +133,9 @@ impl EffectiveConfig {
     pub fn resolve(global: Option<&ConfigLayer>, workspace: Option<&ConfigLayer>) -> Self {
         let mut out = Self::default();
         for layer in [global, workspace].into_iter().flatten() {
+            if let Some(value) = layer.restore {
+                out.restore = value;
+            }
             if let Some(theme) = layer.theme {
                 out.theme = theme;
             }
@@ -187,7 +193,7 @@ impl ConfigLayer {
                     return Err(format!("Line {line_no}: unterminated table header"));
                 };
                 let name = inner.trim();
-                if !matches!(name, "appearance" | "editor" | "explorer") {
+                if !matches!(name, "appearance" | "editor" | "explorer" | "session") {
                     return Err(format!("Line {line_no}: unsupported section [{name}]"));
                 }
                 if !seen_tables.insert(name.to_owned()) {
@@ -243,6 +249,7 @@ impl ConfigLayer {
                         .map_err(|e| format!("Line {line_no}: editor.mode {e}"))?;
                     layer.mode = Some(ModePreference::parse(&s)?);
                 }
+                "session.restore" => layer.restore = Some(parse_toml_bool(val)?),
                 "explorer.sidebar_visible" => {
                     let b = parse_toml_bool(val)
                         .map_err(|e| format!("Line {line_no}: explorer.sidebar_visible {e}"))?;
@@ -274,6 +281,9 @@ impl ConfigLayer {
         if let Some(mode) = self.mode {
             out.push_str("\n[editor]\n");
             out.push_str(&format!("mode = \"{}\"\n", mode.as_str()));
+        }
+        if let Some(value) = self.restore {
+            out.push_str(&format!("\n[session]\nrestore = {value}\n"));
         }
         if let Some(sidebar) = self.sidebar_visible {
             out.push_str("\n[explorer]\n");
@@ -363,7 +373,7 @@ struct MachineState {
 #[derive(Default)]
 pub struct ConfigStore {
     global_path: Option<PathBuf>,
-    state_path: Option<PathBuf>,
+    pub(super) state_path: Option<PathBuf>,
     workspace_path: Option<PathBuf>,
     pub global: LayerStatus,
     pub workspace: LayerStatus,
@@ -561,7 +571,12 @@ fn load_layer(path: &Path, reject_symlink: bool) -> LayerStatus {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8], dir_mode: u32, file_mode: u32) -> io::Result<()> {
+pub(super) fn write_atomic(
+    path: &Path,
+    bytes: &[u8],
+    dir_mode: u32,
+    file_mode: u32,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| Error::other("Missing parent directory"))?;

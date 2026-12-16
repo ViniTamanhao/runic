@@ -30,7 +30,7 @@ The left sidebar presents a hierarchical tree of the active workspace directory:
   - Symlinks are ignored and never traversed.
   - Only real directories and supported Markdown files (`.md`, `.markdown`, `.mdown`, ASCII case-insensitive) are listed.
 - **Deterministic sorting**: Directories appear before files. Within each group, entries sort by case-insensitive name with an exact UTF-8 tie-breaker.
-- **Refresh and external modifications**: Users can refresh the tree (`F5` or sidebar **Refresh**) to pick up external filesystem changes while preserving directory expand/collapse state for directories that still exist. Unreadable subdirectories are surfaced cleanly without aborting the rest of the scan.
+- **Refresh and external modifications**: Inotify refreshes the tree automatically. Users can also refresh the tree (`F5` or sidebar **Refresh**) to pick up external filesystem changes while preserving directory expand/collapse state for directories that still exist. Unreadable subdirectories are surfaced cleanly without aborting the rest of the scan.
 - **Keyboard navigation**: When the explorer tree is focused, `Up`/`Down` moves selection, `Right` expands a directory or steps into its first child, `Left` collapses an expanded directory or moves to its parent, `Enter` toggles a directory or opens the selected Markdown file, `F2` starts inline rename, `Delete` requests confirmed deletion, and `Esc` returns focus to the editor. Explorer keys are scoped to explorer focus and never interfere with editor shortcuts, selection, or undo history.
 
 ### Safety guarantees for file operations
@@ -74,7 +74,23 @@ The horizontal tab bar represents independent open documents owned by `runic-app
 - Recovery timers continue running for inactive dirty tabs and flush synchronously during `App::poll`.
 - Checkpoints are removed independently on save, confirmed discard, tab close, or undo back to clean.
 - On launch, Runic claims all unlocked valid drafts so multiple interrupted documents can be recovered into independent tabs (individually or via **Recover All**) with original saved baselines and external-modification checks intact, without ever overwriting originals on disk.
-- Automatic restoration of clean open tabs across launches is deferred to v0.2.3.
+- Recovering a path already mounted by restoration replaces its clean editor in place. A second conflicting draft for a dirty path opens as Untitled to keep both versions. Use Save As to preserve it separately.
+
+## Session restoration
+
+With no argument the global setting controls whether Runic reads the last-workspace pointer. An explicit directory opens that workspace and applies its preferences, including any session override. An explicit file starts standalone with just that file and leaves the last-workspace pointer alone. Closing a workspace retains standalone tabs. Switching saves the departing session before replacing tabs. Disabled sessions skip tab metadata reads and writes. The last-workspace pointer is independent and still records explicit folder changes.
+
+Each session lives under `$XDG_STATE_HOME/runic/sessions/{standalone,workspace-<crc32>}/session.json`. The CRC names a directory. The full canonical root bytes must match before use. A mismatch, malformed JSON or unknown version disables writes for that session and reports a diagnostic. With Runic closed, move a damaged file aside to start fresh. The first writer locks the directory. Concurrent readers see an atomic snapshot and cannot update it until reopened. The shared last-workspace pointer follows the last successful atomic update.
+
+JSON v1 contains `root`, `tabs` (path bytes, anchor, focus and two scroll coordinates), `active` (index), `expanded` and `selected` (relative explorer paths). Files are 0600 inside 0700 session directories. Runic checks for changed metadata every second and flushes on normal quit and workspace transitions. Abrupt termination can lose recent positions. Recovery has separate timers and locks.
+
+Only named files reopen, including files outside the folder opened in that session. Runic skips invalid, duplicate, missing, linked, inaccessible, binary or over-budget paths and reports the count. A later snapshot reflects the surviving tabs. Limits are 4 MiB of JSON, 256 restored files and 32 MiB of combined source. Opening and reading are synchronous, so slow storage or a large active document can delay display. Selection ends must both be valid UTF-8 boundaries. Invalid positions reset to the start. A valid numeric offset can refer to different text after an external edit. History, search and unsaved text are absent from the snapshot.
+
+## Filesystem events
+
+A nonblocking inotify descriptor covers the scanned directories and open file parents. A 150 ms wake drains a bounded batch, coalescing changes over at least 120 ms. Content events check affected buffers. Structural changes and queue overflow rebuild the tree and watches and check all open files. The current search is cancelled, its disk cache cleared and the query scheduled again. Open buffers continue to take precedence. No idle directory traversal runs.
+
+An external move leaves the old tab at its original path. Runic never guesses the destination. Reload is explicit, resets history and revalidates positions. Failed reload preserves the editor. Unsaved changes block reload and ordinary save retains the baseline comparison. Use F5 after watch exhaustion, inaccessible subtrees or restoring a missing root. Kernel notifications can miss remote or memory-mapped writes and changes during initial enumeration. This is a local-filesystem feature and supplies no cross-process edit lock.
 
 ## Workspace search
 
@@ -82,7 +98,7 @@ The horizontal tab bar represents independent open documents owned by `runic-app
 
 **Ctrl+Shift+F** finds literal, non-overlapping occurrences in path and source order. Search uses the same Unicode folding and original byte boundaries as local Find. **Alt+C** or **Match case** toggles exact matching. Type a single line of up to 256 UTF-8 bytes. An empty text query waits for input. ↑ and ↓ move through the bounded list. Enter opens the selected file or selects the occurrence. Esc restores the previous focus. Without a workspace the shortcut explains how to open one.
 
-Each query discovers files again, regardless of explorer expansion or refresh. The worker validates names, skips hidden paths, symlinks and unsupported extensions, and opens descriptors with Linux `openat2` and `RESOLVE_NO_SYMLINKS` (Linux 5.6+ with that syscall permitted). An inaccessible root yields a skipped entry. A file must still be discoverable in the workspace. Open tabs override disk text even when clean. Untitled, externally removed and outside-workspace notes are excluded. New disk text becomes searchable in a closed file on the next query. There is no watcher.
+Each query discovers files again, regardless of explorer expansion or refresh. The worker validates names, skips hidden paths, symlinks and unsupported extensions, and opens descriptors with Linux `openat2` and `RESOLVE_NO_SYMLINKS` (Linux 5.6+ with that syscall permitted). An inaccessible root yields a skipped entry. A file must still be discoverable in the workspace. Open tabs override disk text even when clean. Untitled, externally removed and outside-workspace notes are excluded. New disk text becomes searchable in a closed file on the next query. Filesystem events also invalidate an open query.
 
 | Resource | Behavior |
 | --- | --- |
@@ -124,6 +140,9 @@ mode = "live_preview" # "live_preview" | "markdown"
 
 [explorer]
 sidebar_visible = true # true | false
+
+[session]
+restore = true # false skips automatic restoration
 ```
 
 - `version = 1` is required in every `config.toml`.
@@ -135,7 +154,5 @@ sidebar_visible = true # true | false
 
 ## Known limitations and deferred functionality
 
-- **Session restoration**: Automatic restoration of clean open tabs across launches is deferred to v0.2.3 (interrupted dirty drafts are recovered via private XDG state).
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.2.
-- **Manual refresh**: External filesystem changes are reflected on explicit refresh (`F5` / **Refresh**) and after in-app operations; live OS filesystem watching (`inotify`) is deferred.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.2.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.3.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.3.

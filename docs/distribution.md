@@ -1,4 +1,10 @@
-# Distribution review for v0.1.4
+# Distribution review for v0.2.3
+
+Build locally with `mise run package`. In `target/dist` verify `sha256sum -c runic-0.2.3-linux-x86_64.tar.gz.sha256`, then unpack the archive to a fresh directory outside the checkout. Compare the installed binary and Cargo.lock against the build. Run `mise exec -- python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. The release binary lacks Rune tooling flags. Debug builds produce the headless evidence. The archive excludes session files, recovery data and the local PR draft.
+
+The editor dependency now pins runic-markdown 0.2.3. The independent example uses matching local paths. The private Git example continues to use the existing v0.1.4 tag until a new tag is authorized.
+
+## Historical registry review for v0.1.4
 
 Both MIT libraries keep `publish = false`. Cargo package file lists limit the
 payload to library source, tests, examples, README, license and Cargo metadata.

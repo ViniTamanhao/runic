@@ -1,11 +1,11 @@
 [
   {"t": 0.4, "type": "key", "name": "o", "cmd": true},
-  {"t": 1.5, "type": "click", "key": "dismiss"},
-  {"t": 1.9, "type": "key", "name": "s", "cmd": true, "shift": true},
-  {"t": 3.0, "type": "click", "key": "dismiss"},
-  {"t": 3.3, "type": "type", "text": "draft", "every": 0.03},
-  {"t": 3.9, "type": "key", "name": "q", "cmd": true},
-  {"t": 4.3, "type": "click", "key": "cancel"},
-  {"t": 4.7, "type": "key", "name": "q", "cmd": true},
-  {"t": 5.1, "type": "click", "key": "discard"}
+  {"t": 3.5, "type": "click", "key": "dismiss"},
+  {"t": 4.1, "type": "key", "name": "s", "cmd": true, "shift": true},
+  {"t": 7.2, "type": "click", "key": "dismiss"},
+  {"t": 7.7, "type": "type", "text": "draft", "every": 0.03},
+  {"t": 9.0, "type": "key", "name": "q", "cmd": true},
+  {"t": 10.2, "type": "click", "key": "cancel"},
+  {"t": 11.4, "type": "key", "name": "q", "cmd": true},
+  {"t": 12.6, "type": "click", "key": "discard"}
 ]

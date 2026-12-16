@@ -34,7 +34,7 @@ pub struct Workspace {
     root: PathBuf,
     name: String,
     entries: Vec<Entry>,
-    expanded: BTreeSet<PathBuf>,
+    pub(super) expanded: BTreeSet<PathBuf>,
 }
 
 impl Workspace {
@@ -66,6 +66,14 @@ impl Workspace {
         };
         let warning = ws.refresh()?;
         Ok((ws, warning))
+    }
+
+    pub(super) fn directories(&self) -> Vec<PathBuf> {
+        let mut dirs = BTreeSet::new();
+        collect_dirs(&self.entries, &mut dirs);
+        std::iter::once(self.root.clone())
+            .chain(dirs.into_iter().map(|r| self.root.join(r)))
+            .collect()
     }
 
     pub fn root(&self) -> &Path {

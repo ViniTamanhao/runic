@@ -41,3 +41,23 @@ After `mise run build`, run `mise exec -- python scripts/navigation.py`. Inspect
 - [ ] Inspect long paths, high scaling, real IME composition and both themes, including 580 × 320 and stacked layouts. Check independent draft recovery after termination.
 
 Automated local evidence for this revision includes light and dark headless trees and captures, a scripted Wayland finder → content search → second occurrence → replacement and explicit save, and the separate native save, SIGKILL recovery and portal-failure replays. Physical keyboard and IME checks remain manual.
+
+## Sessions and filesystem changes in 0.2.3
+
+Use an isolated XDG_CONFIG_HOME as well as XDG_STATE_HOME. After a debug build, run these separately to avoid competing for focus.
+
+```sh
+mise exec -- python scripts/session_capture.py
+mise exec -- python scripts/session.py
+mise exec -- python scripts/navigation.py --native
+mise exec -- python scripts/native.py
+```
+
+The first replay creates two headless PNGs and trees under target/smoke. The second opens a note through the finder in a native window, quits, launches with no argument, changes the file externally, clicks Reload and verifies an explicit save. The final replay kills a real dirty child, checks the recovery offer headlessly and saves through a new native window. The portal test deliberately connects to an unavailable bus.
+
+- [ ] In two folders, open multiple notes, select backward across accented text, scroll and expand different directories. Switch twice, quit and reopen. Check the active tab, order, scroll and selection. Verify explicit file launch and disabled restoration.
+- [ ] Start two instances on the same folder. Quit the reader first. Kill the writer after editing a named and an untitled tab. Change the original before Recover All. Check for a single named tab, retained unsaved text, a blocked save and independent checkpoint cleanup.
+- [ ] From a second program create, rename and remove files under a collapsed folder while searching. Replace a clean tab and reload. Repeat with dirty text. Remove and recreate the root, then press F5.
+- [ ] Verify real key repeat and layout, portal selection, cross-app clipboard, IME preedit and commit, high and fractional scaling, screen reader announcements and focus after a conflict. Test X11 separately.
+
+Automated Wayland replay and Runtime evidence leave all physical-input items open.

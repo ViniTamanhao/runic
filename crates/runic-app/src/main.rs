@@ -3,7 +3,9 @@ mod document;
 mod navigator;
 mod recovery;
 mod search;
+mod session;
 mod view;
+mod watcher;
 mod workspace;
 
 use config::{ConfigStore, ModePreference, ThemePreference};
@@ -48,6 +50,7 @@ pub(crate) struct OpenDocument {
     pub editor: Editor,
     pub doc: Document,
     pub scroll: Rc<Cell<(f64, f64)>>,
+    pub external: bool,
     pub pristine_initial: bool,
 }
 
@@ -66,6 +69,7 @@ impl OpenDocument {
             editor,
             doc,
             scroll: Rc::new(Cell::new((0., 0.))),
+            external: false,
             pristine_initial: pristine,
         }
     }
@@ -98,7 +102,10 @@ struct App {
     config: ConfigStore,
     workspace: Option<Workspace>,
     explorer: Explorer,
+    watcher: watcher::Watcher,
     nav: navigator::Navigator,
+    session: Option<session::Session>,
+    initial_scroll: Option<(DocId, (f64, f64))>,
 }
 
 impl Default for App {
@@ -119,7 +126,10 @@ impl Default for App {
             config: ConfigStore::default(),
             workspace: None,
             explorer: Explorer::default(),
+            watcher: Default::default(),
             nav: Default::default(),
+            session: None,
+            initial_scroll: None,
         }
     }
 }
@@ -317,6 +327,8 @@ impl App {
 
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut updated_view = self.poll_navigation(now, tx);
+        updated_view |= self.poll_session(now, tx);
+        updated_view |= self.poll_files(now, tx);
         for id in self.recovery.due_ids(now) {
             let res = if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
                 self.recovery.write(id, &doc.doc, doc.editor.source())
@@ -366,12 +378,14 @@ impl App {
         if self.picking || !self.recovery.has_offers() {
             return;
         }
-        let reuse = self.can_reuse_pristine_initial();
-        let id = if reuse {
-            self.docs[0].id
-        } else {
-            self.alloc_id()
-        };
+        let matching = self
+            .recovery
+            .current_offer()
+            .and_then(|d| d.doc.path.as_deref())
+            .and_then(|p| self.find_by_path(p))
+            .filter(|id| self.doc_by_id(*id).is_some_and(|d| !d.dirty()));
+        let reuse = matching.or_else(|| self.can_reuse_pristine_initial().then(|| self.docs[0].id));
+        let id = reuse.unwrap_or_else(|| self.alloc_id());
         let Some((mut doc, text)) = self.recovery.accept_first(id) else {
             return;
         };
@@ -390,11 +404,13 @@ impl App {
                 );
             }
         }
-        if reuse {
-            let slot = &mut self.docs[0];
+        if let Some(slot) = self.doc_by_id_mut(id) {
+            let selection = slot.editor.selection();
+            let scroll = slot.scroll.get();
+            slot.external = warning.is_some();
             slot.doc = doc;
             slot.editor.replace_document(text, HistoryMode::Reset);
-            slot.scroll.set((0., 0.));
+            slot.restore_position(selection.anchor, selection.focus, scroll);
             slot.pristine_initial = false;
         } else {
             let mut open = OpenDocument::new(id, "", doc, self.mode, false);
@@ -404,7 +420,8 @@ impl App {
         self.active = Some(id);
         self.pending = None;
         self.error = warning;
-        tx.scroll_to_instant_f64("page", 0., 0.);
+        let (x, y) = self.active_doc().unwrap().scroll.get();
+        tx.scroll_to_instant_f64("page", x, y);
         tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
         self.focus_active(tx);
     }
@@ -724,6 +741,9 @@ impl App {
                 return false;
             }
         };
+        self.error = None;
+        self.flush_session();
+        let flush_warning = self.error.take();
         if close_docs {
             if !self.cleanup_all() {
                 return false;
@@ -752,13 +772,21 @@ impl App {
         self.explorer.selected = None;
         self.apply_effective_config(true);
         self.error = None;
-        for w in [scan_warn, cfg_warn, state_warn].into_iter().flatten() {
+        for w in [flush_warning, scan_warn, cfg_warn, state_warn]
+            .into_iter()
+            .flatten()
+        {
             self.push_error(w);
         }
+        self.start_session(true);
+        self.watcher = Default::default();
+        self.reset_watches();
         true
     }
 
     fn close_workspace_now(&mut self, persist_state: bool, tx: Option<&mut Tx>) {
+        self.error = None;
+        self.flush_session();
         let ws_doc_ids: Vec<DocId> = self
             .workspace
             .as_ref()
@@ -802,7 +830,9 @@ impl App {
         self.explorer.visible = false;
         self.config.clear_workspace();
         self.apply_effective_config(false);
-        self.error = None;
+        self.start_session(false);
+        self.watcher = Default::default();
+        self.reset_watches();
         if persist_state && let Err(e) = self.config.save_last_workspace(None) {
             self.error = Some(e);
         }
@@ -850,6 +880,7 @@ impl App {
         };
         match action {
             Action::Quit => {
+                self.flush_session();
                 if self.cleanup_all() {
                     tx.quit();
                 }
@@ -911,6 +942,7 @@ impl App {
         for (id, is_dirty) in affected {
             if is_dirty {
                 if let Some(d) = self.doc_by_id_mut(id) {
+                    d.external = false;
                     d.doc.path = None;
                     d.doc.stamp = None;
                     d.doc.saved.clear();
@@ -948,6 +980,7 @@ impl App {
         };
         match save_res {
             Ok(()) => {
+                self.docs[idx].external = false;
                 self.docs[idx].pristine_initial = false;
                 self.cleanup_doc(id);
                 if let Some(ws) = &mut self.workspace
@@ -1379,11 +1412,14 @@ impl App {
 
     // Rune previews require a focused descendant. The empty shell and a
     // click on read-only preview text can leave the window without one.
-    fn unfocused_navigation(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+    fn unfocused_shortcut(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         tx.focused().is_none()
             && (self.nav.panel.is_some()
-                || matches!(event.key, Key::Command('p'))
-                || (event.mods.shift && event.key == Key::Command('f')))
+                || matches!(
+                    event.key,
+                    Key::Command(_) | Key::Escape | Key::Function(5 | 6)
+                )
+                || (matches!(event.key, Key::Tab) && (event.mods.cmd || event.mods.ctrl)))
             && self.key(event, tx)
     }
 
@@ -1446,7 +1482,7 @@ impl App {
             Key::Command('l') if shift => self.set_dark(Some(false)),
             Key::Command('k') if shift => self.set_dark(Some(true)),
             Key::Command('d') if shift && self.pending.is_some() => self.confirm_pending(tx),
-            Key::Function(5) if self.workspace.is_some() => self.refresh_workspace(),
+            Key::Function(5) => self.refresh_files(tx),
             Key::Function(6) if self.explorer.visible && self.workspace.is_some() => {
                 if tx.focused() == Some("explorer-tree") {
                     self.focus_active(tx);
@@ -1497,9 +1533,6 @@ fn initial() -> App {
     let (config, cfg_warn) = ConfigStore::from_xdg();
     app.config = config;
     app.apply_effective_config(false);
-    if let Some(w) = cfg_warn {
-        app.push_error(w);
-    }
 
     let mut cli_path: Option<PathBuf> = None;
     let mut args = std::env::args_os().skip(1);
@@ -1517,20 +1550,28 @@ fn initial() -> App {
         if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             app.open_workspace_now(path, false, true);
         } else {
-            app.open_file(path, None);
+            app.open_file(std::path::absolute(&path).unwrap_or(path), None);
+            app.start_session(false);
         }
-    } else {
+    } else if app.config.effective().restore {
         match app.config.load_last_workspace() {
             Ok(Some(ws_path)) => {
-                if !app.open_workspace_now(ws_path, false, false) {
-                    // Keep standalone mode cleanly; error banner explains why reopening failed.
+                if std::fs::canonicalize(&ws_path).is_ok_and(|resolved| resolved != ws_path) {
+                    app.push_error(
+                        "Saved workspace now points elsewhere · Open the folder explicitly".into(),
+                    );
+                } else {
+                    app.open_workspace_now(ws_path, false, false);
                 }
             }
-            Ok(None) => (),
+            Ok(None) => app.start_session(true),
             Err(e) => app.push_error(e),
         }
     }
 
+    if let Some(w) = cfg_warn {
+        app.push_error(w);
+    }
     if let Err(e) = app.recovery.start() {
         app.push_error(format!("Draft recovery · {e}"));
     }
@@ -1542,12 +1583,13 @@ fn main() {
     spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
-        .on_key_capture(App::unfocused_navigation)
+        .on_key_capture(App::unfocused_shortcut)
         .on_close_request(|s, tx| {
             if s.any_dirty() {
                 s.request(Action::Quit, tx);
                 CloseResponse::Defer
             } else {
+                s.flush_session();
                 CloseResponse::Close
             }
         })
@@ -1556,6 +1598,7 @@ fn main() {
                 s.request(Action::Quit, tx);
                 QuitResponse::Defer
             } else {
+                s.flush_session();
                 QuitResponse::Quit
             }
         })

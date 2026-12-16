@@ -18,6 +18,7 @@ def replay(folder, name):
 
 with tempfile.TemporaryDirectory() as folder:
     os.environ["XDG_STATE_HOME"] = folder
+    os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
     path = Path(folder) / "sample.md"
     path.write_bytes(b"old\r\n")
     with subprocess.Popen([
@@ -36,6 +37,7 @@ with tempfile.TemporaryDirectory() as folder:
 # with headless Rune, then recover and explicitly save in a second window.
 with tempfile.TemporaryDirectory() as folder:
     os.environ["XDG_STATE_HOME"] = folder
+    os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
     path = Path(folder) / "sample.md"
     path.write_bytes(b"base")
     drafts = Path(folder) / "runic/recovery"
@@ -73,12 +75,12 @@ with tempfile.TemporaryDirectory() as folder:
 # Make only this child's portal connection fail. Each dismiss/cancel/discard
 # target must exist when scripted. An early clean quit would skip the prompts.
 with tempfile.TemporaryDirectory() as folder:
-    env = dict(os.environ, XDG_STATE_HOME=folder,
+    env = dict(os.environ, XDG_STATE_HOME=folder, XDG_CONFIG_HOME=folder,
                DBUS_SESSION_BUS_ADDRESS=f"unix:path={folder}/missing")
     try:
         result = subprocess.run(
             ["target/debug/runic", "--window-script", replay(folder, "portal-failure")],
-            env=env, capture_output=True, timeout=16, check=True)
+            env=env, capture_output=True, timeout=24, check=True)
     except subprocess.TimeoutExpired as exc:
         raise SystemExit(f"Portal replay timed out: {exc.stdout!r} {exc.stderr!r}") from exc
     log = result.stdout + result.stderr

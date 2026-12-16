@@ -279,6 +279,24 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     }
 
     if let Some(open) = active_doc {
+        if open.external && state.error.is_none() {
+            let message = if open.dirty() {
+                "Disk conflict · Edits kept · Save As a new file"
+            } else {
+                "File changed or unavailable · Buffer kept"
+            };
+            let mut banner = bar().key("external-bar").child(
+                text(message)
+                    .font(Theme::LABEL)
+                    .color(t.code)
+                    .grow(1.)
+                    .min_w(0.),
+            );
+            if !open.dirty() {
+                banner = banner.child(button("reload", "Reload", false, App::reload_external));
+            }
+            editor_pane = editor_pane.child(banner);
+        }
         if open.editor.search().is_open() {
             let search = open.editor.search();
             let total = search.matches().len();
@@ -380,6 +398,9 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
             .py(6.)
             .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
 
+        if open.external {
+            select = select.child(text("!").font(SMALL_LABEL).color(t.code));
+        }
         if is_dirty {
             select = select.child(text("●").font(SMALL_LABEL).color(t.accent));
         }
@@ -617,9 +638,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
             .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.10))
             .child(tool_btn("ws-new-file", "+ File", App::start_create_file))
             .child(tool_btn("ws-new-dir", "+ Folder", App::start_create_dir))
-            .child(tool_btn("ws-refresh", "Refresh", |s, _| {
-                s.refresh_workspace()
-            })),
+            .child(tool_btn("ws-refresh", "Refresh", App::refresh_files)),
     );
 
     // Contextual selection actions.

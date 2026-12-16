@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3 · Session restoration and early-alpha stabilization · unpublished
+
+- Reopen named tabs in order with the active selection, scroll and explorer state. Each workspace has its own private session. Global `session.restore = false` disables automatic startup restoration.
+- Recover a draft into its matching clean tab while retaining the saved baseline. Interrupted untitled notes still use independent checkpoints.
+- Refresh local workspaces and search results on inotify events. Review a clean buffer before explicit reload. Dirty tabs warn and keep unsaved text.
+- Restore window shortcuts after the last tab loses focus. Keep CLI file launches standalone.
+- Linux x86_64 only. See [resource limits](docs/workspace.md#session-restoration), [performance](docs/performance.md) and the [desktop checklist](docs/manual-testing.md). No Rune, toolchain or dependency upgrade.
+
 ## 0.2.2 · Workspace Search & Fuzzy Navigation · early-alpha, unpublished
 
 - Added Ctrl+P fuzzy file navigation and Ctrl+Shift+F literal workspace search with case control, path and line context, highlighted read-only previews and keyboard selection.

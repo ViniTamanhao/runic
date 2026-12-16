@@ -1,9 +1,10 @@
 //! Workspace queries operate on committed UTF-8 snapshots. No Rune or editor instances.
+use crate::document::open_regular_path as open;
 use crate::{
     document::{DocId, Document, stamp_for},
     workspace::{MAX_SCAN_DEPTH, is_supported_markdown, validate_segment_basic},
 };
-use rustix::fs::{self, AtFlags, CWD, Dir, FileType, OFlags, ResolveFlags};
+use rustix::fs::{self, AtFlags, Dir, FileType, OFlags};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::File,
@@ -85,17 +86,6 @@ impl Version {
             ctime: (m.ctime(), m.ctime_nsec()),
         })
     }
-}
-
-fn open(path: &Path, flags: OFlags) -> io::Result<File> {
-    Ok(fs::openat2(
-        CWD,
-        path,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | flags,
-        fs::Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    )?
-    .into())
 }
 
 fn read(file: &File, version: Version) -> io::Result<String> {
