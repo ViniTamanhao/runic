@@ -906,12 +906,12 @@ impl App {
     }
 
     fn delete_entry_confirmed(&mut self, rel: PathBuf, tx: &mut Tx) {
-        let deleted_abs = {
+        let (deleted_abs, durability_warning) = {
             let Some(ws) = &mut self.workspace else {
                 return;
             };
             match ws.delete_entry(&rel) {
-                Ok(abs) => abs,
+                Ok(res) => res,
                 Err(e) => {
                     self.error = Some(e);
                     self.focus_active(tx);
@@ -919,6 +919,9 @@ impl App {
                 }
             }
         };
+        if let Some(w) = durability_warning {
+            self.push_error(w);
+        }
         if self
             .explorer
             .selected
@@ -1239,36 +1242,36 @@ impl App {
         };
         match op {
             InlineOp::CreateFile { parent } => match ws.create_file(&parent, &raw) {
-                Ok(rel) => {
+                Ok((rel, warning)) => {
                     let abs = ws.abs_path(&rel);
                     self.explorer.selected = Some(rel);
-                    self.error = None;
+                    self.error = warning;
                     self.open_file(abs, Some(tx));
                     return;
                 }
                 Err(e) => self.error = Some(e),
             },
             InlineOp::CreateDir { parent } => match ws.create_dir(&parent, &raw) {
-                Ok(rel) => {
+                Ok((rel, warning)) => {
                     ws.expand(&rel);
                     self.explorer.selected = Some(rel);
-                    self.error = None;
+                    self.error = warning;
                 }
                 Err(e) => self.error = Some(e),
             },
             InlineOp::Rename { target, .. } => match ws.rename_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel)) => {
+                Ok((old_abs, new_abs, new_rel, warning)) => {
                     self.remap_open_documents(&old_abs, &new_abs, tx);
                     self.explorer.selected = Some(new_rel);
-                    self.error = None;
+                    self.error = warning;
                 }
                 Err(e) => self.error = Some(e),
             },
             InlineOp::Move { target, .. } => match ws.move_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel)) => {
+                Ok((old_abs, new_abs, new_rel, warning)) => {
                     self.remap_open_documents(&old_abs, &new_abs, tx);
                     self.explorer.selected = Some(new_rel);
-                    self.error = None;
+                    self.error = warning;
                 }
                 Err(e) => self.error = Some(e),
             },

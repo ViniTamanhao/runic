@@ -1045,13 +1045,17 @@ fn workspace_tree_sorting_filtering_and_safety_checks() {
     assert!(ws.delete_entry(Path::new(".runic")).is_err());
 
     // Auto-append .md on create_file and verify create/rename/move/delete succeed cleanly.
-    let created = ws.create_file(Path::new("zebra"), "journal").unwrap();
+    let (created, w) = ws.create_file(Path::new("zebra"), "journal").unwrap();
+    assert!(w.is_none());
     assert_eq!(created, PathBuf::from("zebra/journal.md"));
-    let (_, _, moved) = ws.move_entry(&created, "").unwrap();
+    let (_, _, moved, w) = ws.move_entry(&created, "").unwrap();
+    assert!(w.is_none());
     assert_eq!(moved, PathBuf::from("journal.md"));
-    let (_, _, renamed) = ws.rename_entry(&moved, "log.md").unwrap();
+    let (_, _, renamed, w) = ws.rename_entry(&moved, "log.md").unwrap();
+    assert!(w.is_none());
     assert_eq!(renamed, PathBuf::from("log.md"));
-    ws.delete_entry(&renamed).unwrap();
+    let (_, w) = ws.delete_entry(&renamed).unwrap();
+    assert!(w.is_none());
     assert!(!root.join("log.md").exists());
 
     // Permission failure on a read-only directory surfaces error without corrupting workspace.
