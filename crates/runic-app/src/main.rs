@@ -5,6 +5,7 @@ mod recovery;
 mod search;
 mod session;
 mod view;
+mod watcher;
 mod workspace;
 
 use config::{ConfigStore, ModePreference, ThemePreference};
@@ -49,6 +50,7 @@ pub(crate) struct OpenDocument {
     pub editor: Editor,
     pub doc: Document,
     pub scroll: Rc<Cell<(f64, f64)>>,
+    pub external: bool,
     pub pristine_initial: bool,
 }
 
@@ -67,6 +69,7 @@ impl OpenDocument {
             editor,
             doc,
             scroll: Rc::new(Cell::new((0., 0.))),
+            external: false,
             pristine_initial: pristine,
         }
     }
@@ -99,6 +102,7 @@ struct App {
     config: ConfigStore,
     workspace: Option<Workspace>,
     explorer: Explorer,
+    watcher: watcher::Watcher,
     nav: navigator::Navigator,
     session: Option<session::Session>,
     initial_scroll: Option<(DocId, (f64, f64))>,
@@ -122,6 +126,7 @@ impl Default for App {
             config: ConfigStore::default(),
             workspace: None,
             explorer: Explorer::default(),
+            watcher: Default::default(),
             nav: Default::default(),
             session: None,
             initial_scroll: None,
@@ -323,6 +328,7 @@ impl App {
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut updated_view = self.poll_navigation(now, tx);
         updated_view |= self.poll_session(now, tx);
+        updated_view |= self.poll_files(now, tx);
         for id in self.recovery.due_ids(now) {
             let res = if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
                 self.recovery.write(id, &doc.doc, doc.editor.source())
@@ -401,6 +407,7 @@ impl App {
         if let Some(slot) = self.doc_by_id_mut(id) {
             let selection = slot.editor.selection();
             let scroll = slot.scroll.get();
+            slot.external = warning.is_some();
             slot.doc = doc;
             slot.editor.replace_document(text, HistoryMode::Reset);
             slot.restore_position(selection.anchor, selection.focus, scroll);
@@ -767,6 +774,8 @@ impl App {
             self.push_error(w);
         }
         self.start_session(true);
+        self.watcher = Default::default();
+        self.reset_watches();
         true
     }
 
@@ -817,6 +826,8 @@ impl App {
         self.apply_effective_config(false);
         self.error = None;
         self.start_session(false);
+        self.watcher = Default::default();
+        self.reset_watches();
         if persist_state && let Err(e) = self.config.save_last_workspace(None) {
             self.error = Some(e);
         }
@@ -926,6 +937,7 @@ impl App {
         for (id, is_dirty) in affected {
             if is_dirty {
                 if let Some(d) = self.doc_by_id_mut(id) {
+                    d.external = false;
                     d.doc.path = None;
                     d.doc.stamp = None;
                     d.doc.saved.clear();
@@ -963,6 +975,7 @@ impl App {
         };
         match save_res {
             Ok(()) => {
+                self.docs[idx].external = false;
                 self.docs[idx].pristine_initial = false;
                 self.cleanup_doc(id);
                 if let Some(ws) = &mut self.workspace
@@ -1461,7 +1474,7 @@ impl App {
             Key::Command('l') if shift => self.set_dark(Some(false)),
             Key::Command('k') if shift => self.set_dark(Some(true)),
             Key::Command('d') if shift && self.pending.is_some() => self.confirm_pending(tx),
-            Key::Function(5) if self.workspace.is_some() => self.refresh_workspace(),
+            Key::Function(5) => self.refresh_files(tx),
             Key::Function(6) if self.explorer.visible && self.workspace.is_some() => {
                 if tx.focused() == Some("explorer-tree") {
                     self.focus_active(tx);

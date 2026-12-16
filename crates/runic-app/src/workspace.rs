@@ -68,6 +68,14 @@ impl Workspace {
         Ok((ws, warning))
     }
 
+    pub(super) fn directories(&self) -> Vec<PathBuf> {
+        let mut dirs = BTreeSet::new();
+        collect_dirs(&self.entries, &mut dirs);
+        std::iter::once(self.root.clone())
+            .chain(dirs.into_iter().map(|r| self.root.join(r)))
+            .collect()
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

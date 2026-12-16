@@ -2177,3 +2177,227 @@ fn standalone_session_is_private_and_rejects_partial_state() {
     assert!(app.error.is_none() && app.session.is_none());
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn drain_changes(rt: &mut Runtime<App>) {
+    rt.frame(0.2);
+    rt.frame(0.2);
+    rt.frame(0.02);
+}
+
+#[test]
+fn watcher_tracks_bursts_search_and_workspace_lifetime() {
+    use std::fs;
+    let root = isolated_unique("watch");
+    let a = root.join("A");
+    let b = root.join("B");
+    fs::create_dir_all(a.join("nested")).unwrap();
+    fs::create_dir(&b).unwrap();
+    let note = a.join("nested/text.md");
+    fs::write(&note, "target").unwrap();
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    assert!(rt.state.open_workspace_now(a.clone(), false, false));
+    rt.state
+        .workspace
+        .as_mut()
+        .unwrap()
+        .expand(Path::new("nested"));
+    rt.state.explorer.selected = Some("nested".into());
+    shortcut(&mut rt, 'f', true);
+    press(&mut rt, Key::Text("target".into()), false);
+    wait_results(&mut rt);
+    assert_eq!(rt.state.nav.panel.as_ref().unwrap().results.hits.len(), 1);
+    for i in 0..30 {
+        fs::write(&note, format!("changed {i}")).unwrap();
+    }
+    fs::create_dir(a.join("added")).unwrap();
+    fs::write(a.join("added/new.md"), "hello").unwrap();
+    rt.frame(0.01);
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .find_entry(Path::new("added"))
+            .is_none()
+    );
+    drain_changes(&mut rt);
+    wait_results(&mut rt);
+    assert!(rt.state.nav.panel.as_ref().unwrap().results.hits.is_empty());
+    assert_eq!(
+        rt.state.explorer.selected.as_deref(),
+        Some(Path::new("nested"))
+    );
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("nested"))
+    );
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .find_entry(Path::new("added/new.md"))
+            .is_some()
+    );
+    fs::rename(a.join("added/new.md"), a.join("moved.md")).unwrap();
+    fs::remove_dir_all(a.join("nested")).unwrap();
+    drain_changes(&mut rt);
+    assert!(rt.state.explorer.selected.is_none());
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .find_entry(Path::new("moved.md"))
+            .is_some()
+    );
+    assert!(rt.state.open_workspace_now(b.clone(), true, false));
+    fs::remove_dir_all(a).unwrap();
+    drain_changes(&mut rt);
+    assert!(rt.state.error.is_none());
+    fs::remove_dir_all(&b).unwrap();
+    drain_changes(&mut rt);
+    assert!(rt.state.error.is_some());
+    fs::create_dir(&b).unwrap();
+    rt.update(|s, tx| s.refresh_files(tx));
+    fs::write(b.join("new.md"), "new").unwrap();
+    drain_changes(&mut rt);
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .find_entry(Path::new("new.md"))
+            .is_some()
+    );
+    rt.update(|s, tx| s.close_workspace_now(false, Some(tx)));
+    fs::remove_dir_all(root).unwrap();
+    drain_changes(&mut rt);
+    assert!(rt.state.error.is_none());
+}
+
+#[test]
+fn watcher_requires_explicit_reload_and_protects_dirty_tabs() {
+    use std::fs;
+    let dir = isolated_unique("watch-file");
+    let file = dir.join("doc.md");
+    fs::write(&file, "original").unwrap();
+    let mut rt = runtime("");
+    rt.poll = Some(App::poll);
+    rt.update(|s, tx| assert!(s.open_file(file.clone(), Some(tx))));
+    rt.frame(0.);
+    rt.state.active_editor_mut().set_selection(1, 4);
+    fs::write(&file, "é").unwrap();
+    drain_changes(&mut rt);
+    assert_eq!(ed(&rt).source(), "original");
+    click_key(&mut rt, "reload");
+    assert_eq!(ed(&rt).source(), "é");
+    assert_eq!(ed(&rt).selection().range(), (0, 0));
+    press(&mut rt, Key::Text("mine".into()), false);
+    fs::write(&file, "other").unwrap();
+    drain_changes(&mut rt);
+    assert!(rt.find("external-bar").is_some() && rt.find("reload").is_none());
+    rt.update(|s, tx| s.reload_external(tx));
+    shortcut(&mut rt, 's', false);
+    assert_eq!(ed(&rt).source(), "mineé");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "other");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "optimized standalone Rune layout reproduction"]
+fn profile_rune_layout() {
+    use std::time::Instant;
+    for size in [10240, 102400, 1048576] {
+        let text = workload::workload(size);
+        let edit = TextEdit::new(&text);
+        let start = Instant::now();
+        let mut rt = Runtime::new(
+            edit,
+            |s, _| {
+                rune::col()
+                    .w_full()
+                    .h_full()
+                    .scroll(Default::default())
+                    .child(
+                        rune::text_input(s, rune::TextStyle::new(16., 400.))
+                            .key("plain")
+                            .w_full(),
+                    )
+            },
+            (500., 320.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.frame(0.);
+        eprintln!("bare Rune {} {:?}", text.len(), start.elapsed());
+        assert!(rt.find("plain").is_some());
+    }
+}
+
+#[test]
+#[ignore = "optimized session and recovery profile"]
+fn profile_session() {
+    use std::{fs, time::Instant};
+    fn rss() -> String {
+        fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find(|s| s.starts_with("VmRSS"))
+            .unwrap()
+            .into()
+    }
+    let dir = isolated_unique("profile-session");
+    let ws = dir.join("Notes");
+    fs::create_dir(&ws).unwrap();
+    let note = "abc\n".repeat(1024);
+    for i in 0..100 {
+        fs::write(ws.join(format!("{i}.md")), &note).unwrap();
+    }
+    let mut app = session_app(&dir);
+    let start = Instant::now();
+    assert!(app.open_workspace_now(ws.clone(), false, true));
+    eprintln!("workspace + watch {:?}", start.elapsed());
+    for i in 0..100 {
+        assert!(app.open_file(ws.join(format!("{i}.md")), None));
+    }
+    app.flush_session();
+    drop(app);
+    let mut app = session_app(&dir);
+    let start = Instant::now();
+    assert!(app.open_workspace_now(ws, false, false));
+    eprintln!("session load {:?} {}", start.elapsed(), rss());
+    assert_eq!(app.docs.len(), 100);
+    let start = Instant::now();
+    let mut rt = Runtime::new(app, view, (860., 720.), Env::new(false, 1.));
+    rt.poll = Some(App::poll);
+    rt.frame(0.);
+    eprintln!("first frame {:?} {}", start.elapsed(), rss());
+    let start = Instant::now();
+    for _ in 0..20 {
+        rt.update(|s, tx| s.cycle_tab(1, tx));
+        rt.frame(0.016);
+    }
+    eprintln!("switch mean {:?} {}", start.elapsed() / 20, rss());
+    rt.update(|s, tx| {
+        let start = Instant::now();
+        for i in 1..=10000 {
+            std::hint::black_box(s.poll_files(i as f64, tx));
+        }
+        eprintln!("idle watcher mean {:?}", start.elapsed() / 10000);
+    });
+    let mut recovery = recovery::Recovery::default();
+    recovery.init(dir.join("drafts")).unwrap();
+    let start = Instant::now();
+    for _ in 0..20 {
+        recovery
+            .write(DocId(1), &rt.state.docs[0].doc, "changed")
+            .unwrap();
+    }
+    eprintln!("checkpoint mean {:?}", start.elapsed() / 20);
+    fs::remove_dir_all(dir).unwrap();
+}

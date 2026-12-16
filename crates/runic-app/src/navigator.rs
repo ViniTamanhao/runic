@@ -77,6 +77,13 @@ impl App {
         tx.focus("workspace-query", true);
     }
 
+    pub(super) fn invalidate_search(&mut self, tx: &mut Tx) {
+        if let Some(panel) = &mut self.nav.panel {
+            panel.cache = Default::default();
+            self.query_changed(tx);
+        }
+    }
+
     pub fn query_changed(&mut self, tx: &mut Tx) {
         self.nav.cancel();
         let Some(p) = &mut self.nav.panel else { return };
