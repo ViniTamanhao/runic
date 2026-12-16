@@ -16,14 +16,7 @@ crc32fast = "1.5.6"
 rustix = { version = "1.1.6", features = ["fs"] }
 unicase = "2.10.0"
 pulldown-cmark = { version = "0.13.6", default-features = false }
-rune = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef", default-features = false }
 
 [profile.dev]
 debug = 0
-
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }

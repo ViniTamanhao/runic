@@ -1,6 +1,6 @@
 # Architecture
 
-The local dependency direction is `runic-app → runic-edit → runic-markdown`. Cargo uses Rune's Git revision and root patches. The submodule provides matching source and the pin checker. Dev builds omit debug symbols for size. Use `CARGO_PROFILE_DEV_DEBUG=1` when debugging.
+The local dependency direction is `runic-app → runic-edit → runic-markdown`. Cargo uses Rune’s exact Git revision without patches. The submodule provides matching source and the pin checker. Dev builds omit debug symbols for size. Use `CARGO_PROFILE_DEV_DEBUG=1` when debugging.
 
 ## Ownership and boundaries
 

@@ -1,4 +1,5 @@
 # Runic Edit in another Rune app
+For the 0.2.4 checkout use the [fixture manifest](../examples/external/Cargo.toml) with Rune e53d2ef2f and no patches. The private tag example below retains its matching older Rune graph. Change that example only after an authorized tag has passed a fresh external build and replay.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
