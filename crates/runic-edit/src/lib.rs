@@ -895,16 +895,21 @@ mod tests {
         );
         rt.frame(0.);
 
-        // Unfocused Ctrl+B does nothing.
+        let primary = if cfg!(target_os = "macos") {
+            Mods::CMD
+        } else {
+            Mods::CMD | Mods::CTRL
+        };
+        // Unfocused Ctrl+B / Cmd+B does nothing.
         rt.key(KeyEvent {
             key: Key::Command('b'),
-            mods: Mods::CMD | Mods::CTRL,
+            mods: primary,
         });
         rt.frame(1. / 60.);
         assert_eq!(rt.state.editor.source(), "hello");
         assert_eq!(rt.state.changes, 0);
 
-        // Focus editor, select "hello", press Ctrl+B.
+        // Focus editor, select "hello", press Ctrl+B / Cmd+B.
         rt.update(|s, tx| {
             s.editor.focus(tx);
             s.editor.set_selection(0, 5);
@@ -912,7 +917,7 @@ mod tests {
         rt.frame(1. / 60.);
         rt.key(KeyEvent {
             key: Key::Command('b'),
-            mods: Mods::CMD | Mods::CTRL,
+            mods: primary,
         });
         rt.frame(1. / 60.);
         assert_eq!(rt.state.editor.source(), "**hello**");
@@ -921,7 +926,7 @@ mod tests {
         // Undo reverts in a single logical step.
         rt.key(KeyEvent {
             key: Key::Command('z'),
-            mods: Mods::CMD | Mods::CTRL,
+            mods: primary,
         });
         rt.frame(1. / 60.);
         assert_eq!(rt.state.editor.source(), "hello");
