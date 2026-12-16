@@ -37,7 +37,8 @@ pub fn config_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
     {
-        return Some(dir.join("runic"));
+        let base = std::fs::canonicalize(&dir).unwrap_or(dir);
+        return Some(base.join("runic"));
     }
     let home = std::env::home_dir().filter(|p| p.is_absolute())?;
     #[cfg(target_os = "macos")]
@@ -59,7 +60,8 @@ pub fn state_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
     {
-        return Some(dir.join("runic"));
+        let base = std::fs::canonicalize(&dir).unwrap_or(dir);
+        return Some(base.join("runic"));
     }
     let home = std::env::home_dir().filter(|p| p.is_absolute())?;
     #[cfg(target_os = "macos")]

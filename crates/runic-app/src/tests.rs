@@ -69,13 +69,17 @@ fn shortcut(rt: &mut Runtime<App>, letter: char, shift: bool) {
     rt.key(KeyEvent {
         key: Key::Command(letter),
         mods: Mods {
-            ctrl: true,
+            ctrl: !cfg!(target_os = "macos"),
             cmd: true,
             shift,
             ..Mods::NONE
         },
     });
     rt.frame(1.0 / 60.0);
+}
+
+fn canonical_temp_dir() -> PathBuf {
+    std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir())
 }
 
 #[test]
@@ -595,7 +599,7 @@ fn file_shortcuts_and_confirmation() {
 #[test]
 fn save_and_external_conflict_keep_the_live_buffer() {
     use std::fs;
-    let dir = std::env::temp_dir().join(format!("runic-flow-{}", std::process::id()));
+    let dir = canonical_temp_dir().join(format!("runic-flow-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let path = dir.join("draft.md");
     let mut rt = runtime("");
@@ -680,7 +684,7 @@ fn profile_workloads() {
 }
 
 fn isolated(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("runic-{label}-{}", std::process::id()));
+    let dir = canonical_temp_dir().join(format!("runic-{label}-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     dir
 }
@@ -871,7 +875,7 @@ fn bounded_debounce_and_later_preserve_an_untitled_draft() {
 fn isolated_unique(label: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = canonical_temp_dir().join(format!(
         "runic-{label}-{}-{}",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -2183,6 +2187,8 @@ fn standalone_session_is_private_and_rejects_partial_state() {
 }
 
 fn drain_changes(rt: &mut Runtime<App>) {
+    #[cfg(target_os = "macos")]
+    std::thread::sleep(std::time::Duration::from_millis(220));
     rt.frame(0.2);
     rt.frame(0.2);
     rt.frame(0.02);

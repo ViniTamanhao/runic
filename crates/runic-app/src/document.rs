@@ -244,7 +244,9 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             static COUNT: AtomicU64 = AtomicU64::new(0);
-            let dir = std::env::temp_dir().join(format!(
+            let base =
+                fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+            let dir = base.join(format!(
                 "runic-test-{}-{}",
                 std::process::id(),
                 COUNT.fetch_add(1, Ordering::Relaxed)
