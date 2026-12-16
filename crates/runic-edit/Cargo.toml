@@ -13,7 +13,7 @@ include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE"]
 
 [dependencies]
 rune = { workspace = true, features = ["text-edit", "text-full"] }
-runic-markdown = { path = "../runic-markdown", version = "=0.2.3" }
+runic-markdown = { path = "../runic-markdown", version = "=0.2.4" }
 unicase.workspace = true
 
 [dev-dependencies]

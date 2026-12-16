@@ -1,8 +1,32 @@
-# Distribution review for v0.2.3
+# Distribution review for v0.2.4
 
-Build locally with `mise run package`. In `target/dist` verify `sha256sum -c runic-0.2.3-linux-x86_64.tar.gz.sha256`, then unpack the archive to a fresh directory outside the checkout. Compare the installed binary and Cargo.lock against the build. Run `mise exec -- python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. The release binary lacks Rune tooling flags. Debug builds produce the headless evidence. The archive excludes session files, recovery data and the local PR draft.
+Build locally with `mise run package` and verify in an isolated extraction directory with `mise run verify-package`.
 
-The editor dependency now pins runic-markdown 0.2.3. The independent example uses matching local paths. The private Git example continues to use the existing v0.1.4 tag until a new tag is authorized.
+## Linux (`x86_64-unknown-linux-gnu`)
+
+Produces `target/dist/runic-0.2.4-linux-x86_64.tar.gz` and `.sha256`. Unpack to a fresh directory outside the checkout, verify `sha256sum -c`, and run `mise exec -- python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. Release binaries omit Rune `devtools` flags; debug builds produce headless evidence.
+
+## macOS Apple Silicon (`aarch64-apple-darwin`, macOS 13.0+)
+
+Produces `target/dist/runic-0.2.4-macos-aarch64.tar.gz` and `.sha256` containing a native `Runic.app` bundle:
+- `Runic.app/Contents/MacOS/runic` (arm64 executable)
+- `Runic.app/Contents/Info.plist` (`CFBundleIdentifier: md.runic.Runic`, `LSMinimumSystemVersion: 13.0`, `NSHighResolutionCapable: true`, Markdown `.md`/`.markdown`/`.mdown` document types)
+- `Runic.app/Contents/Resources/` (`LICENSE`, `README.md`, `CHANGELOG.md`, `Cargo.lock`, `docs/`, `licenses/` including `dependencies.json`, Rune notices, and font licenses)
+
+### Signing, Gatekeeper, Installation & Uninstallation (macOS)
+- v0.2.4 bundles are **ad-hoc signed** (`codesign --force --deep --sign - Runic.app`), not Developer ID signed or Apple notarized.
+- **Installation**: Extract the archive and drag `Runic.app` to `/Applications` (or `~/Applications`).
+- **Gatekeeper**: Downloaded unsigned/ad-hoc-signed archives will trigger macOS Gatekeeper on first launch. Do **not** globally disable Gatekeeper (`spctl --master-disable`). Instead, use macOS System Settings → Privacy & Security → **Open Anyway** (or right-click → Open) for the verified archive after checking its SHA-256 digest.
+- **Data locations**: Global config lives in `~/Library/Application Support/Runic/config/config.toml`; machine state, sessions, and crash recovery drafts live in `~/Library/Application Support/Runic/state/`.
+- **Uninstallation**: Remove `Runic.app` from `/Applications`. User configuration and state in `~/Library/Application Support/Runic/` are retained unless manually deleted.
+
+## Release Tag Gate
+
+The editor dependency pins `runic-markdown = "=0.2.4"` and `examples/external` uses matching local paths. External Git installation examples in [external-integration.md](external-integration.md) remain pinned to the last published tag until `v0.2.4` is tagged and validated outside the checkout.
+
+## Historical Linux v0.2.3 notes
+
+Archive excludes session files, recovery data, and local PR drafts.
 
 ## Historical registry review for v0.1.4
 
