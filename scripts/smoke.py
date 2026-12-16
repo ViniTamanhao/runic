@@ -7,6 +7,7 @@ import tempfile
 
 state = tempfile.TemporaryDirectory()
 os.environ["XDG_STATE_HOME"] = state.name
+os.environ["XDG_CONFIG_HOME"] = state.name
 out = Path("target/smoke")
 out.mkdir(parents=True, exist_ok=True)
 png = out / "editor.png"
