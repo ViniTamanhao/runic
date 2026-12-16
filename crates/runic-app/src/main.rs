@@ -741,7 +741,9 @@ impl App {
                 return false;
             }
         };
+        self.error = None;
         self.flush_session();
+        let flush_warning = self.error.take();
         if close_docs {
             if !self.cleanup_all() {
                 return false;
@@ -770,7 +772,10 @@ impl App {
         self.explorer.selected = None;
         self.apply_effective_config(true);
         self.error = None;
-        for w in [scan_warn, cfg_warn, state_warn].into_iter().flatten() {
+        for w in [flush_warning, scan_warn, cfg_warn, state_warn]
+            .into_iter()
+            .flatten()
+        {
             self.push_error(w);
         }
         self.start_session(true);
@@ -780,6 +785,7 @@ impl App {
     }
 
     fn close_workspace_now(&mut self, persist_state: bool, tx: Option<&mut Tx>) {
+        self.error = None;
         self.flush_session();
         let ws_doc_ids: Vec<DocId> = self
             .workspace
@@ -824,7 +830,6 @@ impl App {
         self.explorer.visible = false;
         self.config.clear_workspace();
         self.apply_effective_config(false);
-        self.error = None;
         self.start_session(false);
         self.watcher = Default::default();
         self.reset_watches();
@@ -1407,11 +1412,14 @@ impl App {
 
     // Rune previews require a focused descendant. The empty shell and a
     // click on read-only preview text can leave the window without one.
-    fn unfocused_navigation(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+    fn unfocused_shortcut(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         tx.focused().is_none()
             && (self.nav.panel.is_some()
-                || matches!(event.key, Key::Command('p'))
-                || (event.mods.shift && event.key == Key::Command('f')))
+                || matches!(
+                    event.key,
+                    Key::Command(_) | Key::Escape | Key::Function(5 | 6)
+                )
+                || (matches!(event.key, Key::Tab) && (event.mods.cmd || event.mods.ctrl)))
             && self.key(event, tx)
     }
 
@@ -1525,9 +1533,6 @@ fn initial() -> App {
     let (config, cfg_warn) = ConfigStore::from_xdg();
     app.config = config;
     app.apply_effective_config(false);
-    if let Some(w) = cfg_warn {
-        app.push_error(w);
-    }
 
     let mut cli_path: Option<PathBuf> = None;
     let mut args = std::env::args_os().skip(1);
@@ -1551,8 +1556,12 @@ fn initial() -> App {
     } else if app.config.effective().restore {
         match app.config.load_last_workspace() {
             Ok(Some(ws_path)) => {
-                if !app.open_workspace_now(ws_path, false, false) {
-                    // Keep standalone mode cleanly; error banner explains why reopening failed.
+                if std::fs::canonicalize(&ws_path).is_ok_and(|resolved| resolved != ws_path) {
+                    app.push_error(
+                        "Saved workspace now points elsewhere · Open the folder explicitly".into(),
+                    );
+                } else {
+                    app.open_workspace_now(ws_path, false, false);
                 }
             }
             Ok(None) => app.start_session(true),
@@ -1560,6 +1569,9 @@ fn initial() -> App {
         }
     }
 
+    if let Some(w) = cfg_warn {
+        app.push_error(w);
+    }
     if let Err(e) = app.recovery.start() {
         app.push_error(format!("Draft recovery · {e}"));
     }
@@ -1571,7 +1583,7 @@ fn main() {
     spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
-        .on_key_capture(App::unfocused_navigation)
+        .on_key_capture(App::unfocused_shortcut)
         .on_close_request(|s, tx| {
             if s.any_dirty() {
                 s.request(Action::Quit, tx);

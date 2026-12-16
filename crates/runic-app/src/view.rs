@@ -279,7 +279,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     }
 
     if let Some(open) = active_doc {
-        if open.external {
+        if open.external && state.error.is_none() {
             let message = if open.dirty() {
                 "Disk conflict · Edits kept · Save As a new file"
             } else {

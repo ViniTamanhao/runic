@@ -2401,3 +2401,59 @@ fn profile_session() {
     eprintln!("checkpoint mean {:?}", start.elapsed() / 20);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn session_validates_identity_and_never_follows_replaced_paths() {
+    use std::{fs, os::unix::fs::symlink};
+    let dir = isolated_unique("session-links");
+    let a = dir.join("note.md");
+    let b = dir.join("other.md");
+    fs::write(&a, "saved").unwrap();
+    fs::write(&b, "replacement").unwrap();
+    let mut app = session_app(&dir);
+    app.open_file(a.clone(), None);
+    app.start_session(false);
+    app.flush_session();
+    drop(app);
+    fs::remove_file(&a).unwrap();
+    symlink(&b, &a).unwrap();
+    let mut app = session_app(&dir);
+    app.start_session(true);
+    assert!(app.can_reuse_pristine_initial());
+    assert!(app.error.is_some());
+    drop(app);
+    let path = dir.join("state/sessions/standalone/session.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    state["version"] = serde_json::json!(2);
+    fs::write(&path, state.to_string()).unwrap();
+    let mut app = session_app(&dir);
+    app.start_session(true);
+    assert!(app.session.is_none() && app.error.is_some());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn window_shortcuts_survive_an_empty_unfocused_shell() {
+    let mut rt = runtime("");
+    shortcut(&mut rt, 'w', false);
+    assert!(rt.state.docs.is_empty());
+    rt.update(|_, tx| tx.blur());
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        assert!(tx.focused().is_none());
+        assert!(s.unfocused_shortcut(
+            &KeyEvent {
+                key: Key::Command('t'),
+                mods: Mods {
+                    ctrl: true,
+                    cmd: true,
+                    ..Mods::NONE
+                }
+            },
+            tx
+        ));
+    });
+    rt.frame(0.);
+    assert_eq!(rt.state.docs.len(), 1);
+    assert!(ed(&rt).is_focused());
+}
