@@ -775,6 +775,37 @@ mod tests {
     }
 
     #[test]
+    fn search_reveals_only_overlapping_owners() {
+        let source = "**é** and **日** and **x**";
+        let mut ed = Editor::new(source);
+        ed.set_search_query("日");
+        assert_eq!(ed.concealed_ranges().len(), 6);
+        ed.set_search_query("日**");
+        let hidden = ed.concealed_ranges();
+        assert_eq!(hidden.len(), 4);
+        let middle = source.find("**日**").unwrap();
+        assert!(
+            hidden
+                .iter()
+                .all(|r| r.end <= middle || r.start >= middle + "**日**".len())
+        );
+        ed.set_search_query("**");
+        assert!(ed.concealed_ranges().is_empty());
+        assert_eq!((ed.source(), ed.revision()), (source, 0));
+    }
+
+    #[test]
+    #[ignore = "optimized dense search presentation"]
+    fn profile_dense_markers() {
+        let mut ed = Editor::new("**é** and **日** ".repeat(3000));
+        ed.set_search_query("日");
+        ed.with_document(|_| ());
+        let start = std::time::Instant::now();
+        assert_eq!(ed.concealed_ranges().len(), 12000);
+        eprintln!("dense markers {:?}", start.elapsed());
+    }
+
+    #[test]
     fn contextual_concealment_hides_inactive_and_reveals_active() {
         let mut ed = Editor::new(
             "# Heading\n\nSee **café** and *日* and `code` and [link](url).\n\n> quote\n\n```rs\nlet x = 1;\n```\n",

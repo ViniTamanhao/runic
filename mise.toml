@@ -65,3 +65,6 @@ run = [
 
 [tasks.docs]
 run = "RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps -p runic-edit -p runic-markdown"
+
+[tasks.profile]
+run = "python scripts/profile.py"
