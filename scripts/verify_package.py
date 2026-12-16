@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert info["CFBundlePackageType"] == "APPL"
         assert info["LSMinimumSystemVersion"] == "13.0"
         subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
-        subprocess.run(["lipo", "-verify_arch", mac_arch, str(binary)], check=True)
+        subprocess.run(["lipo", str(binary), "-verify_arch", mac_arch], check=True)
         res_root = bundle / "Contents/Resources"
     else:
         binary = root / "runic"
