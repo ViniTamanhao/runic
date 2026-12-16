@@ -49,6 +49,9 @@ run = "cargo build --release --locked -p runic-app"
 depends = ["pins", "release"]
 run = "python scripts/package.py"
 
+[tasks.verify-package]
+run = "python scripts/verify_package.py"
+
 [tasks.external-build]
 run = "cargo build --locked --manifest-path examples/external/Cargo.toml"
 
