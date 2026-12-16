@@ -1,3 +1,38 @@
+# v0.2.3 early-alpha baseline
+
+Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1 and Rune ab451bd. Single optimized samples on a shared machine. Rebuild with `mise exec -- cargo test --release --workspace --locked --no-run`. Run the app test binary with `profile_ --ignored --nocapture --test-threads=1` and the editor test binary with `profile_workloads --ignored --nocapture`. Isolate XDG state and config. Repeat the [0.2.2 search commands](#workspace-search-in-022) separately.
+
+## Native Wayland
+
+Run `mise run release` then `mise exec -- python scripts/native_profile.py`. Three empty launches using one fresh temporary XDG home reached a Wayland buffer attach followed by a commit in 87.52, 48.51 and 43.77 ms. The trace is sampled every 2 ms and can include decoration surfaces. This measures a protocol milestone, not input readiness. After two more seconds, /proc/PID/smaps_rollup RSS/PSS in KiB was 122172/101509, 89448/80212 and 88588/79506. The last two launches reused state. The historical 0.1.1 sample was 97848/67081 KiB under different conditions. GPU allocations are outside this accounting.
+
+## Runtime and layout
+
+Back-to-back `profile_workloads` runs of main ea7c216 and the candidate, same 500 × 320 fixture as below. Milliseconds, 0.2.2 → 0.2.3. Navigation averages three Left presses.
+
+| Bytes | Mount | Insert | Left | Folded search |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,870 | 71.66 → 45.71 | 2.20 → 1.88 | 1.23 → 0.74 | 0.12 → 0.12 |
+| 104,352 | 155.67 → 137.71 | 9.20 → 6.34 | 4.20 → 2.92 | 1.25 → 1.14 |
+| 1,050,042 | 1475.90 → 1417.20 | 52.82 → 56.68 | 40.15 → 39.16 | 10.43 → 9.73 |
+
+The large sample also exceeds the historical 0.1.4 values of 1104.78, 33.40 and 23.07 ms for mount, insert and Left. The paired runs do not isolate a version effect. Under competing work the candidate mount reached 2251 ms. The fixture uses Runtime without native input or compositor timing.
+
+The [minimal Rune reproduction](../crates/runic-app/src/tests.rs) is `profile_rune_layout`. Mount one multiline Rune text_input in a scroll column, run two frames and omit Markdown, spans, concealment and the shell. The same sizes took 34.90, 68.81 and 686.05 ms. Even plain first layout is expensive. The larger Runic mount includes additional work and the difference cannot be attributed to DisplayMap alone. Separate 1 MiB parse, presentation and cached repeat took 13.44, 3.85 and 3.04 ms. Large document latency remains open. No changes to Rune or source mapping.
+
+## Workspace, session and recovery
+
+The `profile_session` test used 100 warm 4 KiB notes in one directory. Opening the workspace and installing watches took 0.40 ms. Reopening it with 100 tabs took 2.93 ms before mounting. The 860 × 720 first frame took 23.37 ms. Twenty successive tab switches including frames averaged 6.58 ms. Process VmRSS was 31,380 KiB after restore, 36,872 KiB after mounting and 40,328 KiB after switching. The same process had already run the bare field test. These are process totals.
+
+Ten thousand direct idle watcher polls averaged 1.14 µs including the keyed wake request. This excludes host wakeup cost, kernel storage and event-time scans. Twenty synchronous checkpoint writes for a 4 KiB baseline and seven changed bytes averaged 42.51 µs under /tmp, excluding debounce. Filesystem sync latency on persistent or busy storage can be much higher.
+
+| Notes | Content first / repeat | Finder first / repeat | Search peak RSS | With Runtime |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 1.90 / 0.64 ms | 1.52 / 0.58 ms | 7,148 KiB | 31,292 KiB |
+| 5,000 | 96.20 / 41.13 ms | 18.08 / 14.10 ms | 27,656 KiB | 69,724 KiB |
+
+Same freshly written notes, warm cache, queries and median of five repeats as 0.2.2. The large first queries exceeded 89.20 and 13.14 ms previously. Peak memory was close to the previous 27,516 and 70,004 KiB. Simulated query key frames took 0.61–0.67 ms and 1.04–1.69 ms respectively. Searches still perform discovery each time.
+
 # v0.1.4 comparison
 
 One optimized Fedora 45 run using the same workloads and toolchain below.

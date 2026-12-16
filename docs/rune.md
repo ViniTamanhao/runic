@@ -36,8 +36,8 @@ No upstream Rune fork or revision bump was required.
 - **Paste CRLF sanitization**: Rune's default `TextEdit::paste` normalizes CRLF to LF; `runic-edit` retains its `on_input_paste` hook using `TextEdit::insert` for plain text containing `\r`.
 - **IME commit sanitization**: Rune's `commit_composed` sanitizes committed IME text.
 - **Explicit `caret_follow`**: Rune's internal `request_caret_follow` remains `pub(crate)`; Runic's `TextHighlight::caret` + `read_highlights_after_layout_erased` works cleanly with a 1-frame post-layout scroll adjustment.
-- **Native scripted replay timing**: On Wayland, `scripts/native.py`'s `portal-failure` step still occasionally misses the `"dismiss"` button within its fixed script timeout (`t=2.5s`), while `save` and `recover` (real SIGKILL + draft recovery) pass reliably. `runic-app`'s Runtime test `dialog_failure_cancel_and_stale_save_protection` covers the portal failure path deterministically.
-- **Large document mount**: Initial `DisplayMap` construction over 52,164 concealed ranges on a 1 MiB document adds ~300 ms to first mount, though subsequent editing and navigation frames are 25–27% faster than v0.1.1 (see [performance](performance.md)).
+- **Native scripted replay timing**: On Wayland, `scripts/native.py`'s `portal-failure` step still occasionally misses the `"dismiss"` button with the original 0.2.2 timings, while `save` and `recover` (real SIGKILL + draft recovery) pass reliably. `runic-app`'s Runtime test `dialog_failure_cancel_and_stale_save_protection` covers the portal failure path deterministically. In 0.2.3 one attempt missed Dismiss and another missed Discard. The final replay passed with more time between both portal requests and quit actions.
+- **Large document mount**: The historical hybrid mount included 52,164 concealed ranges. The 0.2.3 bare-field reproduction also shows substantial first layout cost without concealment (see [performance](performance.md)).
 
 ## Reproduce the checks on Linux
 

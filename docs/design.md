@@ -54,3 +54,9 @@ See the updated headless [light page](images/runic-light.png) (showing active `#
 [Find file](images/finder-light.png) and [Search workspace](images/search-dark.png) temporarily use the writing area and header space. A single focused input owns typing and undo. The counter shows the current position, limits and skipped entries. Only the rows around the selection mount. Teal wash marks the active row, with stronger tinted spans for fuzzy characters or the literal occurrence. Relative paths identify duplicates. Content rows add one-based line numbers and a short excerpt.
 
 The read-only pane shows raw source so Markdown punctuation stays visible. Windows narrower than 700 points and at least 480 points tall [stack the preview below the list](images/search-compact.png). Shorter windows keep both panes side by side. Arrows move the selection, Enter or a row click opens it, and Esc returns to the original field or explorer. Ctrl+F keeps the document's own query and history separate.
+
+## Returning to a session
+
+Reopen the last active named tab and reveal it in the strip. Keep anchor and focus in source byte order, including reversed selections. Only the active editor mounts. Rune clamps scroll to current layout. Theme, sidebar visibility and mode come from config. Local Find and the transient workspace picker start closed.
+
+An exclamation mark identifies an externally changed tab even when inactive. The active tab explains the conflict below the strip. A clean tab offers **Reload**. A dirty tab directs the writer to **Save As** and keeps the existing dirty dot. Dismiss an error to see the persistent conflict. Compare [before interruption](images/session-before.png) with [recovered edits after an external write](images/session-conflict.png).

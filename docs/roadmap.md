@@ -13,8 +13,9 @@
 | v0.2.0 | Workspace foundation & file explorer | Ordinary local-directory workspaces, hierarchical keyboard-accessible file explorer sidebar (consolidating the former v0.2.1 file explorer milestone), safe create/rename/move/delete with active-document sync, typed versioned TOML configuration (`defaults → global → workspace`), private XDG state for last workspace restoration, preserved standalone editing and engine independence. |
 | v0.2.1 | Multi-document editing & tabs | Independent per-tab `runic-edit::Editor` ownership with stable `DocId`, horizontal overflow tab strip with disambiguated filenames and empty state, `Ctrl+T`/`Ctrl+W`/`Ctrl+Tab`/`Ctrl+Shift+Tab` shortcuts, Save/Discard/Cancel dirty tab closing, Save As open-tab collision rejection, multi-document workspace/quit guards, multi-document explorer rename/move/delete sync, and independent per-document crash recovery (`Recover All`). |
 | v0.2.2 | Workspace search and fuzzy navigation | Ctrl+P file ranking, Ctrl+Shift+F literal matches in disk files and open buffers, read-only previews, validated jumps, cancellation and [resource measurements](performance.md#workspace-search-in-022). |
+| v0.2.3 | Session restoration and stabilization | Private workspace sessions, coordinated recovery, live filesystem detection, explicit reload, tested distribution and updated baselines. |
 
-Automatic reopening of clean tabs remains deferred. Search uses only transient state.
+Close v0.2.x after branch CI, restart and recovery checks, safe conflict handling, independent engine validation and archive verification. Review manual desktop gaps and large-document costs before v0.3.0. Search remains transient. Visual identity work belongs to the next phase.
 
 ## Planned phases
 
