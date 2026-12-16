@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 def replay(folder, name):
     # Give the compositor time to map and focus the real window. Keep the
@@ -43,11 +44,15 @@ with tempfile.TemporaryDirectory() as folder:
     drafts = Path(folder) / "runic/recovery"
     with subprocess.Popen(["target/debug/runic", path, "--window-script", replay(folder, "edit")],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as app:
-        try:
-            output, _ = app.communicate(timeout=6)
-        except subprocess.TimeoutExpired:
+        # Wait for the final committed draft instead of assuming a frame rate.
+        deadline = time.monotonic() + 10
+        while app.poll() is None and time.monotonic() < deadline:
+            if any(b"**Rune**" in draft.read_bytes() for draft in drafts.glob("*.draft")):
+                break
+            time.sleep(0.05)
+        if app.poll() is None:
             app.kill()
-            output, _ = app.communicate(timeout=5)
+        output, _ = app.communicate(timeout=5)
     if app.returncode != -9 or not list(drafts.glob("*.draft")) or path.read_bytes() != b"base":
         raise SystemExit(f"Missing checkpoint or original changed {app.returncode} {list(drafts.iterdir())} {path.read_bytes()!r}: {output[-500:]!r}")
     for theme in ("light", "dark"):

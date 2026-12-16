@@ -30,3 +30,13 @@ subprocess.run([
     "--rune-manifest", root / "Cargo.toml",
     "--manifest", external / "Cargo.toml", "--lock", external / "Cargo.lock",
 ], check=True)
+
+# Rune no longer pulls rfd. Guard the feature itself on the independent host.
+for manifest in (Path("Cargo.toml"), external / "Cargo.toml"):
+    lock = tomllib.loads(manifest.with_suffix(".lock").read_text())
+    if sum(p["name"] == "rune" for p in lock["package"]) != 1:
+        sys.exit(f"Expected one Rune identity for {manifest}")
+for manifest in (external / "Cargo.toml", Path("crates/runic-edit/Cargo.toml")):
+    spec = tomllib.loads(manifest.read_text())["dependencies"]["rune"]
+    if "native-file-dialog" in spec.get("features", []):
+        sys.exit(f"Native dialogs belong to the application, found in {manifest}")

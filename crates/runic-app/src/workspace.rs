@@ -1,9 +1,9 @@
 //! Local-directory workspace model, deterministic tree scanning, and safe filesystem operations.
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use crate::platform;
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
-    io::{self, Error, ErrorKind},
+    io::{self, Error},
     path::{Component, Path, PathBuf},
 };
 
@@ -68,6 +68,7 @@ impl Workspace {
         Ok((ws, warning))
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn directories(&self) -> Vec<PathBuf> {
         let mut dirs = BTreeSet::new();
         collect_dirs(&self.entries, &mut dirs);
@@ -202,7 +203,11 @@ impl Workspace {
         })
     }
 
-    pub fn create_file(&mut self, parent_rel: &Path, raw_name: &str) -> Result<PathBuf, String> {
+    pub fn create_file(
+        &mut self,
+        parent_rel: &Path,
+        raw_name: &str,
+    ) -> Result<(PathBuf, Option<String>), String> {
         let file_name = normalize_markdown_name(raw_name)?;
         let parent_abs = self.resolve_parent_dir(parent_rel)?;
         let target_abs = parent_abs.join(&file_name);
@@ -214,9 +219,16 @@ impl Workspace {
             .create_new(true)
             .open(&target_abs)
             .map_err(|e| format!("Cannot create {file_name} · {e}"))?;
-        file.sync_all()
-            .map_err(|e| format!("Cannot sync {file_name} · {e}"))?;
-        sync_dir(&parent_abs).map_err(|e| format!("Cannot sync parent directory · {e}"))?;
+        let mut warning = None;
+        if let Err(e) = platform::sync_file(&file) {
+            warning = Some(format!(
+                "Created {file_name}, durability uncertain (file sync failed · {e})"
+            ));
+        } else if let Err(e) = sync_dir(&parent_abs) {
+            warning = Some(format!(
+                "Created {file_name}, durability uncertain (parent sync failed · {e})"
+            ));
+        }
         let rel = if parent_rel.as_os_str().is_empty() {
             PathBuf::from(file_name)
         } else {
@@ -224,10 +236,14 @@ impl Workspace {
         };
         self.expand_ancestors(&rel);
         let _ = self.refresh();
-        Ok(rel)
+        Ok((rel, warning))
     }
 
-    pub fn create_dir(&mut self, parent_rel: &Path, raw_name: &str) -> Result<PathBuf, String> {
+    pub fn create_dir(
+        &mut self,
+        parent_rel: &Path,
+        raw_name: &str,
+    ) -> Result<(PathBuf, Option<String>), String> {
         let dir_name = validate_dir_name(raw_name)?;
         let parent_abs = self.resolve_parent_dir(parent_rel)?;
         let target_abs = parent_abs.join(&dir_name);
@@ -236,7 +252,9 @@ impl Workspace {
         }
         fs::create_dir(&target_abs)
             .map_err(|e| format!("Cannot create folder {dir_name} · {e}"))?;
-        sync_dir(&parent_abs).map_err(|e| format!("Cannot sync parent directory · {e}"))?;
+        let warning = sync_dir(&parent_abs).err().map(|e| {
+            format!("Created folder {dir_name}, durability uncertain (parent sync failed · {e})")
+        });
         let rel = if parent_rel.as_os_str().is_empty() {
             PathBuf::from(dir_name)
         } else {
@@ -244,14 +262,23 @@ impl Workspace {
         };
         self.expand_ancestors(&rel);
         let _ = self.refresh();
-        Ok(rel)
+        Ok((rel, warning))
     }
 
     pub fn rename_entry(
         &mut self,
         rel: &Path,
         raw_new_name: &str,
-    ) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    ) -> Result<(PathBuf, PathBuf, PathBuf, Option<String>), String> {
+        self.rename_entry_with_sync(rel, raw_new_name, sync_dir)
+    }
+
+    fn rename_entry_with_sync(
+        &mut self,
+        rel: &Path,
+        raw_new_name: &str,
+        sync: impl Fn(&Path) -> io::Result<()>,
+    ) -> Result<(PathBuf, PathBuf, PathBuf, Option<String>), String> {
         let (src_abs, is_dir) = self.resolve_existing(rel)?;
         let new_name = if is_dir {
             validate_dir_name(raw_new_name)?
@@ -271,17 +298,19 @@ impl Workspace {
         let dst_abs = parent_abs.join(&new_name);
         rename_noreplace(&src_abs, &dst_abs)
             .map_err(|e| format!("Cannot rename to {new_name} · {e}"))?;
-        sync_dir(&parent_abs).map_err(|e| format!("Cannot sync parent directory · {e}"))?;
+        let warning = sync(&parent_abs).err().map(|e| {
+            format!("Renamed to {new_name}, durability uncertain (parent sync failed · {e})")
+        });
         self.remap_expanded(rel, &dst_rel);
         let _ = self.refresh();
-        Ok((src_abs, dst_abs, dst_rel))
+        Ok((src_abs, dst_abs, dst_rel, warning))
     }
 
     pub fn move_entry(
         &mut self,
         rel: &Path,
         raw_dest_dir: &str,
-    ) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    ) -> Result<(PathBuf, PathBuf, PathBuf, Option<String>), String> {
         let (src_abs, is_dir) = self.resolve_existing(rel)?;
         let dest_dir_rel = validate_rel_dir(raw_dest_dir)?;
         if is_dir && (dest_dir_rel == rel || dest_dir_rel.starts_with(rel)) {
@@ -302,17 +331,27 @@ impl Workspace {
         let dst_abs = dest_dir_abs.join(file_name);
         rename_noreplace(&src_abs, &dst_abs)
             .map_err(|e| format!("Cannot move {} · {e}", rel.display()))?;
-        if let Some(src_parent) = src_abs.parent() {
-            sync_dir(src_parent).map_err(|e| format!("Cannot sync source directory · {e}"))?;
+        let mut warning = None;
+        if let Some(src_parent) = src_abs.parent()
+            && let Err(e) = sync_dir(src_parent)
+        {
+            warning = Some(format!(
+                "Moved {}, durability uncertain (source sync failed · {e})",
+                rel.display()
+            ));
+        } else if let Err(e) = sync_dir(&dest_dir_abs) {
+            warning = Some(format!(
+                "Moved {}, durability uncertain (destination sync failed · {e})",
+                rel.display()
+            ));
         }
-        sync_dir(&dest_dir_abs).map_err(|e| format!("Cannot sync destination directory · {e}"))?;
         self.remap_expanded(rel, &dst_rel);
         self.expand_ancestors(&dst_rel);
         let _ = self.refresh();
-        Ok((src_abs, dst_abs, dst_rel))
+        Ok((src_abs, dst_abs, dst_rel, warning))
     }
 
-    pub fn delete_entry(&mut self, rel: &Path) -> Result<PathBuf, String> {
+    pub fn delete_entry(&mut self, rel: &Path) -> Result<(PathBuf, Option<String>), String> {
         let (target_abs, _) = self.resolve_existing(rel)?;
         let parent_abs = target_abs
             .parent()
@@ -320,10 +359,15 @@ impl Workspace {
             .to_path_buf();
         remove_entry_safe(&target_abs)
             .map_err(|e| format!("Cannot delete {} · {e}", rel.display()))?;
-        sync_dir(&parent_abs).map_err(|e| format!("Cannot sync parent directory · {e}"))?;
+        let warning = sync_dir(&parent_abs).err().map(|e| {
+            format!(
+                "Deleted {}, durability uncertain (parent sync failed · {e})",
+                rel.display()
+            )
+        });
         self.expanded.retain(|p| p != rel && !p.starts_with(rel));
         let _ = self.refresh();
-        Ok(target_abs)
+        Ok((target_abs, warning))
     }
 
     fn remap_expanded(&mut self, old_rel: &Path, new_rel: &Path) {
@@ -583,16 +627,7 @@ fn collect_dirs(entries: &[Entry], out: &mut BTreeSet<PathBuf>) {
 }
 
 fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
-    renameat_with(CWD, src, CWD, dst, RenameFlags::NOREPLACE).map_err(|e| {
-        if e == rustix::io::Errno::EXIST {
-            Error::new(
-                ErrorKind::AlreadyExists,
-                "Target already exists. Choose another name",
-            )
-        } else {
-            e.into()
-        }
-    })
+    platform::rename_noreplace(src, dst, "Target already exists. Choose another name")
 }
 
 fn remove_entry_safe(target: &Path) -> io::Result<()> {
@@ -622,5 +657,39 @@ fn remove_entry_safe(target: &Path) -> io::Result<()> {
 }
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    platform::sync_dir(&File::open(dir)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn post_rename_sync_failure_still_reconciles_state() {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "runic-ws-sync-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(dir.join("notes")).unwrap();
+        fs::write(dir.join("notes/old.md"), "hello").unwrap();
+
+        let (mut ws, _) = Workspace::open(dir.clone()).unwrap();
+        ws.expand(Path::new("notes"));
+        let (old_abs, new_abs, new_rel, warning) = ws
+            .rename_entry_with_sync(Path::new("notes/old.md"), "new.md", |_| {
+                Err(Error::other("injected dir sync failure"))
+            })
+            .unwrap();
+        assert_eq!(old_abs, ws.root().join("notes/old.md"));
+        assert_eq!(new_abs, ws.root().join("notes/new.md"));
+        assert_eq!(new_rel, PathBuf::from("notes/new.md"));
+        assert!(warning.is_some_and(|w| w.contains("durability uncertain")));
+        assert!(ws.find_entry(Path::new("notes/new.md")).is_some());
+        assert!(ws.find_entry(Path::new("notes/old.md")).is_none());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

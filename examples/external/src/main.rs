@@ -159,10 +159,15 @@ mod tests {
             s[1].editor.set_selection(2, 12);
         });
         rt.frame(0.);
+        let primary = if cfg!(target_os = "macos") {
+            Mods::CMD
+        } else {
+            Mods::CMD | Mods::CTRL
+        };
         for ch in ['b', 'j', 'z', 'z'] {
             rt.key(KeyEvent {
                 key: Key::Command(ch),
-                mods: Mods::CMD | Mods::CTRL,
+                mods: primary,
             });
             rt.frame(0.);
             if ch == 'b' {

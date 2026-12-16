@@ -145,8 +145,8 @@ pub(crate) fn build(
             && !search_hits.is_empty()
             && !active_owners[marker.owner]
             && search_hits
-                .iter()
-                .any(|hit| hit.start < r.end && hit.end > r.start)
+                .get(search_hits.partition_point(|hit| hit.end <= r.start))
+                .is_some_and(|hit| hit.start < r.end)
         {
             active_owners[marker.owner] = true;
         }

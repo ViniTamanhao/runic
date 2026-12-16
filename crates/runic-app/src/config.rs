@@ -1,5 +1,5 @@
 //! Typed, versioned TOML configuration and private XDG machine-local state.
-use crate::document::Temporary;
+use crate::{document::Temporary, platform};
 use runic_edit::Mode;
 use std::{
     collections::HashSet,
@@ -381,8 +381,8 @@ pub struct ConfigStore {
 
 impl ConfigStore {
     pub fn from_xdg() -> (Self, Option<String>) {
-        let global_path = xdg_config_dir().map(|d| d.join("runic/config.toml"));
-        let state_path = xdg_state_dir().map(|d| d.join("runic/state.json"));
+        let global_path = platform::config_dir().map(|d| d.join("config.toml"));
+        let state_path = platform::state_dir().map(|d| d.join("state.json"));
         let mut store = Self {
             global_path,
             state_path,
@@ -590,7 +590,7 @@ pub(super) fn write_atomic(
         .create(parent)?;
     for created in missing {
         if let Some(p) = created.parent() {
-            File::open(p)?.sync_all()?;
+            platform::sync_dir(&File::open(p)?)?;
         }
     }
     let parent_meta = parent.symlink_metadata()?;
@@ -608,30 +608,8 @@ pub(super) fn write_atomic(
     temp.file.write_all(bytes)?;
     temp.file
         .set_permissions(Permissions::from_mode(file_mode))?;
-    temp.file.sync_all()?;
+    platform::sync_file(&temp.file)?;
     fs::rename(&temp.path, path)?;
     temp.cleanup = false;
-    File::open(parent)?.sync_all()
-}
-
-fn xdg_config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::home_dir()
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".config"))
-        })
-}
-
-fn xdg_state_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::home_dir()
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".local/state"))
-        })
+    platform::sync_dir(&File::open(parent)?)
 }

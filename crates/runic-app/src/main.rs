@@ -1,6 +1,7 @@
 mod config;
 mod document;
 mod navigator;
+mod platform;
 mod recovery;
 mod search;
 mod session;
@@ -905,12 +906,12 @@ impl App {
     }
 
     fn delete_entry_confirmed(&mut self, rel: PathBuf, tx: &mut Tx) {
-        let deleted_abs = {
+        let (deleted_abs, durability_warning) = {
             let Some(ws) = &mut self.workspace else {
                 return;
             };
             match ws.delete_entry(&rel) {
-                Ok(abs) => abs,
+                Ok(res) => res,
                 Err(e) => {
                     self.error = Some(e);
                     self.focus_active(tx);
@@ -918,6 +919,9 @@ impl App {
                 }
             }
         };
+        if let Some(w) = durability_warning {
+            self.push_error(w);
+        }
         if self
             .explorer
             .selected
@@ -1238,36 +1242,36 @@ impl App {
         };
         match op {
             InlineOp::CreateFile { parent } => match ws.create_file(&parent, &raw) {
-                Ok(rel) => {
+                Ok((rel, warning)) => {
                     let abs = ws.abs_path(&rel);
                     self.explorer.selected = Some(rel);
-                    self.error = None;
+                    self.error = warning;
                     self.open_file(abs, Some(tx));
                     return;
                 }
                 Err(e) => self.error = Some(e),
             },
             InlineOp::CreateDir { parent } => match ws.create_dir(&parent, &raw) {
-                Ok(rel) => {
+                Ok((rel, warning)) => {
                     ws.expand(&rel);
                     self.explorer.selected = Some(rel);
-                    self.error = None;
+                    self.error = warning;
                 }
                 Err(e) => self.error = Some(e),
             },
             InlineOp::Rename { target, .. } => match ws.rename_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel)) => {
+                Ok((old_abs, new_abs, new_rel, warning)) => {
                     self.remap_open_documents(&old_abs, &new_abs, tx);
                     self.explorer.selected = Some(new_rel);
-                    self.error = None;
+                    self.error = warning;
                 }
                 Err(e) => self.error = Some(e),
             },
             InlineOp::Move { target, .. } => match ws.move_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel)) => {
+                Ok((old_abs, new_abs, new_rel, warning)) => {
                     self.remap_open_documents(&old_abs, &new_abs, tx);
                     self.explorer.selected = Some(new_rel);
-                    self.error = None;
+                    self.error = warning;
                 }
                 Err(e) => self.error = Some(e),
             },
@@ -1419,7 +1423,7 @@ impl App {
                     event.key,
                     Key::Command(_) | Key::Escape | Key::Function(5 | 6)
                 )
-                || (matches!(event.key, Key::Tab) && (event.mods.cmd || event.mods.ctrl)))
+                || platform::is_tab_cycle_shortcut(event))
             && self.key(event, tx)
     }
 
@@ -1447,11 +1451,11 @@ impl App {
             return self.navigation_key(event, tx);
         }
         let shift = event.mods.shift;
-        let ctrl_or_cmd = event.mods.ctrl || event.mods.cmd;
+        if platform::is_tab_cycle_shortcut(event) {
+            self.cycle_tab(if shift { -1 } else { 1 }, tx);
+            return true;
+        }
         match event.key {
-            Key::Tab if ctrl_or_cmd && !event.mods.alt => {
-                self.cycle_tab(if shift { -1 } else { 1 }, tx);
-            }
             Key::Command('r') if !shift && self.recovery.has_offers() && self.error.is_none() => {
                 self.recover_one(tx)
             }
@@ -1584,6 +1588,18 @@ fn main() {
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
         .on_key_capture(App::unfocused_shortcut)
+        .on_open_files(|s, paths, tx| {
+            for path in paths {
+                if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    s.request(Action::OpenWorkspace(path.clone()), tx);
+                } else {
+                    s.open_file(
+                        std::path::absolute(path).unwrap_or_else(|_| path.clone()),
+                        Some(tx),
+                    );
+                }
+            }
+        })
         .on_close_request(|s, tx| {
             if s.any_dirty() {
                 s.request(Action::Quit, tx);

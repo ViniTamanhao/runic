@@ -1,4 +1,5 @@
-use rustix::fs::{CWD, OFlags, RenameFlags, ResolveFlags, renameat_with};
+use crate::platform;
+use rustix::fs::OFlags;
 use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Error, ErrorKind, Write},
@@ -80,7 +81,7 @@ impl Document {
     // Save As to a different path always requires a fresh name.
     pub fn save(&mut self, path: PathBuf, text: &str) -> io::Result<()> {
         let mut installed = false;
-        self.install(path, text, |_| Ok(()), File::sync_all, &mut installed)
+        self.install(path, text, |_| Ok(()), platform::sync_dir, &mut installed)
             .map_err(|e| {
                 if installed {
                     e
@@ -128,7 +129,7 @@ impl Document {
             // Atomic replacement depends on directory permissions. Also require
             // permission to write the original, without truncating it.
             OpenOptions::new().write(true).open(&path)?;
-            compatible_metadata(&path, &temp.path)?;
+            platform::compatible_metadata(&path, &temp.path)?;
             let new = temp.file.metadata()?;
             if (new.uid(), new.gid()) != (stamp.uid, stamp.gid) {
                 return Err(Error::other("Cannot preserve ownership. Use Save As"));
@@ -136,13 +137,13 @@ impl Document {
             temp.file
                 .set_permissions(Permissions::from_mode(stamp.mode & 0o777))?;
         }
-        temp.file.sync_all()?;
+        platform::sync_file(&temp.file)?;
         let stamp = inspect(&temp.path)?;
         before(&path)?;
         if replacing {
             // Exchange keeps a concurrent writer's version recoverable even
             // if it appeared between the comparison and the rename.
-            renameat_with(CWD, &temp.path, CWD, &path, RenameFlags::EXCHANGE)?;
+            platform::rename_exchange(&temp.path, &path)?;
             *installed = true;
             temp.cleanup = false;
             // Preserve the displaced inode until both the exchange and
@@ -157,16 +158,10 @@ impl Document {
             if !self.unchanged(&temp.path) || inspect(&path).ok().as_ref() != Some(&stamp) {
                 return Err(retain(conflict()));
             }
-            compatible_metadata(&path, &temp.path).map_err(retain)?;
+            platform::compatible_metadata(&path, &temp.path).map_err(retain)?;
             fs::remove_file(&temp.path).map_err(retain)?;
         } else {
-            renameat_with(CWD, &temp.path, CWD, &path, RenameFlags::NOREPLACE).map_err(|e| {
-                if e == rustix::io::Errno::EXIST {
-                    Error::new(ErrorKind::AlreadyExists, "File exists. Choose a new name")
-                } else {
-                    e.into()
-                }
-            })?;
+            platform::rename_noreplace(&temp.path, &path, "File exists. Choose a new name")?;
             *installed = true;
             temp.cleanup = false;
         }
@@ -189,27 +184,6 @@ impl Document {
         inspect(path).is_ok_and(|s| Some(&s) == self.stamp.as_ref())
             && fs::read(path).is_ok_and(|b| b == self.saved.as_bytes())
     }
-}
-
-fn compatible_metadata(a: &Path, b: &Path) -> io::Result<()> {
-    fn label(path: &Path) -> io::Result<Option<Vec<u8>>> {
-        let mut names = [0u8; 4096];
-        let size = rustix::fs::listxattr(path, &mut names[..])?;
-        let mut label = None;
-        for name in names[..size].split(|b| *b == 0).filter(|n| !n.is_empty()) {
-            if name != b"security.selinux" {
-                return Err(Error::other("Extended attributes or ACLs. Use Save As"));
-            }
-            let mut value = [0; 4096];
-            let len = rustix::fs::getxattr(path, "security.selinux", &mut value[..])?;
-            label = Some(value[..len].to_vec());
-        }
-        Ok(label)
-    }
-    if label(a)? != label(b)? {
-        return Err(Error::other("Cannot preserve SELinux label. Use Save As"));
-    }
-    Ok(())
 }
 
 fn conflict() -> Error {
@@ -259,14 +233,7 @@ impl Drop for Temporary {
 }
 
 pub(super) fn open_regular_path(path: &Path, flags: OFlags) -> io::Result<File> {
-    Ok(rustix::fs::openat2(
-        CWD,
-        path,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | flags,
-        rustix::fs::Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    )?
-    .into())
+    platform::open_regular_path(path, flags)
 }
 
 #[cfg(test)]
@@ -277,7 +244,9 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             static COUNT: AtomicU64 = AtomicU64::new(0);
-            let dir = std::env::temp_dir().join(format!(
+            let base =
+                fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+            let dir = base.join(format!(
                 "runic-test-{}-{}",
                 std::process::id(),
                 COUNT.fetch_add(1, Ordering::Relaxed)

@@ -73,6 +73,20 @@ struct Version {
     ctime: (i64, i64),
 }
 impl Version {
+    #[allow(clippy::unnecessary_cast)]
+    fn from_stat(s: &fs::Stat) -> Option<Self> {
+        let len = u64::try_from(s.st_size).ok()?;
+        if len > FILE_LIMIT as u64 {
+            return None;
+        }
+        Some(Self {
+            dev: s.st_dev as u64,
+            ino: s.st_ino as u64,
+            len,
+            mtime: (s.st_mtime as i64, s.st_mtime_nsec as i64),
+            ctime: (s.st_ctime as i64, s.st_ctime_nsec as i64),
+        })
+    }
     fn read(file: &File) -> io::Result<Self> {
         let m = file.metadata()?;
         if !m.is_file() || m.len() > FILE_LIMIT as u64 {
@@ -137,13 +151,24 @@ pub struct Cache {
     used: usize,
 }
 impl Cache {
-    fn source(&mut self, q: &Query, path: &Path) -> io::Result<(Arc<str>, Option<Version>)> {
+    fn source(
+        &mut self,
+        q: &Query,
+        path: &Path,
+        stat_version: Option<Version>,
+    ) -> io::Result<(Arc<str>, Option<Version>)> {
         if let Some(buffer) = q.buffers.get(path) {
             return buffer
                 .source
                 .clone()
                 .map(|s| (s, None))
                 .ok_or_else(|| io::Error::other("Buffer limit"));
+        }
+        if let Some(version) = stat_version
+            && let Some((old, text)) = self.entries.get(path)
+            && *old == version
+        {
+            return Ok((text.clone(), Some(version)));
         }
         let abs = q.root.join(path);
         let file = open(&abs, OFlags::empty())?;
@@ -169,7 +194,7 @@ impl Cache {
 
 struct Scan<'a> {
     cancel: &'a AtomicBool,
-    paths: Vec<PathBuf>,
+    paths: Vec<(PathBuf, Option<Version>)>,
     bytes: usize,
     results: Results,
 }
@@ -211,7 +236,7 @@ impl Scan<'_> {
                         self.results.scan_limit = true;
                         break;
                     }
-                    self.paths.push(path)
+                    self.paths.push((path, Version::from_stat(&stat)))
                 }
                 _ => {}
             }
@@ -285,29 +310,32 @@ pub fn run(q: &Query, cache: &mut Cache, cancel: &AtomicBool) -> Results {
     let mut ranked = BTreeMap::new();
     if q.kind == Kind::Files {
         let needle = q.needle.to_lowercase();
-        for path in paths {
+        for (path, stat_ver) in paths {
             if cancel.load(Ordering::Relaxed) {
                 return out;
             }
             if let Some((rank, marks)) = fuzzy(path.to_str().unwrap(), &needle) {
-                ranked.insert((rank, path), marks);
+                ranked.insert((rank, path), (marks, stat_ver));
                 if ranked.len() > LIMIT {
                     ranked.pop_last();
                     out.limited = true
                 }
             }
         }
-        paths = ranked.keys().map(|(_, p)| p.clone()).collect();
+        paths = ranked
+            .iter()
+            .map(|((_, p), (_, v))| (p.clone(), *v))
+            .collect();
     } else {
-        paths.sort_unstable()
+        paths.sort_unstable_by(|a, b| a.0.cmp(&b.0))
     }
-    let mut marks = ranked.into_values();
-    for path in paths {
+    let mut marks = ranked.into_values().map(|(m, _)| m);
+    for (path, stat_ver) in paths {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         let chars = marks.next().unwrap_or_default();
-        let Ok((text, version)) = cache.source(q, &path) else {
+        let Ok((text, version)) = cache.source(q, &path, stat_ver) else {
             out.skipped += 1;
             continue;
         };

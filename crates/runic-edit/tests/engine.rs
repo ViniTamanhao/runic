@@ -67,12 +67,20 @@ fn press(rt: &mut Runtime<SingleHost>, key: Key, shift: bool) {
     rt.frame(1. / 60.);
 }
 
+fn primary_mods() -> Mods {
+    if cfg!(target_os = "macos") {
+        Mods::CMD
+    } else {
+        Mods::CMD | Mods::CTRL
+    }
+}
+
 fn cmd(rt: &mut Runtime<SingleHost>, ch: char, shift: bool) {
     rt.key(KeyEvent {
         key: Key::Command(ch),
         mods: Mods {
             cmd: true,
-            ctrl: true,
+            ctrl: !cfg!(target_os = "macos"),
             shift,
             ..Mods::NONE
         },
@@ -344,7 +352,7 @@ fn two_independent_editors_in_one_runtime_stay_isolated() {
     rt.frame(1. / 60.);
     rt.key(KeyEvent {
         key: Key::Command('b'),
-        mods: Mods::CMD | Mods::CTRL,
+        mods: primary_mods(),
     });
     rt.frame(1. / 60.);
     assert_eq!(rt.state.left.source(), "**alpha**");
@@ -478,7 +486,7 @@ fn holding_formatting_shortcut_key_repeat_does_not_accumulate_or_toggle() {
     });
     rt.frame(1. / 60.);
 
-    let mods = Mods::CMD | Mods::CTRL;
+    let mods = primary_mods();
     let ev = KeyEvent {
         key: Key::Command('i'),
         mods,

@@ -1,6 +1,8 @@
 //! Per-document locked recovery files follow each dirty tab through atomic replacements.
-use crate::document::{DocId, Document, Stamp, Temporary};
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use crate::{
+    document::{DocId, Document, Stamp, Temporary},
+    platform,
+};
 use std::{
     collections::HashMap,
     fs::{self, DirBuilder, File},
@@ -63,7 +65,7 @@ impl Slot {
         {
             return Err(e);
         }
-        File::open(self.path.parent().unwrap())?.sync_all()
+        platform::sync_dir(&File::open(self.path.parent().unwrap())?)
     }
 
     fn claim(path: PathBuf) -> io::Result<Option<Draft>> {
@@ -95,16 +97,8 @@ impl Slot {
 
 impl Recovery {
     pub fn start(&mut self) -> io::Result<()> {
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::home_dir()
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".local/state"))
-            })
-            .ok_or_else(|| Error::other("No state directory"))?;
-        self.init(base.join("runic/recovery"))
+        let base = platform::state_dir().ok_or_else(|| Error::other("No state directory"))?;
+        self.init(base.join("recovery"))
     }
 
     pub fn init(&mut self, dir: PathBuf) -> io::Result<()> {
@@ -114,7 +108,7 @@ impl Recovery {
             .collect::<Vec<_>>();
         DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
         for path in missing {
-            File::open(path.parent().unwrap())?.sync_all()?;
+            platform::sync_dir(&File::open(path.parent().unwrap())?)?;
         }
         let meta = dir.symlink_metadata()?;
         if !meta.is_dir() || meta.mode() & 0o077 != 0 {
@@ -213,14 +207,14 @@ impl Recovery {
         temp.file.write_all(b"RMD1")?;
         temp.file.write_all(&crc32fast::hash(&data).to_le_bytes())?;
         temp.file.write_all(&data)?;
-        temp.file.sync_all()?;
+        platform::sync_file(&temp.file)?;
         let lock = temp.file.try_clone()?;
         let name = if let Some(target) = existing_path {
             fs::rename(&temp.path, &target)?;
             target
         } else {
             let name = temp.path.with_extension("draft");
-            renameat_with(CWD, &temp.path, CWD, &name, RenameFlags::NOREPLACE)?;
+            platform::rename_noreplace(&temp.path, &name, "Recovery draft already exists")?;
             name
         };
         temp.cleanup = false;
@@ -229,7 +223,7 @@ impl Recovery {
             path: name,
             _lock: lock,
         });
-        File::open(dir)?.sync_all()
+        platform::sync_dir(&File::open(dir)?)
     }
 
     pub fn clear(&mut self, id: DocId) -> io::Result<()> {

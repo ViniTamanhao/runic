@@ -26,7 +26,15 @@ with tempfile.TemporaryDirectory() as folder:
                     else:
                         raise TimeoutError(trace[-500:])
                     print("launch ms", round(1000 * (time.monotonic() - start), 2))
+                    def cpu_seconds():
+                        fields = Path(f"/proc/{child.pid}/stat").read_text().rsplit(")", 1)[1].split()
+                        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+                    before = cpu_seconds()
+                    idle_start = time.monotonic()
                     time.sleep(2)
+                    print("idle CPU % of one core", round(
+                        100 * (cpu_seconds() - before) / (time.monotonic() - idle_start), 2))
                     for line in Path(f"/proc/{child.pid}/smaps_rollup").read_text().splitlines():
                         if line.startswith(("Rss:", "Pss:")):
                             print(line)

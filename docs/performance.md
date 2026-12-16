@@ -1,3 +1,43 @@
+# v0.2.4 performance investigation
+
+Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1. All v0.2.4 measurements use `mise run profile` (`scripts/profile.py`: 3 repeated samples, isolated state/config, release build).
+
+> [!NOTE]
+> **Environment caveat**: Stage A (`ab451bd`) was measured directly on the host by Codex (`a-perf`). Stage B (`e53d2ef2f`, before Runic optimizations) and Stage E (`e53d2ef2f`, after Runic optimizations) were both measured inside the same isolated sandbox environment (`b_clean_perf.txt` and `e_clean_perf.txt`), where filesystem/CPU overhead shifts absolute numbers upward relative to the host (note pure `pulldown-cmark` parse moved from 11.9 ms on host to 17.0 ms / 14.0 ms in sandbox). Compare **Stage B vs Stage E** for Runic's optimizations in the exact same environment.
+
+## Three-stage comparison (median of 3 samples, ms)
+
+| Workload | Stage A (v0.2.3, host) | Stage B (Rune `e53d2ef2f`, sandbox) | Stage E (v0.2.4 optimized, sandbox) | Stage B → E change |
+| --- | ---: | ---: | ---: | ---: |
+| `10,870 B` mount | 20.21 | 37.77 | 31.49 | -16.6% |
+| `10,870 B` edit | 1.78 | 2.67 | 2.19 | -18.2% |
+| `10,870 B` nav | 0.75 | 1.16 | 0.88 | -24.7% |
+| `104,352 B` mount | 127.36 | 199.17 | 154.78 | -22.3% |
+| `104,352 B` edit | 6.68 | 9.75 | 5.64 | -42.2% |
+| `104,352 B` nav | 3.40 | 5.14 | 4.01 | -22.0% |
+| `1,050,042 B` mount | 1307.86 | 2005.73 | 1616.26 | -19.4% |
+| `1,050,042 B` edit | 48.70 | 81.64 | 62.48 | -23.5% |
+| `1,050,042 B` nav | 33.39 | 57.77 | 46.15 | -20.1% |
+| `bare Rune 1 MiB` | 656.73 | 1041.07 | 837.58 | -19.5% |
+| `1 MiB` parse / build / repeat | 11.90 / 3.73 / 2.01 | 17.03 / 4.65 / 3.16 | 13.97 / 3.62 / 2.25 | -18% / -22% / -29% |
+| **`profile_dense_markers`** | — | **27.11** | **0.91** | **~30× faster** |
+| `workspace + watch` (100 notes) | 0.37 | 1.26 | 0.92 | -26.9% |
+| `session load` (100 tabs) | 2.59 | 7.22 | 6.39 | -11.5% |
+| `first frame` / `switch mean` | 22.70 / 5.21 | 34.72 / 8.70 | 27.95 / 5.32 | -19.5% / -38.8% |
+| `idle watcher mean` | 0.001 | 0.001 | 0.001 | unchanged |
+| `100 target` first / **repeat** | 1.72 / 0.63 | 6.66 / **4.71** | 6.02 / **0.41** | **11.4× faster** |
+| `5000 target` first / **repeat** | 91.83 / 38.92 | 368.59 / **244.40** | 313.79 / **32.48** | **7.5× faster** |
+| `100 smp0` first / **repeat** | 1.53 / 0.55 | 6.17 / **5.05** | 4.50 / **0.35** | **14.5× faster** |
+| `5000 smp0` first / **repeat** | 14.35 / 11.97 | 33.61 / **29.77** | 32.15 / **18.82** | **1.58× faster** |
+
+## Attribution: Runic vs Rune
+
+- **Resolved Runic bottlenecks**:
+  1. `crates/runic-edit/src/presentation.rs`: replaced linear `search_hits.iter().any(...)` scan over every concealable syntax marker (`O(M × H)`) with binary search via `partition_point` (`O(M log H)`), dropping `profile_dense_markers` from **27.11 ms** to **0.91 ms** (~30× faster).
+  2. `crates/runic-app/src/search.rs`: reused the `statat` metadata already collected during `Scan::walk` to validate `Cache::entries` on cache hits without reopening and re-statting every file (`5,000 × (openat2 + fstat + close)` eliminated), dropping warm 5,000-file content search from **244.40 ms** to **32.48 ms** (7.5× faster) while preserving fresh no-symlink re-verification in `Hit::reopen`.
+- **Remaining upstream Rune bottleneck**:
+  - Plain 1 MiB multiline `text_input` mount (`bare Rune 1 MiB`) accounts for >50% of total 1 MiB mount latency (657 ms host / 838 ms sandbox) even with zero Markdown parsing, spans, or concealment. Runic's own 1 MiB parse + presentation is ~17.6 ms total (2.25 ms cached repeat). Large-document layout optimization remains an upstream Rune concern.
+
 # v0.2.3 early-alpha baseline
 
 Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1 and Rune ab451bd. Single optimized samples on a shared machine. Rebuild with `mise exec -- cargo test --release --workspace --locked --no-run`. Run the app test binary with `profile_ --ignored --nocapture --test-threads=1` and the editor test binary with `profile_workloads --ignored --nocapture`. Isolate XDG state and config. Repeat the [0.2.2 search commands](#workspace-search-in-022) separately.
