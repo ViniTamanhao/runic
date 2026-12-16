@@ -3,6 +3,7 @@ mod document;
 mod navigator;
 mod recovery;
 mod search;
+mod session;
 mod view;
 mod workspace;
 
@@ -99,6 +100,8 @@ struct App {
     workspace: Option<Workspace>,
     explorer: Explorer,
     nav: navigator::Navigator,
+    session: Option<session::Session>,
+    initial_scroll: Option<(DocId, (f64, f64))>,
 }
 
 impl Default for App {
@@ -120,6 +123,8 @@ impl Default for App {
             workspace: None,
             explorer: Explorer::default(),
             nav: Default::default(),
+            session: None,
+            initial_scroll: None,
         }
     }
 }
@@ -317,6 +322,7 @@ impl App {
 
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut updated_view = self.poll_navigation(now, tx);
+        updated_view |= self.poll_session(now, tx);
         for id in self.recovery.due_ids(now) {
             let res = if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
                 self.recovery.write(id, &doc.doc, doc.editor.source())
@@ -366,12 +372,14 @@ impl App {
         if self.picking || !self.recovery.has_offers() {
             return;
         }
-        let reuse = self.can_reuse_pristine_initial();
-        let id = if reuse {
-            self.docs[0].id
-        } else {
-            self.alloc_id()
-        };
+        let matching = self
+            .recovery
+            .current_offer()
+            .and_then(|d| d.doc.path.as_deref())
+            .and_then(|p| self.find_by_path(p))
+            .filter(|id| self.doc_by_id(*id).is_some_and(|d| !d.dirty()));
+        let reuse = matching.or_else(|| self.can_reuse_pristine_initial().then(|| self.docs[0].id));
+        let id = reuse.unwrap_or_else(|| self.alloc_id());
         let Some((mut doc, text)) = self.recovery.accept_first(id) else {
             return;
         };
@@ -390,11 +398,12 @@ impl App {
                 );
             }
         }
-        if reuse {
-            let slot = &mut self.docs[0];
+        if let Some(slot) = self.doc_by_id_mut(id) {
+            let selection = slot.editor.selection();
+            let scroll = slot.scroll.get();
             slot.doc = doc;
             slot.editor.replace_document(text, HistoryMode::Reset);
-            slot.scroll.set((0., 0.));
+            slot.restore_position(selection.anchor, selection.focus, scroll);
             slot.pristine_initial = false;
         } else {
             let mut open = OpenDocument::new(id, "", doc, self.mode, false);
@@ -404,7 +413,8 @@ impl App {
         self.active = Some(id);
         self.pending = None;
         self.error = warning;
-        tx.scroll_to_instant_f64("page", 0., 0.);
+        let (x, y) = self.active_doc().unwrap().scroll.get();
+        tx.scroll_to_instant_f64("page", x, y);
         tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
         self.focus_active(tx);
     }
@@ -724,6 +734,7 @@ impl App {
                 return false;
             }
         };
+        self.flush_session();
         if close_docs {
             if !self.cleanup_all() {
                 return false;
@@ -755,10 +766,12 @@ impl App {
         for w in [scan_warn, cfg_warn, state_warn].into_iter().flatten() {
             self.push_error(w);
         }
+        self.start_session(true);
         true
     }
 
     fn close_workspace_now(&mut self, persist_state: bool, tx: Option<&mut Tx>) {
+        self.flush_session();
         let ws_doc_ids: Vec<DocId> = self
             .workspace
             .as_ref()
@@ -803,6 +816,7 @@ impl App {
         self.config.clear_workspace();
         self.apply_effective_config(false);
         self.error = None;
+        self.start_session(false);
         if persist_state && let Err(e) = self.config.save_last_workspace(None) {
             self.error = Some(e);
         }
@@ -850,6 +864,7 @@ impl App {
         };
         match action {
             Action::Quit => {
+                self.flush_session();
                 if self.cleanup_all() {
                     tx.quit();
                 }
@@ -1517,16 +1532,17 @@ fn initial() -> App {
         if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             app.open_workspace_now(path, false, true);
         } else {
-            app.open_file(path, None);
+            app.open_file(std::path::absolute(&path).unwrap_or(path), None);
+            app.start_session(false);
         }
-    } else {
+    } else if app.config.effective().restore {
         match app.config.load_last_workspace() {
             Ok(Some(ws_path)) => {
                 if !app.open_workspace_now(ws_path, false, false) {
                     // Keep standalone mode cleanly; error banner explains why reopening failed.
                 }
             }
-            Ok(None) => (),
+            Ok(None) => app.start_session(true),
             Err(e) => app.push_error(e),
         }
     }
@@ -1548,6 +1564,7 @@ fn main() {
                 s.request(Action::Quit, tx);
                 CloseResponse::Defer
             } else {
+                s.flush_session();
                 CloseResponse::Close
             }
         })
@@ -1556,6 +1573,7 @@ fn main() {
                 s.request(Action::Quit, tx);
                 QuitResponse::Defer
             } else {
+                s.flush_session();
                 QuitResponse::Quit
             }
         })

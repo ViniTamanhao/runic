@@ -1,4 +1,4 @@
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::fs::{CWD, OFlags, RenameFlags, ResolveFlags, renameat_with};
 use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Error, ErrorKind, Write},
@@ -256,6 +256,17 @@ impl Drop for Temporary {
             let _ = fs::remove_file(&self.path);
         }
     }
+}
+
+pub(super) fn open_regular_path(path: &Path, flags: OFlags) -> io::Result<File> {
+    Ok(rustix::fs::openat2(
+        CWD,
+        path,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | flags,
+        rustix::fs::Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?
+    .into())
 }
 
 #[cfg(test)]

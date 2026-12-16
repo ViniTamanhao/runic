@@ -906,11 +906,13 @@ fn config_parsing_precedence_and_malformed_preservation() {
 
     // Precedence: defaults -> global -> workspace.
     let global = ConfigLayer {
+        restore: None,
         theme: Some(ThemePreference::Dark),
         mode: Some(ModePreference::Markdown),
         sidebar_visible: None,
     };
     let ws_layer = ConfigLayer {
+        restore: None,
         theme: Some(ThemePreference::Light),
         mode: None,
         sidebar_visible: Some(false),
@@ -1729,6 +1731,7 @@ fn multi_doc_crash_recovery_inactive_scheduling_and_recover_all() {
     // Relaunch: both drafts are offered, and Recover All restores both into independent tabs
     // without overwriting a.md on disk!
     let mut rt2 = runtime("");
+    assert!(rt2.state.open_file(file_a.clone(), None));
     rt2.update(|s, _| s.recovery.init(state.clone()).unwrap());
     rt2.frame(0.0);
     assert_eq!(rt2.state.recovery.offers.len(), 2);
@@ -2077,4 +2080,100 @@ fn navigation_explorer_escape_empty_tabs_and_changed_buffer() {
     assert_eq!(ed(&rt).selection().anchor, 2);
     assert_eq!(ed(&rt).selected_text(), "target");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn session_app(dir: &Path) -> App {
+    App {
+        config: ConfigStore::with_paths(dir.join("config.toml"), dir.join("state/state.json")).0,
+        ..App::default()
+    }
+}
+
+#[test]
+fn independent_sessions_restore_positions_and_lock_writers() {
+    use std::fs;
+    let dir = isolated_unique("sessions");
+    let a = dir.join("A");
+    let b = dir.join("B");
+    fs::create_dir_all(a.join("notes")).unwrap();
+    fs::create_dir(&b).unwrap();
+    let first = a.join("notes/1.md");
+    let second = a.join("2.md");
+    fs::write(&first, "café\n".repeat(300)).unwrap();
+    fs::write(&second, "second").unwrap();
+    fs::write(b.join("b.md"), "bee").unwrap();
+    let mut app = session_app(&dir);
+    assert!(app.open_workspace_now(a.clone(), false, true));
+    assert!(app.open_file(first.clone(), None));
+    app.docs[0].editor.set_selection(5, 1);
+    app.docs[0].scroll.set((0., 213.));
+    assert!(app.open_file(second.clone(), None));
+    app.active = Some(app.docs[0].id);
+    app.flush_session();
+    let mut peer = session_app(&dir);
+    assert!(peer.open_workspace_now(a.clone(), false, true));
+    assert!(peer.session.is_none());
+    assert_eq!(peer.docs.len(), 2);
+    peer.docs.clear();
+    peer.flush_session();
+    assert!(app.open_workspace_now(b.clone(), true, true));
+    assert!(app.open_file(b.join("b.md"), None));
+    assert!(app.open_workspace_now(a.clone(), true, true));
+    assert_eq!(app.docs.len(), 2);
+    assert_eq!(app.active, Some(app.docs[0].id));
+    assert_eq!(app.docs[1].doc.path.as_ref(), Some(&second));
+    assert_eq!(app.docs[0].editor.selection().anchor, 5);
+    assert_eq!(app.docs[0].editor.selection().focus, 1);
+    assert!(
+        app.workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("notes"))
+    );
+    let mut rt = Runtime::new(app, view, (860., 620.), Env::new(false, 1.));
+    rt.poll = Some(App::poll);
+    rt.frame(0.);
+    rt.frame(0.1);
+    assert_eq!(rt.scroll_offset_f64("page").unwrap().1, 213.);
+    assert!(rt.state.open_workspace_now(b, true, true));
+    assert_eq!(ed(&rt).source(), "bee");
+    fs::remove_file(second).unwrap();
+    fs::write(&first, "é").unwrap();
+    assert!(rt.state.open_workspace_now(a, true, true));
+    assert_eq!(rt.state.docs.len(), 1);
+    assert_eq!(ed(&rt).source(), "é");
+    assert_eq!(ed(&rt).selection().range(), (0, 0));
+    assert!(rt.state.error.is_some());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn standalone_session_is_private_and_rejects_partial_state() {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let dir = isolated_unique("session-state");
+    let path = dir.join("state/sessions/standalone/session.json");
+    let file = dir.join("doc.md");
+    fs::write(&file, "PRIVATE_TEXT").unwrap();
+    let mut app = session_app(&dir);
+    app.start_session(false);
+    app.open_file(file, None);
+    app.flush_session();
+    drop(app);
+    assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+    assert!(!fs::read_to_string(&path).unwrap().contains("PRIVATE_TEXT"));
+    fs::write(&path, "{").unwrap();
+    let mut app = session_app(&dir);
+    app.start_session(true);
+    assert!(app.error.is_some());
+    app.flush_session();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+    fs::write(
+        dir.join("config.toml"),
+        "version = 1\n[session]\nrestore = false",
+    )
+    .unwrap();
+    let mut app = session_app(&dir);
+    app.start_session(true);
+    assert!(app.error.is_none() && app.session.is_none());
+    fs::remove_dir_all(dir).unwrap();
 }

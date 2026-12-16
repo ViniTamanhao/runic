@@ -34,7 +34,7 @@ pub struct Workspace {
     root: PathBuf,
     name: String,
     entries: Vec<Entry>,
-    expanded: BTreeSet<PathBuf>,
+    pub(super) expanded: BTreeSet<PathBuf>,
 }
 
 impl Workspace {
