@@ -1,6 +1,6 @@
 [package]
 name = "runic-app"
-description = "Native Linux Markdown workspace and editor"
+description = "Native Linux and macOS Markdown workspace and editor"
 repository.workspace = true
 version.workspace = true
 license.workspace = true
@@ -12,7 +12,7 @@ publish = false
 serde.workspace = true
 serde_json.workspace = true
 crc32fast.workspace = true
-rune = { workspace = true, features = ["native-file-dialog", "embedded-fonts", "x11", "png", "accessibility", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "partial-damage", "retained-paint", "wayland-csd-frame", "wayland-csd-title"] }
+rune = { workspace = true, features = ["native-file-dialog", "embedded-fonts", "x11", "png", "accessibility", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "macos-standard-menus", "partial-damage", "retained-paint", "wayland-csd-frame", "wayland-csd-title"] }
 runic-edit = { path = "../runic-edit" }
 rustix.workspace = true
 

@@ -1,9 +1,9 @@
 //! Local-directory workspace model, deterministic tree scanning, and safe filesystem operations.
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use crate::platform;
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
-    io::{self, Error, ErrorKind},
+    io::{self, Error},
     path::{Component, Path, PathBuf},
 };
 
@@ -68,6 +68,7 @@ impl Workspace {
         Ok((ws, warning))
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn directories(&self) -> Vec<PathBuf> {
         let mut dirs = BTreeSet::new();
         collect_dirs(&self.entries, &mut dirs);
@@ -214,8 +215,7 @@ impl Workspace {
             .create_new(true)
             .open(&target_abs)
             .map_err(|e| format!("Cannot create {file_name} · {e}"))?;
-        file.sync_all()
-            .map_err(|e| format!("Cannot sync {file_name} · {e}"))?;
+        platform::sync_file(&file).map_err(|e| format!("Cannot sync {file_name} · {e}"))?;
         sync_dir(&parent_abs).map_err(|e| format!("Cannot sync parent directory · {e}"))?;
         let rel = if parent_rel.as_os_str().is_empty() {
             PathBuf::from(file_name)
@@ -583,16 +583,7 @@ fn collect_dirs(entries: &[Entry], out: &mut BTreeSet<PathBuf>) {
 }
 
 fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<()> {
-    renameat_with(CWD, src, CWD, dst, RenameFlags::NOREPLACE).map_err(|e| {
-        if e == rustix::io::Errno::EXIST {
-            Error::new(
-                ErrorKind::AlreadyExists,
-                "Target already exists. Choose another name",
-            )
-        } else {
-            e.into()
-        }
-    })
+    platform::rename_noreplace(src, dst, "Target already exists. Choose another name")
 }
 
 fn remove_entry_safe(target: &Path) -> io::Result<()> {
@@ -622,5 +613,5 @@ fn remove_entry_safe(target: &Path) -> io::Result<()> {
 }
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    platform::sync_dir(&File::open(dir)?)
 }

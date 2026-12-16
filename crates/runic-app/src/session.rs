@@ -3,6 +3,7 @@ use crate::{
     App, OpenDocument,
     config::write_atomic,
     document::{Document, open_regular_path, stamp_for},
+    platform,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -51,7 +52,7 @@ fn private_dir(dir: &Path) -> io::Result<()> {
             .collect::<Vec<_>>();
         DirBuilder::new().mode(0o700).recursive(true).create(dir)?;
         for p in missing {
-            File::open(p.parent().unwrap())?.sync_all()?;
+            platform::sync_dir(&File::open(p.parent().unwrap())?)?;
         }
     }
     let m = dir.symlink_metadata()?;

@@ -525,7 +525,10 @@ fn empty_state_view(state: &App, t: Theme, motion: Curve) -> El {
                 .color(t.ink),
         )
         .child(
-            text("Press Ctrl+T for a new document, Ctrl+O to open a file, or pick a note from the sidebar.")
+            text(format!(
+                "Press {m}T for a new document, {m}O to open a file, or pick a note from the sidebar.",
+                m = crate::platform::PRIMARY_MOD_LABEL
+            ))
                 .font(SMALL_LABEL)
                 .color(t.secondary),
         )
