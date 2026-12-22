@@ -1,6 +1,6 @@
 # v0.2.4 performance investigation
 
-Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1. All v0.2.4 measurements use `mise run profile` (`scripts/profile.py`: 3 repeated samples, isolated state/config, release build).
+Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1. Reproduce the v0.2.4 measurements with `just profile` (`scripts/profile.py`: 3 repeated samples, isolated state/config, release build).
 
 > [!NOTE]
 > **Environment caveat**: Stage A (`ab451bd`) was measured directly on the host by Codex (`a-perf`). Stage B (`e53d2ef2f`, before Runic optimizations) and Stage E (`e53d2ef2f`, after Runic optimizations) were both measured inside the same isolated sandbox environment (`b_clean_perf.txt` and `e_clean_perf.txt`), where filesystem/CPU overhead shifts absolute numbers upward relative to the host (note pure `pulldown-cmark` parse moved from 11.9 ms on host to 17.0 ms / 14.0 ms in sandbox). Compare **Stage B vs Stage E** for Runic's optimizations in the exact same environment.
@@ -40,11 +40,11 @@ Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1. All v0.2.4 measurements use `mise 
 
 # v0.2.3 early-alpha baseline
 
-Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1 and Rune ab451bd. Single optimized samples on a shared machine. Rebuild with `mise exec -- cargo test --release --workspace --locked --no-run`. Run the app test binary with `profile_ --ignored --nocapture --test-threads=1` and the editor test binary with `profile_workloads --ignored --nocapture`. Isolate XDG state and config. Repeat the [0.2.2 search commands](#workspace-search-in-022) separately.
+Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1 and Rune ab451bd. Single optimized samples on a shared machine. Rebuild with `cargo test --release --workspace --locked --no-run`. Run the app test binary with `profile_ --ignored --nocapture --test-threads=1` and the editor test binary with `profile_workloads --ignored --nocapture`. Isolate XDG state and config. Repeat the [0.2.2 search commands](#workspace-search-in-022) separately.
 
 ## Native Wayland
 
-Run `mise run release` then `mise exec -- python scripts/native_profile.py`. Three empty launches using one fresh temporary XDG home reached a Wayland buffer attach followed by a commit in 87.52, 48.51 and 43.77 ms. The trace is sampled every 2 ms and can include decoration surfaces. This measures a protocol milestone, not input readiness. After two more seconds, /proc/PID/smaps_rollup RSS/PSS in KiB was 122172/101509, 89448/80212 and 88588/79506. The last two launches reused state. The historical 0.1.1 sample was 97848/67081 KiB under different conditions. GPU allocations are outside this accounting.
+Run `just release` then `python scripts/native_profile.py`. Three empty launches using one fresh temporary XDG home reached a Wayland buffer attach followed by a commit in 87.52, 48.51 and 43.77 ms. The trace is sampled every 2 ms and can include decoration surfaces. This measures a protocol milestone, not input readiness. After two more seconds, /proc/PID/smaps_rollup RSS/PSS in KiB was 122172/101509, 89448/80212 and 88588/79506. The last two launches reused state. The historical 0.1.1 sample was 97848/67081 KiB under different conditions. GPU allocations are outside this accounting.
 
 ## Runtime and layout
 
@@ -96,7 +96,7 @@ These counts describe resolution, not linked code or memory use.
 Fedora 45, Wayland, Ryzen 5 5500, Rust 1.99.1, Rune `ab451bd`. Command:
 
 ```sh
-mise exec -- cargo test --release --workspace --locked -j 2 profile_workloads -- --ignored --nocapture --test-threads=1
+cargo test --release --workspace --locked -j 2 profile_workloads -- --ignored --nocapture --test-threads=1
 ```
 
 [crates/runic-edit/src/workload.rs](../crates/runic-edit/src/workload.rs) repeats nested quote/list emphasis, links, inline code, `café` and Japanese text plus 1,680-byte lines (1,320, 12,672 and 127,512 non-overlapping matches). Times below are milliseconds, **v0.1.1 → v0.1.2** (single optimized runs on a shared desktop).
@@ -142,7 +142,7 @@ Release tests on a Ryzen 7 5700U, Fedora 45 x86_64, Linux 7.3.8, pinned Rust 1.9
 
 The large content query returned 50 occurrences, the finder reached its 200-candidate limit. The cache reduced repeated content latency while keeping a fresh directory walk. In separate 500 × 320 Rune Runtime runs, five successive key-plus-frame calls typing `arget` after dispatching `t` took 0.39–0.57 ms each for 100 files and 0.56–0.70 ms for 5,000. The final query returned the expected count. These are CPU-side headless calls with simulated frame time. The measurements exclude native input and display latency, the 75 ms debounce and completion polling from the worker timings. Peak RSS is for the entire test process, including fixture setup. The Runtime variant also mounts the app and explorer. Neither figure measures native GPU memory.
 
-To reproduce, run `mise exec -- cargo test --locked --release -p runic-app --no-run`. Use the printed test executable in place of `$TEST_BIN` and repeat with 100 and 5000 files.
+To reproduce, run `cargo test --locked --release -p runic-app --no-run`. Use the printed test executable in place of `$TEST_BIN` and repeat with 100 and 5000 files.
 
 ```sh
 export XDG_STATE_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" RUNIC_FILES=5000

@@ -2,7 +2,7 @@
 
 This is a human checklist. Physical-input items below were not verified by human hands for v0.1.4 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
-Run `mise run build`. In a fresh shell prepare two instances with the same private state root:
+In a fresh [development shell](../README.md#develop), run `just build` and prepare two instances with the same private state root:
 
 ```sh
 export XDG_STATE_HOME="$(mktemp -d)"
@@ -16,14 +16,14 @@ second=$!
 - [ ] **Contextual concealment & reveal**: In **Live Preview** mode, verify inactive `# `, `**`, `*`, `` ` ``, `[`/`](url)`, `> ` and fenced code markers take zero visual space. Move caret into each construct via arrows and mouse click; confirm delimiters reveal in teal and every byte is editable. Toggle `Ctrl+E` to **Markdown** and back; confirm selection, caret visibility and undo history survive.
 - [ ] **Formatting shortcuts & repeated toggles**: Test `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `` Ctrl+` ``, `Ctrl+1`–`Ctrl+6` and `Ctrl+Shift+X` on selections, collapsed carets, nested bold+italic (`***hello***`), task items (`- [ ] Buy groceries`), multi-paragraph selections, mixed selections and inside code blocks (no-op). Press `Ctrl+I` and `Ctrl+B` repeatedly and hold them down; confirm delimiters never accumulate, each command undoes in one `Ctrl+Z` step, and no-op commands do not mark the document dirty.
 - [ ] **Find & `Alt+C`**: Press `Ctrl+F`, search for `**` and a distant Unicode match. Verify concealed delimiters overlapped by matches reveal and highlight cleanly. Toggle Match case with `Alt+C` (confirm `Ctrl+I` no longer conflicts). Close Find with `Esc` and verify caret lands at the active match.
-- [ ] **Standalone embedding example**: Run `mise run example`. Verify **Live Preview** / **Markdown** switching, formatting buttons and shortcuts, Find (`Ctrl+F` / `Alt+C`), and live revision/byte status updates without `runic-app`.
+- [ ] **Standalone embedding example**: Run `just example`. Verify **Live Preview** / **Markdown** switching, formatting buttons and shortcuts, Find (`Ctrl+F` / `Alt+C`), and live revision/byte status updates without `runic-app`.
 - [ ] **Clipboard & IME**: Copy concealed Markdown to another editor, paste multiline Unicode and CRLF back, and undo; compare raw source bytes. With a real IME, start Japanese preedit over a selection, press `Ctrl+B` (must not corrupt composition), commit and undo.
 - [ ] **Dialogs, recovery & file safety**: Exercise real Open and Save As portals, unavailable portal dismissal, dirty Quit cancel/discard, SIGKILL crash recovery (`Recover`, `Later`, `Discard`), external modification conflict protection, read-only files, symlinks and hard links.
 
 - [ ] **Workspaces & file explorer (v0.2.0)**: Open a local folder via `Ctrl+Shift+O` (or `runic path/to/folder`), expand/collapse nested directories, open Markdown files by click and keyboard (`F6`, arrows, `Enter`), create a new file and folder, rename (`F2`), move to a subfolder and back to root, refresh (`F5`) after an external change, and delete with confirmation. Verify renaming/moving a dirty active file or its parent preserves edits and saves cleanly, and deleting a dirty active file keeps unsaved text as Untitled.
 - [ ] **Configuration precedence (v0.2.0)**: Change theme/mode in standalone mode (writes `$XDG_CONFIG_HOME/runic/config.toml`), open Workspace A and switch theme (writes `<workspace>/.runic/config.toml`), switch to Workspace B (inherits global theme), switch back to Workspace A (restores workspace theme). Corrupt `.runic/config.toml` and verify Runic reports a non-fatal error without overwriting the file.
 - [ ] **Multi-document editing & tabs (v0.2.1)**: Open multiple Markdown files from the explorer and `Ctrl+O`, create untitled tabs (`Ctrl+T` / `+`), and switch tabs (`Ctrl+Tab`, `Ctrl+Shift+Tab`, click). Verify each tab independently preserves unsaved edits, undo/redo history, selection, scroll offset, and Find query. Open two files with the same name in different subdirectories and confirm disambiguated tab labels; reopen an already-open file and verify its existing tab activates. Close a dirty tab (`Ctrl+W` / `×`) and test Save, Discard, and Cancel; close all tabs and verify the empty state. Rename/move a directory containing multiple open files and confirm all paths update; delete a directory containing clean and dirty open files and confirm clean tabs close while dirty tabs remain as Untitled. Attempt Save As onto another open tab's path and confirm rejection. Kill the app (`SIGKILL`) with multiple dirty tabs (including an inactive tab) and verify **Recover All** restores all drafts safely without overwriting originals.
-- [ ] **External consumer** Run `mise run external`. Switch panes, select words, use Ctrl+B and Ctrl+J, and undo independently. Open Find in both panes, step through matches and verify focus returns to the correct document.
+- [ ] **External consumer** Run `just external`. Switch panes, select words, use Ctrl+B and Ctrl+J, and undo independently. Open Find in both panes, step through matches and verify focus returns to the correct document.
 
 For 0.1.4, scripted Fedora 45 Wayland windows completed the external Find replay,
 save, real SIGKILL and explicit recovery save, unavailable portal, cancelled quit
@@ -33,7 +33,7 @@ input, real portal selection, screen readers, scaling and X11 unverified.
 
 ## Workspace navigation in 0.2.2
 
-After `mise run build`, run `mise exec -- python scripts/navigation.py`. Inspect the finder, content, compact and jump PNGs and JSON trees under `target/smoke`. On Wayland run `mise exec -- python scripts/navigation.py --native`. Both use private temporary XDG locations and documents.
+After `just build`, run `python scripts/navigation.py`. Inspect the finder, content, compact and jump PNGs and JSON trees under `target/smoke`. On Wayland run `python scripts/navigation.py --native`. Both use private temporary XDG locations and documents.
 
 - [ ] Start without a workspace and try both shortcuts. Check the guidance and dismiss it. Open a workspace with duplicate filenames under collapsed folders. From the editor, local Find, explorer and empty tab state, use Ctrl+P, type a non-contiguous path, move with arrows and check Esc restores focus.
 - [ ] Make an unsaved change in an inactive note and a similar one in an untitled tab. Use Ctrl+Shift+F, toggle Alt+C and check only workspace text appears. Navigate to the second distant match inside Markdown delimiters, check selection and focus, then undo the original edit.
@@ -67,10 +67,10 @@ tar -xzf runic-0.2.4-macos-aarch64.tar.gz
 Use an isolated XDG_CONFIG_HOME as well as XDG_STATE_HOME. After a debug build, run these separately to avoid competing for focus.
 
 ```sh
-mise exec -- python scripts/session_capture.py
-mise exec -- python scripts/session.py
-mise exec -- python scripts/navigation.py --native
-mise exec -- python scripts/native.py
+python scripts/session_capture.py
+python scripts/session.py
+python scripts/navigation.py --native
+python scripts/native.py
 ```
 
 The first replay creates two headless PNGs and trees under target/smoke. The second opens a note through the finder in a native window, quits, launches with no argument, changes the file externally, clicks Reload and verifies an explicit save. The final replay kills a real dirty child, checks the recovery offer headlessly and saves through a new native window. The portal test deliberately connects to an unavailable bus.

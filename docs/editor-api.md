@@ -43,7 +43,7 @@ fn main() {
 }
 ```
 
-See the complete standalone example in [embed.rs](../crates/runic-edit/examples/embed.rs) and launch it with `mise run example`.
+See the complete standalone example in [embed.rs](../crates/runic-edit/examples/embed.rs) and launch it with `just example`.
 
 ## Public `Editor` API
 

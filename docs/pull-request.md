@@ -35,7 +35,7 @@ Closes the v0.2.x early-alpha architectural foundation by upgrading Rune to `e53
   - `desktop (macos-15, arm64)`: pins, fmt, clippy, build, tests, CPU-first headless smoke, external integration, rustdoc, `Runic.app` packaging & verification (`plutil`, `codesign --verify`, `lipo -verify_arch arm64`).
   - `engine (windows-2025)`: `runic-markdown` + `runic-edit` tests & clippy, `examples/external` tests & headless replay.
 - **Extended (`schedule` / `workflow_dispatch`)**:
-  - Release-mode workspace tests + `mise run profile` + Linux & macOS package artifact uploads.
+  - Release-mode workspace tests + profiling (locally via `just profile`) + Linux & macOS package artifact uploads.
   - `macos-15-intel` and `ubuntu-24.04-arm` workspace `cargo check --all-targets`.
 
 ## Performance Results (Stage B → Stage E, same sandbox environment, median of 3 release samples)
