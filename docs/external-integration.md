@@ -3,9 +3,9 @@ For the 0.2.4 checkout use the [fixture manifest](../examples/external/Cargo.tom
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
-run `mise run external-build`, `mise run external` or `mise run integration`.
+run `just external-build`, `just external` or `just integration`.
 The last command runs library tests, checks the independent graph and exercises
-both panes headlessly. `mise run docs` generates local API documentation.
+both panes headlessly. `just docs` generates local API documentation.
 
 ![Separate light and dark documents](images/external.png)
 ![Independent Find queries and active matches](images/external-find.png)
@@ -53,9 +53,9 @@ naga = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce3
 
 ```sh
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
-mise exec rust@1.99.1 -- cargo build
-mise exec rust@1.99.1 -- cargo tree -i rune
-mise exec rust@1.99.1 -- cargo run --locked
+cargo build
+cargo tree -i rune
+cargo run --locked
 ```
 
 Commit the consumer's Cargo.lock. For local development replace the

@@ -105,22 +105,37 @@ Use [runic-edit](crates/runic-edit) for Rune applications or
 [runic-markdown](crates/runic-markdown) for pure source transformations.
 The [external integration guide](docs/external-integration.md) pins the `v0.1.4`
 private Git tag with the required Rune patches and a two-document host. Run
-`mise run external` to try it, `mise run integration` to test it and
-`mise run docs` for Rustdoc. Both APIs are experimental and conclude the v0.1.x
+`just external` to try it, `just integration` to test it and
+`just docs` for Rustdoc. Both APIs are experimental and conclude the v0.1.x
 pre-alpha engine phase; registry publication remains disabled.
 
 ## Develop
 
-Install Git, a C linker, curl, mise and the runtime libraries. Review `mise.toml` before trusting it. Network access is needed for initial setup.
+Install Git and Nix with `nix-command` and `flakes` enabled. The development shell supports x86_64 and aarch64 on Linux and macOS. The first setup needs network access. Review [.envrc](.envrc) and [flake.nix](flake.nix) before activating the environment.
+
+For automatic activation, install direnv and enable its shell hook. For Bash, add `eval "$(direnv hook bash)"` to `~/.bashrc`. For Zsh, add `eval "$(direnv hook zsh)"` to `~/.zshrc`. Restart the shell, enter the checkout and run `direnv allow`. The `use flake` directive loads the environment whenever you enter the project and direnv restores your previous environment when you leave. Review and allow changes to `.envrc` again.
+
+Without direnv, run `nix develop` at the repository root for an interactive shell. For a single command, use `nix develop -c just check` after initializing Rune.
+
+From the repository root in either environment, run
 
 ```sh
-mise trust
-mise install
-mise exec -- git submodule update --init references/rune
-mise run check
-mise run run
-mise run example
-mise run package
+git submodule update --init references/rune
+just --list
+just check
+just run
 ```
 
-`mise run example` launches the standalone `runic-edit` embedding host (no `runic-app` dependency). See the [distribution review](docs/distribution.md) before sharing any build. The locked Rust build produces `target/release/runic`. Packaging writes the archive and SHA-256 under `target/dist/`. See [contributing](docs/contributing.md), [workspace](docs/workspace.md), [editor API](docs/editor-api.md), [architecture](docs/architecture.md), [design](docs/design.md), [vision](docs/vision.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).
+The shell provides Rust, Python 3.14, Just, Git, pkg-config and curl. On Linux it also supplies graphics libraries. A native window still needs a working desktop and graphics driver. Run Cargo, Python scripts and built executables directly in this shell.
+
+| Task | Command |
+| --- | --- |
+| Build the workspace or open a file | `just build` or `just run notes.md` |
+| Launch the standalone embedding host | `just example` |
+| Format the workspace and external example | `just fmt` |
+| Check pins, formatting, lint, build, tests and headless replay | `just check` |
+| Test the independent host and build API docs | `just integration` then `just docs` |
+| Build an optimized executable | `just release` |
+| Package and verify the archive in `target/dist/` | `just package` then `just verify-package` |
+
+See [contributing](docs/contributing.md) for dependency pins and [distribution](docs/distribution.md) before sharing a build. Further reading includes the [workspace](docs/workspace.md), [editor API](docs/editor-api.md), [architecture](docs/architecture.md), [design](docs/design.md), [vision](docs/vision.md), [roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md).

@@ -1,6 +1,6 @@
 //! Minimal standalone host embedding `runic-edit` without `runic-app`.
 //!
-//! Run with: `mise run example`
+//! Run with `just example` from the development shell.
 use rune::{AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
 use runic_edit::{Command, Editor, Mode, Theme};
 

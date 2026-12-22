@@ -1,10 +1,10 @@
 # Distribution review for v0.2.4
 
-Build locally with `mise run package` and verify in an isolated extraction directory with `mise run verify-package`.
+Build locally with `just package` and verify in an isolated extraction directory with `just verify-package`.
 
 ## Linux (`x86_64-unknown-linux-gnu`)
 
-Produces `target/dist/runic-0.2.4-linux-x86_64.tar.gz` and `.sha256`. Unpack to a fresh directory outside the checkout, verify `sha256sum -c`, and run `mise exec -- python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. Release binaries omit Rune `devtools` flags; debug builds produce headless evidence.
+Produces `target/dist/runic-0.2.4-linux-x86_64.tar.gz` and `.sha256`. Unpack to a fresh directory outside the checkout, verify `sha256sum -c`, and run `python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. Release binaries omit Rune `devtools` flags; debug builds produce headless evidence.
 
 ## macOS Apple Silicon (`aarch64-apple-darwin`, macOS 13.0+)
 

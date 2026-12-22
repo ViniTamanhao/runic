@@ -5,7 +5,7 @@
 Move from `ab451bd21766c6e706ce33dbe2a74636c4eac031` to [e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef](https://github.com/anomalyco/rune/commit/e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef).
 The [cursor fix](https://github.com/anomalyco/rune/pull/8581) resolves direction per line and includes the earlier [IME display mapping fix](https://github.com/anomalyco/rune/pull/8577). Both PRs passed upstream check, Windows check, Clippy and Wasm checks. Later dev changes include renderer teardown changes outside this selection. PR checks leave native macOS behavior open.
 
-Rune now owns windowing, GPU backends, accessibility and layout in its Git graph. The root patch list is empty. Remove the old winit, sctk-adwaita, parley_engine, wgpu-hal and naga patches from **both** manifests. The workspace lock shrank from 408 to 84 packages at upgrade (including Rune's `devtools` crates for debug headless tooling) with no new registry versions. Run `mise run pins` to check both locks against the upstream manifest, checkout and staged gitlink.
+Rune now owns windowing, GPU backends, accessibility and layout in its Git graph. The root patch list is empty. Remove the old winit, sctk-adwaita, parley_engine, wgpu-hal and naga patches from **both** manifests. The workspace lock shrank from 408 to 84 packages at upgrade (including Rune's `devtools` crates for debug headless tooling) with no new registry versions. Run `just pins` to check both locks against the upstream manifest, checkout and staged gitlink.
 
 The library selects `text-edit` and `text-full`. Hosts supply desktop shell, fonts, `devtools` (debug headless/JSON tooling; compiled out of release builds), PNG, CPU startup and Metal support. The app adds native dialogs, accessibility, X11 and paint reuse. Keep contextual concealment, post-layout reads, repeat suppression, independent focus and CRLF handling. Rune still sanitizes paste and IME commit in `rune-edit/src/input` and keeps `request_caret_follow` crate-private. Use the Runtime tests for source and geometry. Native portal timing is separate.
 
@@ -28,7 +28,7 @@ Initialize [references/rune](../references/rune) before making UI changes. Key v
 
 ## Integration contract
 
-Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef`). `mise run pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
+Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef`). `just pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
 
 ## Contextual concealment at ab451bd (v0.1.2 resolution)
 
@@ -54,14 +54,17 @@ No upstream Rune fork or revision bump was required.
 
 ## Reproduce the checks on Linux
 
+Run these commands in the [development shell](../README.md#develop) with isolated state for the captures.
+
 ```sh
-mise run check
-mise exec -- target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme light --tree target/light.json --snap docs/images/runic-light.png
-mise exec -- target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme dark --script scripts/find.json --at 0.75 --tree target/dark.json --snap docs/images/runic-dark.png
-mise exec -- python scripts/native.py
+just check
+export XDG_STATE_HOME="$(mktemp -d)"
+target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme light --tree target/light.json --snap docs/images/runic-light.png
+target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme dark --script scripts/find.json --at 0.75 --tree target/dark.json --snap docs/images/runic-dark.png
+python scripts/native.py
 ```
 
-Headless validation (`mise run check`) runs workspace tests across `runic-markdown`, `runic-edit` (including `tests/engine.rs` multi-instance isolation, concealment, repeated toggle, key-repeat and mouse-selection tests) and `runic-app`, plus `scripts/smoke.py` covering `edit.json`, concealed `find.json` and the standalone `embed` example. Native Wayland scripted validation (`scripts/native.py`) passed all three flows (`save`, `recover` after real SIGKILL, and `portal-failure` dismissal/cancel/discard).
+Headless validation (`just check`) runs workspace tests across `runic-markdown`, `runic-edit` (including `tests/engine.rs` multi-instance isolation, concealment, repeated toggle, key-repeat and mouse-selection tests) and `runic-app`, plus `scripts/smoke.py` covering `edit.json`, concealed `find.json` and the standalone `embed` example. Native Wayland scripted validation (`scripts/native.py`) passed all three flows (`save`, `recover` after real SIGKILL, and `portal-failure` dismissal/cancel/discard).
 
 ## 0.1.4 host feature selection
 
@@ -71,7 +74,7 @@ The independent Wayland host selects embedded fonts and titled frames, which
 also enable frame support. A fonts-only build compiled but left the optional
 Adwaita patch unused. Keep all five patches to match upstream's pin checker.
 Only the app requests native dialogs. Workspace-wide Cargo feature unification
-can mask missing features, so CI also runs `mise run integration` separately.
+can mask missing features, so CI also runs `just integration` separately.
 Both lockfiles pass the upstream pin check. See the [manifest](external-integration.md)
 and [desktop evidence](manual-testing.md). The same pinned IME sanitization,
 clipboard workaround and one-frame scroll adjustment still apply.
