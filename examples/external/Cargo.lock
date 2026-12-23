@@ -28,7 +28,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "external-editor"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "rune",
  "runic-edit",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "runic-edit"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "rune",
  "runic-markdown",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "runic-markdown"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "pulldown-cmark",
 ]
