@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -92,7 +93,7 @@ def main() -> int:
         print(f"XDG_CONFIG_HOME: {cfg}")
         print(f"XDG_STATE_HOME:  {state}")
         if not cleanup:
-            print(f"Reopen later:    mise run sandbox -- --dir {root} --reopen")
+            print(f"Reopen later:    just sandbox --dir {shlex.quote(str(root))} --reopen")
 
         result = subprocess.run(cmd, env=env)
         return result.returncode

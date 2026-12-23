@@ -28,23 +28,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14.0"
-      - name: Install pinned Rust toolchain
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal --component clippy
-          rustup override set 1.99.1
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
             examples/external
-      - name: Test and lint Markdown and editor crates
-        run: |
-          cargo test --locked -p runic-markdown -p runic-edit
-          cargo clippy --locked --all-targets -p runic-markdown -p runic-edit -- -D warnings
-      - name: Validate independent external engine consumer
-        run: |
-          cargo test --locked --manifest-path examples/external/Cargo.toml
-          python scripts/external.py
+      - name: Lint engine and validate independent consumer
+        run: just lint-engine integration
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -79,13 +74,14 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           echo "RUNE_CPU_FIRST=only" >> "$GITHUB_ENV"
-      - name: Install mise and pinned tools
-        run: |
-          curl -fsSL https://mise.run -o "$RUNNER_TEMP/mise-install"
-          MISE_VERSION=2026.12.7 sh "$RUNNER_TEMP/mise-install"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mise" trust
-          "$HOME/.local/bin/mise" install
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.0"
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -93,19 +89,26 @@ jobs:
             examples/external
       - name: Check workspace, integration, and docs
         run: |
-          mise run check
-          mise run integration
-          mise run docs
+          just check
+          just integration
+          just docs
       - name: Run optimized tests and profiling workloads
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          mise exec -- cargo test --release --locked --workspace
-          mise run profile
+          just test-release
+          just profile
       - name: Package and verify distribution artifact
-        if: runner.os == 'macOS' || github.event_name == 'workflow_dispatch'
         run: |
-          mise run package
-          mise run verify-package
+          just package
+          just verify-package
+      - name: Check Linux release linkage
+        if: runner.os == 'Linux'
+        run: |
+          readelf -l -d target/release/runic > "$RUNNER_TEMP/runic-elf"
+          grep -F 'Requesting program interpreter: /lib64/ld-linux-x86-64.so.2' "$RUNNER_TEMP/runic-elf"
+          if grep -F '/nix/store/' "$RUNNER_TEMP/runic-elf"; then
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -132,9 +135,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchain and check workspace
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - name: Check workspace with rust-toolchain.toml
         run: |
-          rustup toolchain install 1.99.1 --profile minimal
-          rustup override set 1.99.1
+          rustup show active-toolchain
           rustc -vV
-          cargo check --locked --workspace --all-targets
+          just check-target

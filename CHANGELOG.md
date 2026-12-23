@@ -2,10 +2,11 @@
 
 ## 0.2.4 · Cross-Platform Foundations & Technical Hardening · early-alpha, unpublished
 
+- Moved development to a locked Nix shell with optional direnv activation and shared Just recipes for local and CI checks.
 - Upgraded Rune from `ab451bd` to `e53d2ef2f` (bidirectional line cursor fix, IME display mapping fix, empty `[patch.crates-io]` list, workspace lockfile reduced from 408 to 84 packages).
 - Extracted narrow OS boundary (`crates/runic-app/src/platform.rs`) and implemented native macOS support alongside Linux: `F_FULLFSYNC` durability, `O_NOFOLLOW_ANY` symlink-free opens, `renameatx_np` (`RENAME_EXCL` / `RENAME_SWAP`) atomic saves, extended attribute / resource fork / `acl_get_fd_np` ACL safety, native CoreServices `FSEvents` watcher (zero new crates), `~/Library/Application Support/Runic/` storage directories, platform-aware `⌘`/`Ctrl` shortcuts and labels, `macos-standard-menus`, and Finder/Dock `.on_open_files` integration.
 - Replaced Linux-only CI with cross-platform GitHub Actions (`ubuntu-24.04` desktop, `macos-15` Apple Silicon desktop + `.app` packaging, `windows-2025` engine validation, and scheduled/dispatch `macos-15-intel` / `ubuntu-24.04-arm` + release profiling).
-- Extended `scripts/package.py` to build ad-hoc-signed macOS `Runic.app` bundles with `Info.plist` and added `scripts/verify_package.py` (`mise run verify-package`).
+- Extended `scripts/package.py` to build ad-hoc-signed macOS `Runic.app` bundles with `Info.plist` and added `scripts/verify_package.py` (`just verify-package`).
 - Hardened partial-success explorer mutations (`create_file`, `create_dir`, `rename_entry`, `move_entry`, `delete_entry`) so post-mutation sync failures still reconcile workspace state and open-document paths while surfacing durability warnings.
 - Optimized dense search concealment presentation in `runic-edit` (`O(M log H)` binary search: `profile_dense_markers` 27.11 ms → 0.91 ms, ~30× faster) and warm workspace content search in `runic-app` (reusing `statat` metadata on cache hits: `5000 target repeat` 244.40 ms → 32.48 ms, 7.5× faster).
 - Added [docs/platforms.md](docs/platforms.md) and updated performance, distribution, and manual macOS testing documentation.
@@ -69,7 +70,7 @@
 - Moved Find's case-sensitivity shortcut from Ctrl+I to Alt+C to resolve the conflict with ToggleItalic.
 - Delivered genuine contextual Markdown concealment in Hybrid mode via Rune's `El::conceal` and `DisplayMap`, removing inactive delimiters (`**`, `*`, `# `, `` ` ``, `[`/`](url)`, `> `, fenced code markers) from visual layout while revealing them on caret entry, selection or overlapping search matches.
 - Added post-layout caret following on mode switches via `TextHighlight::caret` and `Tx::read_highlights_after_layout_erased`.
-- Added standalone `runic-edit` embedding example (`mise run example`) and multi-instance isolation tests.
+- Added standalone `runic-edit` embedding example (`just example`) and multi-instance isolation tests.
 
 ## 0.1.1 · Pre-alpha stabilization · experimental, unpublished
 
