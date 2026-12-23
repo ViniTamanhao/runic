@@ -1,5 +1,6 @@
 mod config;
 mod document;
+mod icons;
 mod navigator;
 mod platform;
 mod recovery;
@@ -212,6 +213,7 @@ impl App {
             .map(|d| d.id)
     }
 
+    #[cfg(test)]
     pub(crate) fn active_dirty(&self) -> bool {
         self.active_doc().is_some_and(OpenDocument::dirty)
     }
@@ -514,6 +516,7 @@ impl App {
     }
 
     fn toggle_sidebar(&mut self, tx: &mut Tx) {
+        tx.instant();
         self.explorer.visible = !self.explorer.visible;
         if !self.explorer.visible {
             self.explorer.inline = None;
@@ -1123,6 +1126,7 @@ impl App {
     }
 
     fn search(&mut self, tx: &mut Tx) {
+        tx.instant();
         if self.active.is_none() {
             return;
         }

@@ -2467,3 +2467,56 @@ fn window_shortcuts_survive_an_empty_unfocused_shell() {
     assert_eq!(rt.state.docs.len(), 1);
     assert!(ed(&rt).is_focused());
 }
+
+#[test]
+fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
+    for (width, dark) in [(580., true), (700., false), (1280., true)] {
+        let mut app = app_with_source("one **café**");
+        app.active_editor_mut().set_selection(11, 6);
+        let mut rt = Runtime::new(app, view, (width, 420.), Env::new(dark, 1.));
+        rt.frame(0.);
+        let selection = ed(&rt).selection();
+        let revision = ed(&rt).revision();
+        click_key(&mut rt, "theme");
+        assert_eq!(rt.state.dark, Some(!dark));
+        assert!(ed(&rt).is_focused());
+        assert_eq!(ed(&rt).selection(), selection);
+        assert_eq!(ed(&rt).revision(), revision);
+        click_key(&mut rt, "sidebar");
+        click_key(&mut rt, "find");
+        assert!(ed(&rt).search().is_query_focused());
+        let elements = rt.elements();
+        let rect = |key| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        for group in [
+            &[
+                "sidebar", "open", "save", "save-as", "find", "hybrid", "source", "theme",
+            ][..],
+            &["explorer", "query", "case", "prev", "next", "close"][..],
+        ] {
+            let mut edge = 0.;
+            for key in group {
+                let [x, _, w, _] = rect(key);
+                assert!(
+                    x >= edge - 0.01 && w >= 24. && x + w <= width + 0.01,
+                    "{key} at {width} x={x} w={w} previous={edge}"
+                );
+                edge = x + w;
+            }
+        }
+        assert!(rect("tab-item-1")[2] <= 240.);
+        press(&mut rt, Key::Escape, false);
+        rt.update(|_, tx| tx.focus("source", true));
+        rt.frame(0.);
+        press(&mut rt, Key::Tab, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some("theme")));
+        press(&mut rt, Key::Enter, false);
+        assert_eq!(rt.state.dark, Some(dark));
+        assert_eq!(ed(&rt).revision(), revision);
+    }
+}

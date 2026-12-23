@@ -1,13 +1,14 @@
-use super::{Action, App, InlineOp};
-use rune::{Curve, Cx, El, ScrollPos, TextStyle, Tx, col, row, text, text_input};
+use super::{Action, App, InlineOp, icons};
+use rune::{Curve, Cx, El, ScrollPos, TextStyle, Tx, col, icon, row, text, text_input};
 use runic_edit::{Mode, Theme};
 
 const SIDEBAR_WIDTH: f32 = 240.;
-const SMALL_LABEL: TextStyle = TextStyle::new(12., 500.);
 
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let dark = state.dark.unwrap_or_else(|| cx.system_dark());
     let t = Theme::new(dark);
+    cx.focus_ring(1.5, -1., t.accent);
+    cx.press_on_return();
     let root = col()
         .key("shell")
         .w_full()
@@ -23,88 +24,117 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     } else {
         Theme::HOVER_SECONDS
     });
+    let compact = cx.window_size().0 < 700.;
     let button =
         |key: &'static str, name: &'static str, active: bool, action: fn(&mut App, &mut Tx)| {
-            row()
+            let symbol = match key {
+                "sidebar" => Some(&icons::FILES),
+                "find" => Some(&icons::SEARCH),
+                "theme" => Some(&icons::APPEARANCE),
+                "prev" => Some(&icons::UP),
+                "next" => Some(&icons::DOWN),
+                "close" => Some(&icons::CLOSE),
+                _ => None,
+            };
+            let fg = if active { t.accent } else { t.ink };
+            let mut control = row()
                 .key(key)
                 .role("button")
+                .focusable(true)
                 .label(name)
                 .checked(active)
                 .preserve_focus_on_press(true)
+                .center_y()
+                .gap(6.)
                 .px(8.)
-                .py(6.)
+                .h(30.)
                 .radius(Theme::RADIUS)
-                .fill(if active {
-                    t.accent.alpha(0.12)
-                } else {
-                    t.paper
-                })
-                .hover_fill(t.accent.alpha(0.18))
+                .focus_ring(1.5, -1., t.accent)
+                .hover_fill(t.hover())
                 .hover_motion(motion, motion)
-                .child(text(name).font(Theme::LABEL).color(if active {
-                    t.accent
+                .on_press(action);
+            if active {
+                control = control.fill(t.selection);
+            }
+            if let Some(symbol) = symbol {
+                control = control.child(icon(symbol, 16.).color(fg));
+                if compact || !matches!(key, "sidebar" | "find" | "theme") {
+                    return control.help(if key == "theme" {
+                        format!("Appearance · Switch to {name}")
+                    } else {
+                        name.to_owned()
+                    });
+                }
+            }
+            let caption = match key {
+                "case" => "Aa",
+                "theme" => {
+                    if state.workspace.is_some() {
+                        "Workspace theme"
+                    } else {
+                        "Theme"
+                    }
+                }
+                _ => name,
+            };
+            if caption != name {
+                control = control.help(if key == "theme" {
+                    format!("Switch to {name} · Appearance settings")
                 } else {
-                    t.secondary
-                }))
-                .on_press(action)
+                    name.to_owned()
+                });
+            }
+            control.child(text(caption).font(Theme::LABEL).color(fg))
         };
-    let bar = || row().w_full().px(16.).py(9.).center_y().gap(2.);
-
+    let bar = || row().w_full().px(12.).py(8.).center_y().gap(4.);
     let active_doc = state.active_doc();
-    let doc_name = active_doc.map(|d| d.base_name());
-    let title = match (&state.workspace, doc_name, state.active_dirty()) {
-        (Some(ws), Some(name), true) => format!("{}  /  ●  {name}", ws.name()),
-        (Some(ws), Some(name), false) => format!("{}  /  {name}", ws.name()),
-        (Some(ws), None, _) => ws.name().to_owned(),
-        (None, Some(name), true) => format!("●  {name}"),
-        (None, Some(name), false) => name,
-        (None, None, _) => "Runic.md".to_owned(),
-    };
-
-    let search_open = active_doc.is_some_and(|d| d.editor.search().is_open());
-    let active_mode = active_doc.map_or(state.mode, |d| d.editor.mode());
-
     let mut header = bar()
         .key("header")
-        .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.12))
         .child(button(
             "sidebar",
             "Files",
             state.explorer.visible,
             App::toggle_sidebar,
         ))
-        .child(
-            text(title)
-                .px(6.)
-                .font(Theme::LABEL)
-                .color(t.accent)
-                .single_line()
-                .truncate_fade()
-                .min_w(0.)
-                .grow(1.),
-        )
-        .child(button("new", "New", false, |s, tx| {
-            s.new_tab(tx);
-        }))
-        .child(button("open", "Open", false, |s, tx| s.pick(false, tx)))
-        .child(button("save", "Save", false, App::save))
-        .child(button("save-as", "Save As", false, |s, tx| {
-            s.pick(true, tx)
-        }))
-        .child(button("find", "Find", search_open, App::search))
-        .child(button(
-            "hybrid",
-            "Live Preview",
-            active_mode == Mode::Hybrid,
-            |s, tx| s.set_mode(Mode::Hybrid, tx),
-        ))
-        .child(button(
-            "source",
-            "Markdown",
-            active_mode == Mode::Source,
-            |s, tx| s.set_mode(Mode::Source, tx),
-        ));
-    header = header.child(button(
+        .child(button("open", "Open", false, |s, tx| s.pick(false, tx)));
+    if active_doc.is_some() {
+        header = header
+            .child(button("save", "Save", false, App::save))
+            .child(button("save-as", "Save As", false, |s, tx| {
+                s.pick(true, tx)
+            }));
+    }
+    header = header.child(row().min_w(0.).grow(1.));
+    if let Some(open) = active_doc {
+        let mode = open.editor.mode();
+        header = header
+            .child(button(
+                "find",
+                "Find",
+                open.editor.search().is_open(),
+                App::search,
+            ))
+            .child(
+                row()
+                    .fill(t.wash)
+                    .radius(Theme::RADIUS)
+                    .px(2.)
+                    .py(2.)
+                    .child(button(
+                        "hybrid",
+                        "Live Preview",
+                        mode == Mode::Hybrid,
+                        |s, tx| s.set_mode(Mode::Hybrid, tx),
+                    ))
+                    .child(button(
+                        "source",
+                        "Markdown",
+                        mode == Mode::Source,
+                        |s, tx| s.set_mode(Mode::Source, tx),
+                    )),
+            );
+    }
+    let mut root = root.child(header.child(button(
         "theme",
         if dark { "Light" } else { "Dark" },
         false,
@@ -113,8 +143,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         } else {
             |s, _| s.set_dark(Some(true))
         },
-    ));
-    let mut root = root.child(header);
+    )));
 
     if let Some(action) = &state.pending {
         match action {
@@ -130,7 +159,14 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                     bar()
                         .key("pending-bar")
                         .fill(t.wash)
-                        .child(text(message).font(Theme::LABEL).color(t.ink).grow(1.))
+                        .child(
+                            text(message)
+                                .wrap_anywhere()
+                                .font(Theme::LABEL)
+                                .color(t.ink)
+                                .grow(1.)
+                                .min_w(0.),
+                        )
                         .child(button(
                             "save-close",
                             "Save",
@@ -213,7 +249,14 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                     bar()
                         .key("pending-bar")
                         .fill(t.wash)
-                        .child(text(message).font(Theme::LABEL).color(t.ink).grow(1.))
+                        .child(
+                            text(message)
+                                .wrap_anywhere()
+                                .font(Theme::LABEL)
+                                .color(t.ink)
+                                .grow(1.)
+                                .min_w(0.),
+                        )
                         .child(button("cancel", "Cancel", true, App::escape))
                         .child(button(
                             "discard",
@@ -228,8 +271,10 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         root = root.child(
             bar()
                 .key("error-bar")
+                .fill(t.wash)
                 .child(
                     text(error.clone())
+                        .wrap_anywhere()
                         .font(Theme::LABEL)
                         .color(t.code)
                         .grow(1.)
@@ -253,10 +298,16 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 draft.text.len()
             )
         };
-        let mut banner = bar()
-            .key("recovery-bar")
-            .fill(t.wash)
-            .child(text(msg).font(Theme::LABEL).color(t.ink).grow(1.).min_w(0.));
+        let mut banner = bar().key("recovery-bar").fill(t.wash).child(
+            text(msg.clone())
+                .max_lines(2)
+                .help_when_truncated(msg)
+                .wrap_anywhere()
+                .font(Theme::LABEL)
+                .color(t.ink)
+                .grow(1.)
+                .min_w(0.),
+        );
         if count > 1 {
             banner = banner.child(button("recover-all", "Recover All", true, App::recover_all));
         }
@@ -287,6 +338,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             };
             let mut banner = bar().key("external-bar").child(
                 text(message)
+                    .wrap_anywhere()
                     .font(Theme::LABEL)
                     .color(t.code)
                     .grow(1.)
@@ -304,6 +356,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             editor_pane = editor_pane.child(
                 bar()
                     .key("find-bar")
+                    .child(icon(&icons::SEARCH, 16.).color(t.secondary))
                     .child(open.editor.search_input(App::active_editor_mut, t))
                     .child(
                         text(format!("{count} / {total}"))
@@ -370,7 +423,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
         .scroll_edge_fade(16.)
         .scroll_margin(8.)
         .px(6.)
-        .pt(4.)
+        .py(5.)
         .gap(2.);
 
     for (open, (_, title)) in state.docs.iter().zip(titles) {
@@ -378,16 +431,13 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
         let is_active = state.active == Some(id);
         let is_dirty = open.dirty();
         let tab_fill = if is_active { t.paper } else { t.wash };
-        let tab_hover = if is_active {
-            t.paper
-        } else {
-            t.accent.alpha(0.10)
-        };
-        let border_bottom = if is_active { t.accent } else { t.wash };
+        let tab_hover = if is_active { t.paper } else { t.hover() };
 
         let mut select = row()
             .key(format!("tab-{}", id.0))
+            .min_w(0.)
             .role("tab")
+            .focusable(true)
             .label(title.clone())
             .checked(is_active)
             .preserve_focus_on_press(true)
@@ -399,21 +449,24 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
             .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
 
         if open.external {
-            select = select.child(text("!").font(SMALL_LABEL).color(t.code));
+            select = select.child(text("!").font(Theme::CAPTION).color(t.code));
         }
         if is_dirty {
-            select = select.child(text("●").font(SMALL_LABEL).color(t.accent));
+            select = select.child(text("●").font(Theme::CAPTION).color(t.accent));
         }
         select = select.child(
             text(title.clone())
                 .font(Theme::LABEL)
                 .color(if is_active { t.ink } else { t.secondary })
-                .single_line(),
+                .single_line()
+                .truncate_fade()
+                .min_w(0.),
         );
 
         let close_btn = row()
             .key(format!("tab-close-{}", id.0))
             .role("button")
+            .focusable(true)
             .label(format!("Close {title}"))
             .preserve_focus_on_press(true)
             .center_y()
@@ -422,9 +475,9 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
             .mr(4.)
             .radius(Theme::RADIUS)
             .fill(tab_fill)
-            .hover_fill(t.accent.alpha(0.18))
+            .hover_fill(t.hover())
             .hover_motion(motion, motion)
-            .child(text("×").font(Theme::LABEL).color(t.secondary))
+            .child(icon(&icons::CLOSE, 14.).color(t.secondary))
             .on_press(move |s: &mut App, tx: &mut Tx| s.request_close_tab(id, tx));
 
         let tab = row()
@@ -434,7 +487,8 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
             .fill(tab_fill)
             .hover_fill(tab_hover)
             .hover_motion(motion, motion)
-            .border_sides([0., 0., 2., 0.], border_bottom)
+            .radius(Theme::RADIUS)
+            .max_w(240.)
             .child(select)
             .child(close_btn);
 
@@ -444,7 +498,9 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
     let add_btn = row()
         .key("tab-new")
         .role("button")
+        .focusable(true)
         .label("New tab")
+        .help("New tab")
         .preserve_focus_on_press(true)
         .shrink_by(0.)
         .px(10.)
@@ -452,20 +508,21 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
         .mx(4.)
         .radius(Theme::RADIUS)
         .fill(t.wash)
-        .hover_fill(t.accent.alpha(0.16))
+        .hover_fill(t.hover())
         .hover_motion(motion, motion)
-        .child(text("+").font(Theme::LABEL).color(t.secondary))
+        .child(icon(&icons::PLUS, 16.).color(t.secondary))
         .on_press(|s: &mut App, tx: &mut Tx| {
             s.new_tab(tx);
         });
 
+    // A single child of a Rune scroll row stretches to the viewport.
+    // Absorb spare space after the tabs so each hit target hugs its title.
     row()
         .key("tab-bar")
         .w_full()
         .fill(t.wash)
-        .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.14))
         .center_y()
-        .child(strip)
+        .child(strip.child(row().grow(1.)))
         .child(add_btn)
 }
 
@@ -475,17 +532,14 @@ fn empty_state_view(state: &App, t: Theme, motion: Curve) -> El {
             row()
                 .key(key)
                 .role("button")
+                .focusable(true)
                 .label(name)
                 .preserve_focus_on_press(true)
                 .px(12.)
                 .py(7.)
                 .radius(Theme::RADIUS)
-                .fill(if primary {
-                    t.accent.alpha(0.14)
-                } else {
-                    t.wash
-                })
-                .hover_fill(t.accent.alpha(0.22))
+                .fill(if primary { t.selection } else { t.wash })
+                .hover_fill(t.hover())
                 .hover_motion(motion, motion)
                 .child(
                     text(name)
@@ -495,7 +549,8 @@ fn empty_state_view(state: &App, t: Theme, motion: Curve) -> El {
                 .on_press(action)
         };
 
-    let mut actions = row()
+    let mut actions = col()
+        .items_center()
         .gap(8.)
         .child(action_btn("empty-new", "New Document", true, |s, tx| {
             s.new_tab(tx);
@@ -519,18 +574,14 @@ fn empty_state_view(state: &App, t: Theme, motion: Curve) -> El {
         .h_full()
         .center()
         .gap(12.)
-        .child(
-            text("No open documents")
-                .font(Theme::LABEL)
-                .color(t.ink),
-        )
+        .child(text("Runic.md").font(Theme::TITLE).color(t.ink))
         .child(
             text(format!(
-                "Press {m}T for a new document, {m}O to open a file, or pick a note from the sidebar.",
+                "{m}T   New document     ·     {m}O   Open file",
                 m = crate::platform::PRIMARY_MOD_LABEL
             ))
-                .font(SMALL_LABEL)
-                .color(t.secondary),
+            .font(Theme::CAPTION)
+            .color(t.secondary),
         )
         .child(actions)
 }
@@ -540,15 +591,16 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         row()
             .key(key)
             .role("button")
+            .focusable(true)
             .label(name)
             .preserve_focus_on_press(true)
             .px(6.)
             .py(4.)
             .radius(Theme::RADIUS)
             .fill(t.wash)
-            .hover_fill(t.accent.alpha(0.16))
+            .hover_fill(t.hover())
             .hover_motion(motion, motion)
-            .child(text(name).font(SMALL_LABEL).color(t.secondary))
+            .child(text(name).font(Theme::CAPTION).color(t.secondary))
             .on_press(action)
     };
 
@@ -558,24 +610,18 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         .shrink_by(0.)
         .h_full()
         .fill(t.wash)
-        .border_sides([0., 1., 0., 0.], t.secondary.alpha(0.18));
+        .border_sides([0., 1., 0., 0.], t.divider());
 
     let Some(ws) = &state.workspace else {
         return panel
             .child(
-                row()
-                    .w_full()
-                    .px(12.)
-                    .py(10.)
-                    .center_y()
-                    .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.12))
-                    .child(
-                        text("Workspace")
-                            .font(Theme::LABEL)
-                            .color(t.ink)
-                            .grow(1.)
-                            .min_w(0.),
-                    ),
+                row().w_full().px(12.).py(10.).center_y().child(
+                    text("Workspace")
+                        .font(Theme::LABEL)
+                        .color(t.ink)
+                        .grow(1.)
+                        .min_w(0.),
+                ),
             )
             .child(
                 col()
@@ -584,21 +630,24 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                     .py(16.)
                     .gap(10.)
                     .child(
-                        text("No workspace open. Open a local folder to browse Markdown notes.")
-                            .font(SMALL_LABEL)
+                        text("Open a folder to browse your Markdown files.")
+                            .w_full()
+                            .wrap()
+                            .font(Theme::CAPTION)
                             .color(t.secondary),
                     )
                     .child(
                         row()
                             .key("ws-open-empty")
                             .role("button")
+                            .focusable(true)
                             .label("Open Workspace")
                             .preserve_focus_on_press(true)
                             .px(10.)
                             .py(6.)
                             .radius(Theme::RADIUS)
-                            .fill(t.accent.alpha(0.14))
-                            .hover_fill(t.accent.alpha(0.22))
+                            .fill(t.selection)
+                            .hover_fill(t.hover())
                             .hover_motion(motion, motion)
                             .child(text("Open Workspace").font(Theme::LABEL).color(t.accent))
                             .on_press(App::pick_workspace),
@@ -614,7 +663,6 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
             .py(8.)
             .center_y()
             .gap(2.)
-            .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.12))
             .child(
                 text(ws.name().to_owned())
                     .key("ws-name")
@@ -631,6 +679,21 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
             })),
     );
 
+    panel = panel.child(
+        row()
+            .w_full()
+            .center_y()
+            .px(10.)
+            .gap(4.)
+            .child(icon(&icons::SEARCH, 15.).color(t.secondary))
+            .child(tool_btn("ws-files", "Find file", |s, tx| {
+                s.navigate(crate::search::Kind::Files, tx)
+            }))
+            .child(tool_btn("ws-search", "Search text", |s, tx| {
+                s.navigate(crate::search::Kind::Content, tx)
+            })),
+    );
+
     // Primary file-management toolbar.
     panel = panel.child(
         row()
@@ -638,7 +701,6 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
             .px(8.)
             .py(6.)
             .gap(2.)
-            .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.10))
             .child(tool_btn("ws-new-file", "+ File", App::start_create_file))
             .child(tool_btn("ws-new-dir", "+ Folder", App::start_create_dir))
             .child(tool_btn("ws-refresh", "Refresh", App::refresh_files)),
@@ -652,7 +714,6 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                 .px(8.)
                 .py(4.)
                 .gap(2.)
-                .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.10))
                 .child(tool_btn("ws-rename", "Rename", App::start_rename_selected))
                 .child(tool_btn("ws-move", "Move", App::start_move_selected))
                 .child(tool_btn(
@@ -694,10 +755,9 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                 .px(8.)
                 .py(6.)
                 .gap(4.)
-                .border_sides([0., 0., 1., 0.], t.secondary.alpha(0.12))
                 .child(
                     text(prompt)
-                        .font(SMALL_LABEL)
+                        .font(Theme::CAPTION)
                         .color(t.secondary)
                         .single_line()
                         .truncate_fade(),
@@ -705,6 +765,8 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                 .child(
                     text_input(&state.explorer.input, Theme::LABEL)
                         .key("explorer-input")
+                        .focus_ring(1.5, -1., t.accent)
+                        .focus_ring_always()
                         .label("Workspace entry name")
                         .placeholder(placeholder, t.secondary)
                         .single_line()
@@ -757,7 +819,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                 )
                 .child(
                     text("Use + File or + Folder to begin.")
-                        .font(SMALL_LABEL)
+                        .font(Theme::CAPTION)
                         .color(t.secondary),
                 ),
         );
@@ -765,18 +827,20 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         for (idx, item) in rows.into_iter().enumerate() {
             let is_active = !item.is_dir && active_rel.as_ref() == Some(&item.rel);
             let is_selected = state.explorer.selected.as_ref() == Some(&item.rel);
-            let prefix = if item.is_dir {
-                if item.expanded { "▾ " } else { "▸ " }
+            let symbol = if !item.is_dir {
+                &icons::NOTE
+            } else if item.expanded {
+                &icons::DOWN
             } else {
-                "  "
+                &icons::RIGHT
             };
             let display = if item.unreadable {
-                format!("{prefix}{} (unreadable)", item.name)
+                format!("{} (unreadable)", item.name)
             } else {
-                format!("{prefix}{}", item.name)
+                item.name.clone()
             };
             let fill = if is_active {
-                t.accent.alpha(0.16)
+                t.selection
             } else if is_selected {
                 t.accent.alpha(0.08)
             } else {
@@ -800,11 +864,14 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                     .preserve_focus_on_press(true)
                     .w_full()
                     .pl(indent)
+                    .center_y()
+                    .gap(7.)
+                    .child(icon(symbol, 15.).color(fg))
                     .pr(8.)
                     .py(5.)
                     .radius(Theme::RADIUS)
                     .fill(fill)
-                    .hover_fill(t.accent.alpha(0.14))
+                    .hover_fill(t.hover())
                     .hover_motion(motion, motion)
                     .child(
                         text(display)
@@ -846,12 +913,13 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
         row()
             .key(key.to_owned())
             .role("button")
+            .focusable(true)
             .label(label.to_owned())
             .px(9.)
             .py(7.)
-            .radius(6.)
+            .radius(Theme::RADIUS)
             .fill(if on { t.selection } else { t.paper })
-            .hover_fill(t.accent.alpha(0.15))
+            .hover_fill(t.hover())
             .preserve_focus_on_press(true)
             .on_press(action)
             .child(text(label.to_owned()).font(Theme::LABEL).color(if on {
@@ -868,6 +936,8 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
         .child(
             text_input(&p.input, TextStyle::new(16., 500.))
                 .key("workspace-query")
+                .focus_ring(1.5, -1., t.accent)
+                .focus_ring_always()
                 .max_len(257)
                 .label(title)
                 .placeholder(
@@ -883,7 +953,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
                 .grow(1.)
                 .px(12.)
                 .py(9.)
-                .radius(6.)
+                .radius(Theme::RADIUS)
                 .fill(t.wash)
                 .color(t.ink)
                 .caret(t.caret, t.selection)
@@ -951,7 +1021,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
         rune::Span::new(r.start, r.end)
             .color(t.accent)
             .weight(750.)
-            .bg(t.accent.alpha(0.14), 0.)
+            .bg(t.selection, 0.)
     };
     for (i, hit) in hits.iter().enumerate().skip(start).take(n) {
         let selected = i == p.selected;
@@ -968,7 +1038,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
         if !files {
             name = name.child(
                 text(format!("L{}", hit.line))
-                    .font(SMALL_LABEL)
+                    .font(Theme::CAPTION)
                     .color(t.secondary),
             )
         }
@@ -979,9 +1049,9 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
             .gap(3.)
             .px(10.)
             .py(8.)
-            .radius(5.)
+            .radius(Theme::RADIUS)
             .fill(if selected { t.selection } else { t.paper })
-            .hover_fill(t.accent.alpha(0.10))
+            .hover_fill(t.hover())
             .preserve_focus_on_press(true)
             .on_press(move |s: &mut App, tx: &mut Tx| s.open_result(i, tx))
             .child(name);
@@ -1006,7 +1076,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
         .px(16.)
         .py(12.)
         .fill(t.wash)
-        .radius(8.)
+        .radius(Theme::RADIUS)
         .gap(10.);
     if let Some(hit) = hits.get(p.selected) {
         preview = preview
@@ -1056,7 +1126,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
                     text(status)
                         .grow(1.)
                         .min_w(0.)
-                        .font(SMALL_LABEL)
+                        .font(Theme::CAPTION)
                         .color(t.secondary),
                 )
                 .child(
@@ -1065,7 +1135,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
                     } else {
                         "↑ ↓   Enter"
                     })
-                    .font(SMALL_LABEL)
+                    .font(Theme::CAPTION)
                     .color(t.secondary),
                 ),
         )
