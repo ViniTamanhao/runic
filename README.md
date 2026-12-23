@@ -1,24 +1,28 @@
 # Runic.md
 
-Runic.md is an experimental native Linux Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
+Runic.md is an experimental native Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
-**v0.2.3 · early-alpha release candidate.** Tested on Fedora 45 Workstation, x86_64 GNU/Linux, Wayland. Other distributions, X11 and other architectures are unverified. Licensed under [MIT](LICENSE).
+**v0.2.5 · early alpha.** Linux x86_64 on Wayland is the reference desktop. Apple Silicon macOS 13+ awaits physical testing. Windows coverage is limited to the editor engine. See [platform support](docs/platforms.md). Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
 
 ## Install and launch
 
-Use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. The native test used the local Fedora libraries. See [measurements](docs/performance.md).
+For **Apple Silicon macOS**, verify the archive with `shasum -a 256 -c runic-0.2.5-macos-aarch64.tar.gz.sha256`. Follow the [bundle installation and signing notes](docs/distribution.md). The app is ad-hoc signed and lacks notarization.
+
+For **Linux x86_64**, use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. Use the Ubuntu CI build for distribution. Local Nix builds depend on the Nix store.
 
 From the directory containing the downloaded or locally built archive and checksum, run
 
 ```sh
-sha256sum -c runic-0.2.3-linux-x86_64.tar.gz.sha256
-tar -xzf runic-0.2.3-linux-x86_64.tar.gz
-install -Dm755 runic-0.2.3-linux-x86_64/runic "$HOME/.local/bin/runic"
-"$HOME/.local/bin/runic" runic-0.2.3-linux-x86_64/example.md
+sha256sum -c runic-0.2.5-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.2.5-linux-x86_64.tar.gz
+install -Dm755 runic-0.2.5-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.2.5-linux-x86_64/example.md
 ```
+
+The following shortcuts and storage paths use Linux conventions. On macOS use ⌘ for primary commands, keep Ctrl for tab cycling and see [macOS storage locations](docs/platforms.md#native-application-directories).
 
 Launch `runic` to restore your last workspace or standalone session, `runic notes.md` for standalone single-file editing, or `runic path/to/folder` to open a local workspace directory. Multiple Markdown documents stay open in a compact horizontal tab bar (`Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle tabs), each keeping independent undo history, selection, scroll position, Find state, and crash recovery. The dot beside a tab marks unsaved edits; closing a dirty tab offers **Save**, **Discard**, or **Cancel**, and workspace transitions or Quit protect every dirty tab.
 
@@ -57,7 +61,7 @@ version = 1
 restore = false
 ```
 
-Linux inotify updates the explorer and search. **F5** retries a refresh. An exclamation mark flags a changed or missing file. For a clean tab, **Reload** reads the file again and resets undo. For unsaved work, use **Save As** with a new name. Keep backups and check [restoration limits](docs/workspace.md#session-restoration) before relying on a large session.
+Linux inotify or macOS FSEvents updates the explorer and search. **F5** retries a refresh. An exclamation mark flags a changed or missing file. For a clean tab, **Reload** reads the file again and resets undo. For unsaved work, use **Save As** with a new name. Keep backups and check [restoration limits](docs/workspace.md#session-restoration) before relying on a large session.
 
 ## Interrupted writing
 
@@ -96,18 +100,14 @@ Scroll with the wheel. Find uses literal, non-overlapping matches across source 
 
 - Existing line endings, spaces, BOM and Unicode survive unchanged. New lines use LF. Invalid UTF-8, NUL bytes and nonregular files including symlinks are rejected.
 - Save checks on-disk contents and identity at save time. Use Save As with a **new name** for conflicts, deleted files, hard links, read-only files and unsupported metadata. Check any reported recovery path before retrying. No autosave over originals.
-- Use local filesystems with Linux atomic rename exchange, no-replace and directory sync. Open descriptors held by other writers can continue writing an old inode. Avoid concurrent editing. See [storage decisions](docs/architecture.md).
+- Use local filesystems with [atomic exchange, exclusive rename and directory sync](docs/platforms.md). Open descriptors held by other writers can continue writing an old inode. Avoid concurrent editing. See [storage decisions](docs/architecture.md).
 - Large documents (~1 MiB) and dense results can still exceed a 60 Hz frame budget. Native clipboard, IME, assistive technology and portal interaction need manual coverage. See [Rune findings](docs/rune.md) and [manual checks](docs/manual-testing.md).
 
 ## Embed the editor
 
 Use [runic-edit](crates/runic-edit) for Rune applications or
 [runic-markdown](crates/runic-markdown) for pure source transformations.
-The [external integration guide](docs/external-integration.md) pins the `v0.1.4`
-private Git tag with the required Rune patches and a two-document host. Run
-`just external` to try it, `just integration` to test it and
-`just docs` for Rustdoc. Both APIs are experimental and conclude the v0.1.x
-pre-alpha engine phase; registry publication remains disabled.
+The [external integration guide](docs/external-integration.md) covers private Git installation and a two-document host. The current Rune pin needs no Cargo patches. Run `just external` to try it, `just integration` to test it and `just docs` for Rustdoc. Both APIs are experimental and registry publication remains disabled.
 
 ## Develop
 
@@ -131,6 +131,7 @@ The shell provides Rust, Python 3.14, Just, Git, pkg-config and curl. On Linux i
 | Task | Command |
 | --- | --- |
 | Build the workspace or open a file | `just build` or `just run notes.md` |
+| Launch an isolated test workspace | `just sandbox` |
 | Launch the standalone embedding host | `just example` |
 | Format the workspace and external example | `just fmt` |
 | Check pins, formatting, lint, build, tests and headless replay | `just check` |

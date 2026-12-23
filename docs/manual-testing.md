@@ -1,11 +1,12 @@
 # Desktop smoke test
 
-This is a human checklist. Physical-input items below were not verified by human hands for v0.1.4 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
+This is a human checklist. Physical-input checks remain open for v0.2.5 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
 In a fresh [development shell](../README.md#develop), run `just build` and prepare two instances with the same private state root:
 
 ```sh
 export XDG_STATE_HOME="$(mktemp -d)"
+export XDG_CONFIG_HOME="$XDG_STATE_HOME/config"
 printf '# Draft\r\n**café** 東京 مرحبا 👩🏽‍💻\r\n' > "$XDG_STATE_HOME/note.md"
 target/debug/runic "$XDG_STATE_HOME/note.md" &
 first=$!
@@ -42,27 +43,27 @@ After `just build`, run `python scripts/navigation.py`. Inspect the finder, cont
 
 Automated local evidence for this revision includes light and dark headless trees and captures, a scripted Wayland finder → content search → second occurrence → replacement and explicit save, and the separate native save, SIGKILL recovery and portal-failure replays. Physical keyboard and IME checks remain manual.
 
-## Native macOS Apple Silicon checklist (v0.2.4)
+## Native macOS Apple Silicon checklist (v0.2.5)
 
-Automated macOS CI (`macos-15`, arm64) validates compilation, unit/Runtime tests, headless CPU-first rendering (`RUNE_CPU_FIRST=only`), external integration, and `Runic.app` bundle structure/codesign/lipo. The physical desktop items below require human verification on an Apple Silicon Mac (macOS 13.0+):
+Automated macOS CI (`macos-15`, arm64) validates compilation, unit/Runtime tests, headless CPU-first rendering (`RUNE_CPU_FIRST=only`), external integration, and `Runic.app` bundle structure/codesign/lipo. Physical sign-off is pending. On an Apple Silicon Mac running macOS 13 or later, record the commit, archive digest, OS version, hardware and results for each check. Use a disposable account with XDG overrides unset to test default storage.
 
 ```sh
-# From a verified runic-0.2.4-macos-aarch64.tar.gz extraction:
-shasum -a 256 -c runic-0.2.4-macos-aarch64.tar.gz.sha256
-tar -xzf runic-0.2.4-macos-aarch64.tar.gz
+# In the directory containing the archive and checksum
+shasum -a 256 -c runic-0.2.5-macos-aarch64.tar.gz.sha256
+tar -xzf runic-0.2.5-macos-aarch64.tar.gz
 # Open Runic.app via Finder (right-click -> Open, or System Settings -> Privacy & Security -> Open Anyway)
 ```
 
-- [ ] **Bundle launch & Retina HiDPI**: Launch `Runic.app` on a Retina display. Verify crisp typography, window resize/minimize/zoom, system light/dark appearance switching, and standard macOS Application/Edit/Window menu bar (`macos-standard-menus`).
+- [ ] **Bundle launch & Retina HiDPI**: Check Gatekeeper on first launch and verify Metal rendering on a Retina display. Verify crisp typography, window resize/minimize/zoom, system light/dark appearance switching, and standard macOS Application/Edit/Window menu bar (`macos-standard-menus`).
 - [ ] **Finder & Dock integration**: Right-click a `.md` file in Finder → Open With → Runic.md, and drag a folder onto the Dock icon. Verify `.on_open_files` opens the file or workspace cleanly.
 - [ ] **macOS keyboard conventions**: Verify `⌘N`/`⌘T`, `⌘O`, `⌘⇧O`, `⌘S`, `⌘⇧S`, `⌘W`, `⌘⇧W`, `⌘Q`, `⌘F`, `⌘P`, `⌘⇧F`, `⌘B`, `⌘I`, `⌘K`, ``⌘` ``, `⌘1`–`⌘6`, `⌘⇧X`, `⌘Z`/`⌘⇧Z`, `⌘C`/`⌘V`/`⌘X` execute once (no double execution with standard menus). Confirm `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles tabs while `⌘+Tab` stays with macOS app switching. Verify empty-state hint shows `⌘T` and `⌘O`.
 - [ ] **Native dialogs (`NSOpenPanel` / `NSSavePanel`)**: Test Open File, Open Folder, Save As, and cancel paths.
-- [ ] **macOS filesystem safety (`APFS`)**: Test saving over an externally modified file (conflict warning + retained displaced temp file), saving a read-only file, symlink refusal, hard-link refusal, and extended attribute (`xattr -w com.example.test 1 note.md`) / extended ACL (`chmod +a ...`) refusal.
+- [ ] **macOS filesystem safety (`APFS`)**: Test saving over an externally modified file (conflict warning, preserve external bytes and inspect any reported displaced file), saving a read-only file, symlink refusal, hard-link refusal, and extended attribute (`xattr -w com.example.test 1 note.md`) / extended ACL (`chmod +a ...`) refusal.
 - [ ] **FSEvents watcher**: While a workspace is open, create/edit/rename/delete `.md` files from Terminal. Verify explorer updates, search cache invalidation, external-change banner, explicit reload on clean tabs, and dirty-tab preservation.
 - [ ] **Native storage & crash recovery**: Confirm config writes to `~/Library/Application Support/Runic/config/config.toml` and state/sessions/recovery write to `~/Library/Application Support/Runic/state/`. Terminate with `kill -9` while dirty and verify crash recovery restores the draft without altering the original file.
 - [ ] **Trackpad, clipboard & IME**: Verify smooth trackpad scrolling, mouse selection over concealed syntax, clipboard copy/paste with another macOS app (including CRLF), and Japanese/accented IME composition.
 
-## Sessions and filesystem changes in 0.2.3
+## Linux sessions and filesystem changes
 
 Use an isolated XDG_CONFIG_HOME as well as XDG_STATE_HOME. After a debug build, run these separately to avoid competing for focus.
 

@@ -29,7 +29,7 @@
           };
 
           lib = pkgs.lib;
-          isLinux = pkgs.stdenv.isLinux;
+          isLinux = pkgs.stdenv.hostPlatform.isLinux;
 
           rust = pkgs.rust-bin.fromRustupToolchainFile
             ./rust-toolchain.toml;
@@ -72,9 +72,7 @@
             shellHook = lib.optionalString isLinux ''
               export LD_LIBRARY_PATH="${lib.makeLibraryPath linuxLibs}:/run/opengl-driver/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             '';
-          } // { };
-        } // lib.optionalAttrs isLinux {
-          # Additional shells can be introduced here later.
+          };
         });
     };
 }

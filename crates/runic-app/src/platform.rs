@@ -51,7 +51,7 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
-/// Private machine-local application state directory (contains `state.toml`, `sessions/`, `recovery/`).
+/// Private machine-local application state directory (contains `state.json`, `sessions/`, `recovery/`).
 /// On Linux: `$XDG_STATE_HOME/runic` or `~/.local/state/runic`.
 /// On macOS: `$XDG_STATE_HOME/runic` if explicitly set (for isolated tests), otherwise
 /// `~/Library/Application Support/Runic/state`.

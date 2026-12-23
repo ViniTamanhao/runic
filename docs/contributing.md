@@ -10,11 +10,11 @@ Follow the [setup](../README.md#develop) and read [architecture](architecture.md
 
 Justify new dependencies against existing primitives, cost and maintenance. Keep shared versions at the workspace root, commit Cargo.lock and use locked builds. Propose toolchain or Rune upgrades explicitly and review them separately using the [upgrade procedure](rune.md). Preserve a minimal reproduction for upstream limitations. Document the affected revision, impact and any deferred work.
 
-For file changes test failures against isolated temporary files. Run the [native replay and visual checks](rune.md#reproduce-the-checks-on-linux) when a desktop is available. Build with `just package` and verify the checksum and extracted executable outside the checkout. Packaging includes Cargo.lock and discovers dependency notices at crate roots. Review completeness and project licensing before redistribution. Do not publish, push, tag or merge without authorization.
+For file changes test failures against isolated temporary files. Run the [native replay and visual checks](rune.md#reproduce-the-checks-on-linux) when a desktop is available. Run `just package` and `just verify-package`, then launch a separate extraction outside the checkout. Use [native CI artifacts](distribution.md) for distribution. Packaging includes Cargo.lock and discovers dependency notices at crate roots. Review completeness and project licensing before redistribution. Do not publish, push, tag or merge without authorization.
 
 ## Development environment and pins
 
-Use the development shell for all commands in these guides. Run `just` to list recipes from the [justfile](../justfile). For a shorter feedback loop run `just test` or `just lint`. Before opening a PR, run `just check`, `just integration` and `just docs` separately.
+Use the development shell for all commands in these guides. Run `just --list` to list recipes from the [justfile](../justfile). For a shorter feedback loop run `just test` or `just lint`. Before opening a PR, run `just check`, `just integration` and `just docs` separately.
 
 - [flake.lock](../flake.lock) pins nixpkgs and rust-overlay to exact revisions and content hashes. The overlay reads [rust-toolchain.toml](../rust-toolchain.toml) for Rust 1.99.1, rustfmt and Clippy. Review and commit intentional pin changes separately. Re-enter the shell or run `direnv reload` after changing pins.
 - Cargo resolves Rust dependencies separately. Keep the workspace and `examples/external` lockfiles committed. Use `just pins` to verify both against the Rune revision and submodule. Follow the [Rune upgrade procedure](rune.md) for coordinated changes.

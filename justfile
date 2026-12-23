@@ -7,8 +7,9 @@ build:
 run *args:
     cargo run --locked -p runic-app -- {{args}}
 
-sandbox:
-    python scripts/sandbox.py
+[positional-arguments]
+sandbox *args:
+    python scripts/sandbox.py "$@"
 
 example *args:
     cargo run --locked -p runic-edit --example embed -- {{args}}
@@ -23,6 +24,15 @@ format-check:
 
 lint:
     cargo clippy --workspace --all-targets --locked -- -D warnings
+
+lint-engine:
+    cargo clippy --locked --all-targets -p runic-markdown -p runic-edit -- -D warnings
+
+check-target:
+    cargo check --locked --workspace --all-targets
+
+test-release:
+    cargo test --release --locked --workspace
 
 test:
     cargo test --workspace --locked

@@ -2,6 +2,8 @@
 
 Runic.md supports local-directory workspaces, a keyboard-accessible file explorer sidebar, and typed, versioned TOML configuration while keeping single-file standalone editing and the embeddable `runic-edit` engine independent.
 
+Paths below use Linux XDG defaults. See [platforms](platforms.md) for macOS Application Support directories and filesystem guarantees.
+
 ## Engine and application boundaries
 
 The dependency direction remains strictly `runic-app → runic-edit → runic-markdown`:
@@ -41,7 +43,7 @@ Every create, rename, move, and delete operation is validated against the canoni
 2. **No silent overwrites**:
    - File creation uses exclusive creation (`O_CREAT | O_EXCL` via `OpenOptions::create_new(true)`).
    - Directory creation uses `fs::create_dir` (fails on collision).
-   - Rename and move use Linux `renameat_with(..., RenameFlags::NOREPLACE)` so collisions fail cleanly instead of replacing an existing entry.
+   - Rename and move use exclusive rename on both platforms so collisions fail cleanly instead of replacing an existing entry.
    - Moving a directory into itself or any descendant is rejected.
 3. **Markdown extension enforcement**: New files without an extension default to `.md`. Files with unsupported extensions are rejected on create and rename.
 4. **Explicit destructive confirmation**: Deleting a file or directory always requires explicit user confirmation before touching disk.
@@ -88,7 +90,7 @@ Only named files reopen, including files outside the folder opened in that sessi
 
 ## Filesystem events
 
-A nonblocking inotify descriptor covers the scanned directories and open file parents. A 150 ms wake drains a bounded batch, coalescing changes over at least 120 ms. Content events check affected buffers. Structural changes and queue overflow rebuild the tree and watches and check all open files. The current search is cancelled, its disk cache cleared and the query scheduled again. Open buffers continue to take precedence. No idle directory traversal runs.
+Linux inotify or macOS FSEvents covers the scanned directories and open file parents. A 150 ms wake drains a bounded batch, coalescing changes over at least 120 ms. Content events check affected buffers. Structural changes and queue overflow rebuild the tree and watches and check all open files. The current search is cancelled, its disk cache cleared and the query scheduled again. Open buffers continue to take precedence. No idle directory traversal runs.
 
 An external move leaves the old tab at its original path. Runic never guesses the destination. Reload is explicit, resets history and revalidates positions. Failed reload preserves the editor. Unsaved changes block reload and ordinary save retains the baseline comparison. Use F5 after watch exhaustion, inaccessible subtrees or restoring a missing root. Kernel notifications can miss remote or memory-mapped writes and changes during initial enumeration. This is a local-filesystem feature and supplies no cross-process edit lock.
 
@@ -98,7 +100,7 @@ An external move leaves the old tab at its original path. Runic never guesses th
 
 **Ctrl+Shift+F** finds literal, non-overlapping occurrences in path and source order. Search uses the same Unicode folding and original byte boundaries as local Find. **Alt+C** or **Match case** toggles exact matching. Type a single line of up to 256 UTF-8 bytes. An empty text query waits for input. ↑ and ↓ move through the bounded list. Enter opens the selected file or selects the occurrence. Esc restores the previous focus. Without a workspace the shortcut explains how to open one.
 
-Each query discovers files again, regardless of explorer expansion or refresh. The worker validates names, skips hidden paths, symlinks and unsupported extensions, and opens descriptors with Linux `openat2` and `RESOLVE_NO_SYMLINKS` (Linux 5.6+ with that syscall permitted). An inaccessible root yields a skipped entry. A file must still be discoverable in the workspace. Open tabs override disk text even when clean. Untitled, externally removed and outside-workspace notes are excluded. New disk text becomes searchable in a closed file on the next query. Filesystem events also invalidate an open query.
+Each query discovers files again, regardless of explorer expansion or refresh. The worker validates names, skips hidden paths, symlinks and unsupported extensions, and opens descriptors with macOS `O_NOFOLLOW_ANY` or Linux `openat2` and `RESOLVE_NO_SYMLINKS` (Linux 5.6+ with that syscall permitted). An inaccessible root yields a skipped entry. A file must still be discoverable in the workspace. Open tabs override disk text even when clean. Untitled, externally removed and outside-workspace notes are excluded. New disk text becomes searchable in a closed file on the next query. Filesystem events also invalidate an open query.
 
 | Resource | Behavior |
 | --- | --- |
@@ -154,5 +156,5 @@ restore = true # false skips automatic restoration
 
 ## Known limitations and deferred functionality
 
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.3.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.3.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.5.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.5.
