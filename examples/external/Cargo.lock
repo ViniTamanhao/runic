@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "external-editor"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "rune",
  "runic-edit",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "runic-edit"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "rune",
  "runic-markdown",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "runic-markdown"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "pulldown-cmark",
 ]

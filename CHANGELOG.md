@@ -1,8 +1,13 @@
 # Changelog
 
-## 0.2.4 · Cross-Platform Foundations & Technical Hardening · early-alpha, unpublished
+## 0.2.5 · Development and release cleanup · early-alpha, unpublished
 
 - Moved development to a locked Nix shell with optional direnv activation and shared Just recipes for local and CI checks.
+- Verify both desktop archives in CI and check the Linux loader for Nix store dependencies.
+- Document NixOS Wayland replay results, pending physical Apple Silicon checks and the verified private Git consumer.
+
+## 0.2.4 · Cross-Platform Foundations & Technical Hardening · early-alpha
+
 - Upgraded Rune from `ab451bd` to `e53d2ef2f` (bidirectional line cursor fix, IME display mapping fix, empty `[patch.crates-io]` list, workspace lockfile reduced from 408 to 84 packages).
 - Extracted narrow OS boundary (`crates/runic-app/src/platform.rs`) and implemented native macOS support alongside Linux: `F_FULLFSYNC` durability, `O_NOFOLLOW_ANY` symlink-free opens, `renameatx_np` (`RENAME_EXCL` / `RENAME_SWAP`) atomic saves, extended attribute / resource fork / `acl_get_fd_np` ACL safety, native CoreServices `FSEvents` watcher (zero new crates), `~/Library/Application Support/Runic/` storage directories, platform-aware `⌘`/`Ctrl` shortcuts and labels, `macos-standard-menus`, and Finder/Dock `.on_open_files` integration.
 - Replaced Linux-only CI with cross-platform GitHub Actions (`ubuntu-24.04` desktop, `macos-15` Apple Silicon desktop + `.app` packaging, `windows-2025` engine validation, and scheduled/dispatch `macos-15-intel` / `ubuntu-24.04-arm` + release profiling).
