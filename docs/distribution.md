@@ -1,20 +1,24 @@
-# Distribution review for v0.2.4
+# Distribution review for v0.2.5
 
 Build locally with `just package` and verify in an isolated extraction directory with `just verify-package`.
 
+Build distributable archives with the manual desktop CI workflow on Ubuntu and macOS using host toolchains. Only manual runs upload archives. Both desktop jobs package and verify on pull requests. Keep session data, drafts and local PR notes out of the archive.
+
 ## Linux (`x86_64-unknown-linux-gnu`)
 
-Produces `target/dist/runic-0.2.4-linux-x86_64.tar.gz` and `.sha256`. Unpack to a fresh directory outside the checkout, verify `sha256sum -c`, and run `python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. Release binaries omit Rune `devtools` flags; debug builds produce headless evidence.
+The Nix development shell produces a local test build with a Nix store loader and library paths. Do not redistribute that archive as a portable Linux build. The Ubuntu job checks the system loader and rejects Nix store linkage. The resulting binary still requires compatible glibc and desktop libraries.
+
+Produces `target/dist/runic-0.2.5-linux-x86_64.tar.gz` and `.sha256`. Unpack to a fresh directory outside the checkout, verify `sha256sum -c`, and run `python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. Release binaries omit Rune `devtools` flags; debug builds produce headless evidence.
 
 ## macOS Apple Silicon (`aarch64-apple-darwin`, macOS 13.0+)
 
-Produces `target/dist/runic-0.2.4-macos-aarch64.tar.gz` and `.sha256` containing a native `Runic.app` bundle:
+Produces `target/dist/runic-0.2.5-macos-aarch64.tar.gz` and `.sha256` containing a native `Runic.app` bundle:
 - `Runic.app/Contents/MacOS/runic` (arm64 executable)
 - `Runic.app/Contents/Info.plist` (`CFBundleIdentifier: md.runic.Runic`, `LSMinimumSystemVersion: 13.0`, `NSHighResolutionCapable: true`, Markdown `.md`/`.markdown`/`.mdown` document types)
 - `Runic.app/Contents/Resources/` (`LICENSE`, `README.md`, `CHANGELOG.md`, `Cargo.lock`, `docs/`, `licenses/` including `dependencies.json`, Rune notices, and font licenses)
 
 ### Signing, Gatekeeper, Installation & Uninstallation (macOS)
-- v0.2.4 bundles are **ad-hoc signed** (`codesign --force --deep --sign - Runic.app`), not Developer ID signed or Apple notarized.
+- v0.2.5 bundles are **ad-hoc signed** (`codesign --force --deep --sign - Runic.app`), not Developer ID signed or Apple notarized.
 - **Installation**: Extract the archive and drag `Runic.app` to `/Applications` (or `~/Applications`).
 - **Gatekeeper**: Downloaded unsigned/ad-hoc-signed archives will trigger macOS Gatekeeper on first launch. Do **not** globally disable Gatekeeper (`spctl --master-disable`). Instead, use macOS System Settings → Privacy & Security → **Open Anyway** (or right-click → Open) for the verified archive after checking its SHA-256 digest.
 - **Data locations**: Global config lives in `~/Library/Application Support/Runic/config/config.toml`; machine state, sessions, and crash recovery drafts live in `~/Library/Application Support/Runic/state/`.
@@ -22,11 +26,7 @@ Produces `target/dist/runic-0.2.4-macos-aarch64.tar.gz` and `.sha256` containing
 
 ## Release Tag Gate
 
-The editor dependency pins `runic-markdown = "=0.2.4"` and `examples/external` uses matching local paths. External Git installation examples in [external-integration.md](external-integration.md) remain pinned to the last published tag until `v0.2.4` is tagged and validated outside the checkout.
-
-## Historical Linux v0.2.3 notes
-
-Archive excludes session files, recovery data, and local PR drafts.
+The workspace and independent fixture use 0.2.5. The [private Git example](external-integration.md) stays on the verified v0.2.4 tag at `3d999982d75391225c5464b336198cd32617cf40`. Update it only after authorized tagging and an independent build and replay of the new tag outside this checkout.
 
 ## Historical registry review for v0.1.4
 
@@ -51,12 +51,15 @@ Runic is licensed under [MIT](../LICENSE). Retain its copyright and permission n
 
 ## Local archive audit
 
-The Linux x86_64 Cargo metadata inventory covers 274 non-workspace packages, including build tools and possible unused code. It cannot establish which code reached the executable. Cargo.lock also contains other platforms. See licenses/dependencies.json in the archive for versions, sources, declared expressions and notice paths. The packager checks that each dependency has a declaration and notice coverage. File presence alone cannot verify attribution completeness.
+The Linux x86_64 Cargo metadata inventory covers 58 non-workspace packages, including build tools and possible unused code. It cannot establish which code reached the executable. Cargo.lock also contains other platforms. See licenses/dependencies.json in the archive for versions, sources, declared expressions and notice paths. The packager checks that each dependency has a declaration and notice coverage. File presence alone cannot verify attribution completeness.
 
-- Pinned Rune and its internal crates use the upstream MIT license. Include the full framework THIRD_PARTY_NOTICES.md as well, including the cursor attributions. It describes optional assets outside this build too. Keep vendored patch notices independently.
-- pulldown-cmark declares MIT. unicase, serde, serde_json and crc32fast offer MIT or Apache-2.0. rustix also offers an LLVM exception option. Check conjunctions independently, especially dpi (Apache-2.0 AND MIT) and unicode-ident (Unicode plus MIT or Apache). Other declarations include BSD, ISC, Unicode, Zlib, CC0 and Unlicense alternatives.
+- Pinned Rune and its internal crates use the upstream MIT license. Include the full framework THIRD_PARTY_NOTICES.md as well, including the cursor attributions. It describes optional assets outside this build too.
+- pulldown-cmark declares MIT. unicase, serde, serde_json and crc32fast offer MIT or Apache-2.0. rustix also offers an LLVM exception option. Check conjunctions independently, especially unicode-ident (Unicode plus MIT or Apache).
 - Rune's native default_fonts.rs embeds three Inter faces. Keep Inter and IBM Plex Mono [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/) notices from Rune's assets. Plex is included conservatively for the web font set. No new Runic fonts or icons were added.
-- Four registry archives lack root notice files. The supplemental copies under docs/notices come from the exact commits in each crate's .cargo_vcs_info.json. Review them again on any version change.
+
+## Historical supplemental notices
+
+The following four crates are absent from both current lockfiles. The supplemental copies under docs/notices come from the exact commits in each crate's .cargo_vcs_info.json. Review them again on any version change.
   - [accesskit 0.25.2](https://raw.githubusercontent.com/AccessKit/accesskit/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-MIT)
   - [profiling 1.0.18](https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT)
   - [spirv 0.4.0+sdk-1.4.341.0](https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE)
