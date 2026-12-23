@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 runic-edit = { path = "../../crates/runic-edit" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
 
 [profile.dev]
 debug = 0

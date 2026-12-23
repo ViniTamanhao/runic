@@ -1,5 +1,11 @@
 # Rune integration and evidence
 
+## 0.3.0 upgrade
+
+From e53d2ef2f to [6e57ad774e94b3409cd24ba138678b43e7e9ff5a](https://github.com/anomalyco/rune/commit/6e57ad774e94b3409cd24ba138678b43e7e9ff5a), the fetched dev tip. The 2,439 intervening commits include incremental placement (#11845), corrected parent indices in Runtime element trees (#11833), single-line truncation fixes (#11202) and undo delta work (#11518). The workspace lock moves from 84 to 93 packages and the independent host from 76 to 79, with no new registry packages. Rune split the runtime, rendering and font stack into smaller crates. Both roots still have empty patch lists. Keep the existing host feature sets.
+
+Use [El::conceal](../references/rune/crates/rune-el/src/el/text/spans.rs), [post-layout reads](../references/rune/crates/rune-el/src/el/tx/rects.rs), [focus rings](../references/rune/crates/rune-el/src/el/focus/ring.rs) and [static icons](../references/rune/crates/rune-text-types/src/icon/mod.rs). The [runtime caret request](../references/rune/crates/rune-runtime/src/runtime/selection/caret.rs) is hidden and unavailable through the public Tx used here. Retain the highlight-based follow path. No new animation or backdrop features are needed. See [performance](performance.md) for end-to-end results.
+
 ## 0.2.4 upgrade
 
 Move from `ab451bd21766c6e706ce33dbe2a74636c4eac031` to [e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef](https://github.com/anomalyco/rune/commit/e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef).
@@ -20,15 +26,15 @@ Pinned [dev commit ab451bd21766c6e706ce33dbe2a74636c4eac031](https://github.com/
 Initialize [references/rune](../references/rune) before making UI changes. Key verified files at `ab451bd`:
 
 - [DisplayMap](../references/rune/crates/rune-edit/src/display_map/mod.rs) and [offsets](../references/rune/crates/rune-edit/src/display_map/offsets.rs): bidirectional model-to-display byte mapping for concealed ranges and IME preedit.
-- [El::conceal](../references/rune/crates/rune/src/el/text/spans.rs): per-frame zero-width concealment on `text_input`; caret motion and hit-testing step across concealed ranges, accessibility exposes visible text, and copy/cut/find/undo operate on full `TextEdit::text`.
+- [El::conceal](../references/rune/crates/rune-el/src/el/text/spans.rs): per-frame zero-width concealment on `text_input`; caret motion and hit-testing step across concealed ranges, accessibility exposes visible text, and copy/cut/find/undo operate on full `TextEdit::text`.
 - [TextEdit::undo_group](../references/rune/crates/rune-edit/src/history/edit.rs): groups multi-step replacements and selection updates into one logical undo step.
 - [TextEdit::replace_text](../references/rune/crates/rune-edit/src/document.rs) and [replace_text_recorded](../references/rune/crates/rune-edit/src/amend.rs): explicit history reset vs recorded replacement semantics.
-- [El::on_input_key](../references/rune/crates/rune/src/el/input.rs), [Tx::key_repeat](../references/rune/crates/rune/src/el/tx/keys.rs) and [CaretFollowCheck](../references/rune/crates/rune/src/runtime/selection/caret.rs): routes editor shortcuts strictly when the editor is focused, lets Runic suppress OS key repeats on formatting toggles, and automatically requests `caret_follow` when the handler mutates text or caret.
-- [Tx::read_highlights_after_layout_erased](../references/rune/crates/rune/src/el/tx/rects.rs) and `TextHighlight::caret`: post-layout highlight/caret geometry reads for offscreen search navigation and mode-switch caret following.
+- [El::on_input_key](../references/rune/crates/rune-el/src/el/input.rs), [Tx::key_repeat](../references/rune/crates/rune-el/src/el/tx/keys.rs) and [CaretFollowCheck](../references/rune/crates/rune-runtime/src/runtime/selection/caret.rs): routes editor shortcuts strictly when the editor is focused, lets Runic suppress OS key repeats on formatting toggles, and automatically requests `caret_follow` when the handler mutates text or caret.
+- [Tx::read_highlights_after_layout_erased](../references/rune/crates/rune-el/src/el/tx/rects.rs) and `TextHighlight::caret`: post-layout highlight/caret geometry reads for offscreen search navigation and mode-switch caret following.
 
 ## Integration contract
 
-Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef`). `just pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
+Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `6e57ad774e`). `just pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
 
 ## Contextual concealment at ab451bd (v0.1.2 resolution)
 
@@ -48,7 +54,7 @@ No upstream Rune fork or revision bump was required.
 
 - **Paste CRLF sanitization**: Rune's default `TextEdit::paste` normalizes CRLF to LF; `runic-edit` retains its `on_input_paste` hook using `TextEdit::insert` for plain text containing `\r`.
 - **IME commit sanitization**: Rune's `commit_composed` sanitizes committed IME text.
-- **Explicit `caret_follow`**: Rune's internal `request_caret_follow` remains `pub(crate)`; Runic's `TextHighlight::caret` + `read_highlights_after_layout_erased` works cleanly with a 1-frame post-layout scroll adjustment.
+- **Explicit `caret_follow`**: Rune's `request_caret_follow` remains internal; Runic's `TextHighlight::caret` + `read_highlights_after_layout_erased` works cleanly with a 1-frame post-layout scroll adjustment.
 - **Native scripted replay timing**: On Wayland, `scripts/native.py`'s `portal-failure` step still occasionally misses the `"dismiss"` button with the original 0.2.2 timings, while `save` and `recover` (real SIGKILL + draft recovery) pass reliably. `runic-app`'s Runtime test `dialog_failure_cancel_and_stale_save_protection` covers the portal failure path deterministically. In 0.2.3 one attempt missed Dismiss and another missed Discard. The final replay passed with more time between both portal requests and quit actions.
 - **Large document mount**: The historical hybrid mount included 52,164 concealed ranges. The 0.2.3 bare-field reproduction also shows substantial first layout cost without concealment (see [performance](performance.md)).
 
