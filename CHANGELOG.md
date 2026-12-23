@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 · Visual identity and design foundations · unpublished
+
+- Updated Rune to `6e57ad774e` in both hosts. Retained the editor API and empty patch lists.
+- Introduced warm light and near-black dark surfaces, orange syntax and caret accents, and a centered 17-point writing face with 28-point leading.
+- Grouped the view controls, moved document identity to the tabs, added keyboard focus rings and placed workspace navigation in the sidebar. Compact controls retain accessible names.
+- Documented the [0.3.x milestones](docs/roadmap.md) and Git integration without SSH setup.
+
 ## 0.2.5 · Development and release cleanup · early-alpha, unpublished
 
 - Moved development to a locked Nix shell with optional direnv activation and shared Just recipes for local and CI checks.

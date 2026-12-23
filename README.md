@@ -2,24 +2,26 @@
 
 Runic.md is an experimental native Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
-**v0.2.5 · early alpha.** Linux x86_64 on Wayland is the reference desktop. Apple Silicon macOS 13+ awaits physical testing. Windows coverage is limited to the editor engine. See [platform support](docs/platforms.md). Licensed under [MIT](LICENSE).
+**v0.3.0 · early alpha.** Linux x86_64 on Wayland is the reference desktop. Apple Silicon macOS 13+ awaits physical testing. Windows coverage is limited to the editor engine. See [platform support](docs/platforms.md). Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
 
+Use **Files** to show or hide the sidebar. **Find file** and **Search text** work across the folder. **Find** in the toolbar searches the current tab. Use **+** beside the tabs to start a document. The split-circle **Theme** button at the right switches between warm paper and near-black. It updates workspace preferences when a folder is open and global preferences otherwise. See the [design guide](docs/design.md) and [roadmap](docs/roadmap.md).
+
 ## Install and launch
 
-For **Apple Silicon macOS**, verify the archive with `shasum -a 256 -c runic-0.2.5-macos-aarch64.tar.gz.sha256`. Follow the [bundle installation and signing notes](docs/distribution.md). The app is ad-hoc signed and lacks notarization.
+For **Apple Silicon macOS**, verify the archive with `shasum -a 256 -c runic-0.3.0-macos-aarch64.tar.gz.sha256`. Follow the [bundle installation and signing notes](docs/distribution.md). The app is ad-hoc signed and lacks notarization.
 
 For **Linux x86_64**, use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. Use the Ubuntu CI build for distribution. Local Nix builds depend on the Nix store.
 
 From the directory containing the downloaded or locally built archive and checksum, run
 
 ```sh
-sha256sum -c runic-0.2.5-linux-x86_64.tar.gz.sha256
-tar -xzf runic-0.2.5-linux-x86_64.tar.gz
-install -Dm755 runic-0.2.5-linux-x86_64/runic "$HOME/.local/bin/runic"
-"$HOME/.local/bin/runic" runic-0.2.5-linux-x86_64/example.md
+sha256sum -c runic-0.3.0-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.3.0-linux-x86_64.tar.gz
+install -Dm755 runic-0.3.0-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.3.0-linux-x86_64/example.md
 ```
 
 The following shortcuts and storage paths use Linux conventions. On macOS use ⌘ for primary commands, keep Ctrl for tab cycling and see [macOS storage locations](docs/platforms.md#native-application-directories).
@@ -107,7 +109,7 @@ Scroll with the wheel. Find uses literal, non-overlapping matches across source 
 
 Use [runic-edit](crates/runic-edit) for Rune applications or
 [runic-markdown](crates/runic-markdown) for pure source transformations.
-The [external integration guide](docs/external-integration.md) covers private Git installation and a two-document host. The current Rune pin needs no Cargo patches. Run `just external` to try it, `just integration` to test it and `just docs` for Rustdoc. Both APIs are experimental and registry publication remains disabled.
+The [external integration guide](docs/external-integration.md) covers Git dependencies and a two-document host. The current Rune pin needs no Cargo patches. Run `just external` to try it, `just integration` to test it and `just docs` for Rustdoc. Both APIs are experimental and registry publication remains disabled.
 
 ## Develop
 

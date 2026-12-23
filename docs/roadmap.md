@@ -17,7 +17,15 @@
 | v0.2.4 | Cross-platform foundations & technical hardening | Upgraded Rune (`e53d2ef2f`, empty patch list), narrow `runic-app` OS boundary with native macOS support (`F_FULLFSYNC`, `renameatx_np`, `O_NOFOLLOW_ANY`, ACL/xattr safety, CoreServices FSEvents, `~/Library/Application Support/Runic`, `⌘` shortcuts, `macos-standard-menus`, `.on_open_files`), cross-platform CI (Linux, macOS Apple Silicon, Windows engine), native `Runic.app` packaging, partial-success explorer reconciliation, and ~30× dense-search / 7.5× warm workspace-search speedups. |
 | v0.2.5 | Release cleanup | Pinned Nix development environment, shared Just workflows, native CI packaging and updated platform validation guidance. |
 
-Close v0.2.x after branch CI, restart and recovery checks, safe conflict handling, independent engine validation and archive verification. Review manual desktop gaps and large-document costs before v0.3.0. Search remains transient. Visual identity work belongs to the next phase.
+## Visual identity series
+
+| Milestone | Scope | Acceptance |
+| --- | --- | --- |
+| v0.3.0 | Visual identity and design foundations | Inspect both palettes, responsive chrome, focus and editing baselines on the new Rune pin. |
+| v0.3.1 | Theme architecture and customization | Define extension points and validate custom contrast and defaults across hosts. |
+| v0.3.2 | Animations, transparency and blur | Validate Rune springs, interruption, reduced motion, opaque fallbacks and idle cost. |
+| v0.3.3 | Native settings interface | Expose global and workspace preferences with clear precedence and safe persistence. |
+| v0.3.4 | Visual stabilization, accessibility and performance | Audit keyboard traversal, screen readers, scaling and input latency across desktops. |
 
 ## Planned phases
 

@@ -10,6 +10,10 @@ The local dependency direction is `runic-app → runic-edit → runic-markdown`.
 
 Each `Editor` maintains one private `ParseCache`. Each render or formatting call compares its cached source key byte for byte with Rune's committed text. On mismatch it drops old vectors before a full reparse. Matching bytes imply the same Markdown structure even with a different history; spans, line fills, concealed ranges and highlights are recomputed from current focus, selection, theme, mode and search state in $O(N)$ time.
 
+## Visual boundaries
+
+`runic-edit::Theme` supplies semantic colors, type scales, spacing and shared geometry to the writing field and Find. Hosts can override it per editor. Only the app chooses system appearance or persisted overrides, resolves compact toolbar layouts and supplies static Rune icons. Buttons preserve pointer focus and use Rune keyboard traversal. Search and confirmation surfaces reuse these tokens without sharing navigation state. No appearance data enters the parser or revision counter.
+
 ## External hosts
 
 The independent [consumer](../examples/external) owns a workspace, lockfile and
@@ -43,7 +47,7 @@ We use `pulldown-cmark` 0.13.6 with default features disabled and task lists ena
 In `Mode::Hybrid` (**Live Preview**), `runic-edit` computes structural spans, line fills and contextual concealment ranges (`El::conceal`) in one linear pass (with $O(1)$ per-owner marker indexing):
 - Inactive `Strong`, `Emphasis`, `InlineCode`, ATX/Setext `Heading` markers (including separating space or underline newline), non-empty `Link` brackets/suffixes, `BlockQuote` `> ` prefixes and non-empty closed `FencedCode` fence lines are passed to Rune's `El::conceal` so they occupy zero visual advance.
 - List bullets/ordinals, task checkboxes and thematic breaks remain visible (quieted when inactive, accented when active) so structure stays legible.
-- Any construct touched by the focused caret (`start..=end`), overlapped by a non-empty selection (`lo < end && hi > start`), or whose concealable marker is overlapped by an active search match reveals its full syntax in teal accent.
+- Any construct touched by the focused caret (`start..=end`), overlapped by a non-empty selection (`lo < end && hi > start`), or whose concealable marker is overlapped by an active search match reveals its full syntax in warm orange.
 - `Editor::display_map()`, `source_to_visual()` and `visual_to_source()` expose Rune's `DisplayMap` for source-to-visual coordinate translation.
 - Presentation changes never mutate committed source bytes, undo history, dirty state or crash recovery timers. Mode switches request post-layout caret following via `TextHighlight::caret` and `Tx::read_highlights_after_layout_erased`.
 

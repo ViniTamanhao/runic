@@ -1,3 +1,21 @@
+# v0.3.0 editing measurements
+
+Linux x86_64, Ryzen 5 5500, pinned Nix shell, Rust 1.99.1. Run `just profile` on main at `716d81d`, the Rune-only commit `6755d14` and candidate `7df7c10`. These are medians of three optimized Runtime samples in milliseconds. The fixture inserts one character at the UTF-8 midpoint and averages three subsequent Left presses. Each event includes a frame. These CPU measurements exclude native presentation. Desktop load was uncontrolled.
+
+| Bytes | Operation | 0.2.5 | Rune upgrade alone | 0.3.0 |
+| ---: | --- | ---: | ---: | ---: |
+| 10,870 | Mount | 21.78 | 16.61 | 16.03 |
+| | Edit | 1.44 | 1.28 | 1.27 |
+| | Left | 0.46 | 0.63 | 0.65 |
+| 104,352 | Mount | 133.51 | 75.48 | 74.97 |
+| | Edit | 4.62 | 6.94 | 6.06 |
+| | Left | 3.03 | 5.74 | 5.16 |
+| 1,050,042 | Mount | 1,383.20 | 748.56 | 741.85 |
+| | Edit | 43.11 | 57.50 | 58.73 |
+| | Left | 32.16 | 53.30 | 54.67 |
+
+The large fixture mounted 46% faster. Midpoint editing took 36% longer and navigation took 70% longer. The regression already appears with the old UI and new Rune. This comparison cannot identify the responsible upstream change. Retain the pin for the first-layout improvement and verified editing behavior. Investigate large-field event layout and paint before the 0.3.4 stabilization milestone. See `profile_workloads` and `profile_rune_layout` in [the app tests](../crates/runic-app/src/tests.rs).
+
 # v0.2.4 performance investigation
 
 Fedora 45 x86_64, Ryzen 7 5700U, Rust 1.99.1. Reproduce the v0.2.4 measurements with `just profile` (`scripts/profile.py`: 3 repeated samples, isolated state/config, release build).
