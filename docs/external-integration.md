@@ -1,5 +1,6 @@
 # Runic Edit in another Rune app
-For the 0.2.4 checkout use the [fixture manifest](../examples/external/Cargo.toml) with Rune e53d2ef2f and no patches. The private tag example below retains its matching older Rune graph. Change that example only after an authorized tag has passed a fresh external build and replay.
+
+The [fixture manifest](../examples/external/Cargo.toml) uses local 0.2.5 libraries. The private Git example uses the existing v0.2.4 tag at `3d99998`, which predates the Nix development changes. Both use Rune `e53d2ef2f` without patches.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
@@ -21,7 +22,7 @@ chooser are only needed by hosts requesting dialogs.
 Create a directory with the following Cargo.toml and paste the
 [minimal host](editor-api.md#minimal-host) into src/main.rs. The private
 repository requires SSH access. Use your authorized Git identity or SSH agent.
-The pin below targets the finalized `v0.1.4` release tag; Cargo records the
+The pin below targets the existing `v0.2.4` tag. Cargo records the
 exact commit in `Cargo.lock`, or you can pin that full `rev` directly. Keep
 the exact same Runic tag or revision for both libraries.
 
@@ -31,24 +32,17 @@ resolver = "3"
 
 [package]
 name = "external-editor"
-version = "0.1.4"
+version = "0.2.4"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
 
 [dependencies]
-runic-edit = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.1.4" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031", default-features = false, features = ["embedded-fonts", "wayland-csd-title"] }
+runic-edit = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.2.4" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
 
 [profile.dev]
 debug = 0
-
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "ab451bd21766c6e706ce33dbe2a74636c4eac031" }
 ```
 
 ```sh
@@ -65,20 +59,17 @@ Markdown-only program use just the following dependency, with no Rune patches.
 
 ```toml
 [dependencies]
-runic-markdown = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.1.4" }
+runic-markdown = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.2.4" }
 ```
 
 Cargo reads the libraries' workspace metadata from their checkout. It resolves
-dependencies using the consumer's lock and only applies patches from the
-consumer workspace root. Put the five entries there even for a nested app.
+dependencies using the consumer's lock. Remove legacy Rune patches from the consumer workspace root.
 Keep Rune's URL and full rev identical across direct and transitive uses.
 Different sources can produce incompatible Rune types. Check for one Rune
 with `cargo tree -i rune` and inspect unified features with
-`cargo tree -e features -i rune`. The engine requests no optional Rune features.
-This host enables fallback fonts and a titled Wayland frame. A host supplying
-fonts and its own window decorations can omit those features (the Adwaita
-patch can then be unused). Add `x11` for X11. Avoid enabling Rune defaults
-unless you need that wider feature set.
+`cargo tree -e features -i rune`. The engine selects `text-edit` and `text-full`.
+The fixture enables desktop hosting, fonts, rendering backends and snapshot tooling.
+Add `x11` for X11. Keep host features in the application manifest.
 
 ## Wire the host
 

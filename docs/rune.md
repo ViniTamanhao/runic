@@ -59,6 +59,7 @@ Run these commands in the [development shell](../README.md#develop) with isolate
 ```sh
 just check
 export XDG_STATE_HOME="$(mktemp -d)"
+export XDG_CONFIG_HOME="$XDG_STATE_HOME/config"
 target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme light --tree target/light.json --snap docs/images/runic-light.png
 target/debug/runic scripts/carriage.md --size 860x780 --scale 1 --settle --theme dark --script scripts/find.json --at 0.75 --tree target/dark.json --snap docs/images/runic-dark.png
 python scripts/native.py
@@ -66,13 +67,12 @@ python scripts/native.py
 
 Headless validation (`just check`) runs workspace tests across `runic-markdown`, `runic-edit` (including `tests/engine.rs` multi-instance isolation, concealment, repeated toggle, key-repeat and mouse-selection tests) and `runic-app`, plus `scripts/smoke.py` covering `edit.json`, concealed `find.json` and the standalone `embed` example. Native Wayland scripted validation (`scripts/native.py`) passed all three flows (`save`, `recover` after real SIGKILL, and `portal-failure` dismissal/cancel/discard).
 
-## 0.1.4 host feature selection
+## Host feature selection
 
 The library disables Rune defaults. The app explicitly preserves its original
 feature list. The in-tree example gets fonts and PNG support as dev features.
 The independent Wayland host selects embedded fonts and titled frames, which
-also enable frame support. A fonts-only build compiled but left the optional
-Adwaita patch unused. Keep all five patches to match upstream's pin checker.
+also enable frame support. The current Rune revision requires no patches.
 Only the app requests native dialogs. Workspace-wide Cargo feature unification
 can mask missing features, so CI also runs `just integration` separately.
 Both lockfiles pass the upstream pin check. See the [manifest](external-integration.md)
