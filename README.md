@@ -7,7 +7,7 @@ Runic.md is an experimental native Markdown workspace and editor. Open an ordina
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
 
-Use **Files** to show or hide the sidebar. **Find file** and **Search text** work across the folder. **Find** in the toolbar searches the current tab. Use **+** beside the tabs to start a document. The split-circle **Theme** button at the right switches between warm paper and near-black. It updates workspace preferences when a folder is open and global preferences otherwise. See the [design guide](docs/design.md) and [roadmap](docs/roadmap.md).
+Use the sidebar icon to show or hide **Files**. The folder icon opens the **File** menu for Open, Save and Save As. **Find file** and **Search text** work across the folder. **Find** in the toolbar searches the current tab. Use **+** beside the tabs to start a document. The split-circle **Theme** button at the right switches between warm paper and near-black. It updates workspace preferences when a folder is open and global preferences otherwise. See the [design guide](docs/design.md) and [roadmap](docs/roadmap.md).
 
 ## Install and launch
 
@@ -34,7 +34,7 @@ Workspaces are ordinary local directories with a restrained, keyboard-accessible
 
 - Open, switch, or close workspaces (`Ctrl+Shift+O`, `Ctrl+Shift+W`) while keeping standalone single-file editing intact.
 - Browse nested directories deterministically (directories before files; `.runic`, hidden entries, symlinks, and non-Markdown files are hidden).
-- Create Markdown files and folders, rename (`F2`), move, refresh (`F5`), and delete (with explicit confirmation) safely without silent overwrites or symlink escapes.
+- Create Markdown files and folders beside **Files**. Right-click an entry to rename (`F2`), move or delete it with confirmation. The workspace name opens the same actions for the selection, along with Switch, Close and Refresh (`F5`).
 - Configure appearance, editing mode, and sidebar visibility with versioned TOML (`version = 1`):
   - Global: `$XDG_CONFIG_HOME/runic/config.toml` (default `~/.config/runic/config.toml`)
   - Workspace: `<workspace>/.runic/config.toml` (portable preferences only)

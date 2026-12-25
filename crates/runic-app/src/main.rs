@@ -96,6 +96,7 @@ struct App {
     next_doc_id: u64,
     mode: Mode,
     dark: Option<bool>,
+    menu: Option<view::Menu>,
     pending: Option<Action>,
     close_after_save: Option<DocId>,
     error: Option<String>,
@@ -120,6 +121,7 @@ impl Default for App {
             next_doc_id: 2,
             mode: Mode::Hybrid,
             dark: None,
+            menu: None,
             pending: None,
             close_after_save: None,
             error: None,
@@ -860,6 +862,7 @@ impl App {
     }
 
     fn request(&mut self, action: Action, tx: &mut Tx) {
+        self.menu = None;
         self.nav.close();
         self.recovery.dismiss_offers();
         self.explorer.inline = None;
@@ -1432,6 +1435,9 @@ impl App {
     }
 
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.menu.is_some() {
+            return false;
+        }
         let active_composing = self
             .active_doc()
             .is_some_and(|d| d.editor.is_composing() || d.editor.search().is_composing());

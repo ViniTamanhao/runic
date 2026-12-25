@@ -14,7 +14,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(t.paper)
-        .on_mount(|s: &mut App, tx| s.focus_active(tx))
+        .on_mount(|s: &mut App, tx: &mut Tx| s.focus_active(tx))
         .on_key_preview(App::key);
     if let Some(panel) = &state.nav.panel {
         return root.child(navigation_view(panel, t, cx.window_size()));
@@ -24,11 +24,18 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     } else {
         Theme::HOVER_SECONDS
     });
-    let compact = cx.window_size().0 < 700.;
+    let width = cx.window_size().0;
+    let workspace = state.workspace.as_ref().filter(|_| state.explorer.visible);
+    // Reserve space for a full tab and its close button before adding mode labels.
+    let narrow = workspace.is_some() && width < 700.;
+    let compact = width < if workspace.is_some() { 860. } else { 700. };
     let button =
         |key: &'static str, name: &'static str, active: bool, action: fn(&mut App, &mut Tx)| {
             let symbol = match key {
                 "sidebar" => Some(&icons::FILES),
+                "file-menu" => Some(&icons::FOLDER),
+                "hybrid" => Some(&icons::PREVIEW),
+                "source" => Some(&icons::SOURCE),
                 "find" => Some(&icons::SEARCH),
                 "theme" => Some(&icons::APPEARANCE),
                 "prev" => Some(&icons::UP),
@@ -58,68 +65,106 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             }
             if let Some(symbol) = symbol {
                 control = control.child(icon(symbol, 16.).color(fg));
-                if compact || !matches!(key, "sidebar" | "find" | "theme") {
-                    return control.help(if key == "theme" {
-                        format!("Appearance · Switch to {name}")
-                    } else {
-                        name.to_owned()
-                    });
+                let help = match key {
+                    "theme" => format!("Switch to {name} theme"),
+                    "sidebar" => format!(
+                        "Toggle sidebar · {}Shift+B",
+                        crate::platform::PRIMARY_MOD_LABEL
+                    ),
+                    "find" => format!("Find in document · {}F", crate::platform::PRIMARY_MOD_LABEL),
+                    _ => name.to_owned(),
+                };
+                control = control.help(help);
+                if compact || !matches!(key, "hybrid" | "source") {
+                    return control;
                 }
             }
-            let caption = match key {
-                "case" => "Aa",
-                "theme" => {
-                    if state.workspace.is_some() {
-                        "Workspace theme"
-                    } else {
-                        "Theme"
-                    }
-                }
-                _ => name,
+            let caption = if key == "case" {
+                control = control.help(name);
+                "Aa"
+            } else {
+                name
             };
-            if caption != name {
-                control = control.help(if key == "theme" {
-                    format!("Switch to {name} · Appearance settings")
-                } else {
-                    name.to_owned()
-                });
-            }
             control.child(text(caption).font(Theme::LABEL).color(fg))
         };
     let bar = || row().w_full().px(12.).py(8.).center_y().gap(4.);
     let active_doc = state.active_doc();
-    let mut header = bar()
+    let mut header = row()
         .key("header")
+        .instant_changes()
+        .w_full()
+        .h(46.)
+        .px(8.)
+        .gap(2.)
+        .center_y()
+        .fill(t.wash)
         .child(button(
             "sidebar",
             "Files",
             state.explorer.visible,
             App::toggle_sidebar,
-        ))
-        .child(button("open", "Open", false, |s, tx| s.pick(false, tx)));
-    if active_doc.is_some() {
-        header = header
-            .child(button("save", "Save", false, App::save))
-            .child(button("save-as", "Save As", false, |s, tx| {
-                s.pick(true, tx)
-            }));
+        ));
+    if let Some(ws) = workspace {
+        header = header.child(
+            row()
+                .key("workspace-menu")
+                .role("button")
+                .label(ws.name().to_owned())
+                .has_popup(rune::HasPopup::Menu)
+                .expanded(matches!(state.menu, Some(Menu::Workspace)))
+                .help(format!("{} · Workspace actions", ws.name()))
+                .focusable(true)
+                .preserve_focus_on_press(true)
+                .hover_fill(t.hover())
+                .radius(Theme::RADIUS)
+                .w(if narrow { 112. } else { SIDEBAR_WIDTH - 80. })
+                .min_w(0.)
+                .px(6.)
+                .h(28.)
+                .center_y()
+                .gap(6.)
+                .child(
+                    text(ws.name().to_owned())
+                        .key("ws-name")
+                        .font(TextStyle::new(14., 600.))
+                        .color(t.ink)
+                        .single_line()
+                        .truncate_fade()
+                        .min_w(0.),
+                )
+                .child(icon(&icons::DOWN, 13.).color(t.secondary))
+                .on_press(|s: &mut App, tx: &mut Tx| Menu::Workspace.open(s, tx)),
+        );
     }
-    header = header.child(row().min_w(0.).grow(1.));
+    header = header.child(
+        button("file-menu", "File", false, |s, tx| Menu::File.open(s, tx))
+            .has_popup(rune::HasPopup::Menu)
+            .expanded(matches!(state.menu, Some(Menu::File))),
+    );
     if let Some(open) = active_doc {
         let mode = open.editor.mode();
         header = header
+            .child(tab_bar_view(state, t, motion, narrow))
             .child(button(
                 "find",
                 "Find",
                 open.editor.search().is_open(),
-                App::search,
+                |s, tx| {
+                    if s.active_doc().is_some_and(|d| d.editor.search().is_open()) {
+                        tx.instant();
+                        s.active_editor_mut().close_search(tx);
+                    } else {
+                        s.search(tx);
+                    }
+                },
             ))
             .child(
                 row()
-                    .fill(t.wash)
-                    .radius(Theme::RADIUS)
+                    .gap(1.)
                     .px(2.)
                     .py(2.)
+                    .radius(Theme::RADIUS)
+                    .fill(t.paper)
                     .child(button(
                         "hybrid",
                         "Live Preview",
@@ -133,6 +178,8 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                         |s, tx| s.set_mode(Mode::Source, tx),
                     )),
             );
+    } else {
+        header = header.child(row().grow(1.));
     }
     let mut root = root.child(header.child(button(
         "theme",
@@ -325,10 +372,6 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .min_h(0.);
 
-    if !state.docs.is_empty() {
-        editor_pane = editor_pane.child(tab_bar_view(state, t, motion));
-    }
-
     if let Some(open) = active_doc {
         if open.external && state.error.is_none() {
             let message = if open.dirty() {
@@ -403,14 +446,25 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         editor_pane = editor_pane.child(empty_state_view(state, t, motion));
     }
 
-    let mut body = row().key("body").w_full().grow(1.).min_h(0.);
+    // Keep banners clickable on the first frame, before a moving page can intercept them.
+    let mut body = row()
+        .instant_changes()
+        .key("body")
+        .w_full()
+        .grow(1.)
+        .min_h(0.);
     if state.explorer.visible {
         body = body.child(sidebar_view(state, t, motion));
     }
-    root.child(body.child(editor_pane))
+    root = root.child(body.child(editor_pane));
+    if let Some(menu) = &state.menu {
+        root = root.child(menu.render(state, t));
+    }
+    root
 }
 
-fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
+fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
+    let tab_limit = if narrow { 180. } else { 240. };
     let titles = state.tab_titles();
     let mut strip = row()
         .key("tab-strip")
@@ -435,6 +489,8 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
 
         let mut select = row()
             .key(format!("tab-{}", id.0))
+            // Rune sizes children of the horizontal scroller by intrinsic width. Reserve the close target.
+            .max_w(tab_limit - 28.)
             .min_w(0.)
             .role("tab")
             .focusable(true)
@@ -456,6 +512,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
         }
         select = select.child(
             text(title.clone())
+                .help_when_truncated(title.clone())
                 .font(Theme::LABEL)
                 .color(if is_active { t.ink } else { t.secondary })
                 .single_line()
@@ -474,7 +531,6 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
             .py(2.)
             .mr(4.)
             .radius(Theme::RADIUS)
-            .fill(tab_fill)
             .hover_fill(t.hover())
             .hover_motion(motion, motion)
             .child(icon(&icons::CLOSE, 14.).color(t.secondary))
@@ -488,7 +544,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
             .hover_fill(tab_hover)
             .hover_motion(motion, motion)
             .radius(Theme::RADIUS)
-            .max_w(240.)
+            .max_w(tab_limit)
             .child(select)
             .child(close_btn);
 
@@ -519,7 +575,8 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
     // Absorb spare space after the tabs so each hit target hugs its title.
     row()
         .key("tab-bar")
-        .w_full()
+        .grow(1.)
+        .min_w(0.)
         .fill(t.wash)
         .center_y()
         .child(strip.child(row().grow(1.)))
@@ -527,62 +584,68 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve) -> El {
 }
 
 fn empty_state_view(state: &App, t: Theme, motion: Curve) -> El {
-    let action_btn =
-        |key: &'static str, name: &'static str, primary: bool, action: fn(&mut App, &mut Tx)| {
-            row()
-                .key(key)
-                .role("button")
-                .focusable(true)
-                .label(name)
-                .preserve_focus_on_press(true)
-                .px(12.)
-                .py(7.)
-                .radius(Theme::RADIUS)
-                .fill(if primary { t.selection } else { t.wash })
-                .hover_fill(t.hover())
-                .hover_motion(motion, motion)
-                .child(
-                    text(name)
-                        .font(Theme::LABEL)
-                        .color(if primary { t.accent } else { t.ink }),
-                )
-                .on_press(action)
-        };
-
+    let action = |key: &'static str,
+                  label: &'static str,
+                  glyph: &'static rune::Icon,
+                  shortcut: &str,
+                  run: fn(&mut App, &mut Tx)| {
+        row()
+            .key(key)
+            .role("button")
+            .focusable(true)
+            .label(label)
+            .w_full()
+            .h(38.)
+            .px(12.)
+            .center_y()
+            .gap(10.)
+            .radius(Theme::RADIUS)
+            .hover_fill(t.hover())
+            .hover_motion(motion, motion)
+            .child(icon(glyph, 16.).color(t.accent))
+            .child(text(label).font(Theme::LABEL).color(t.ink).grow(1.))
+            .child(
+                text(format!("{}{shortcut}", crate::platform::PRIMARY_MOD_LABEL))
+                    .font(Theme::CAPTION)
+                    .color(t.secondary),
+            )
+            .on_press(run)
+    };
     let mut actions = col()
-        .items_center()
-        .gap(8.)
-        .child(action_btn("empty-new", "New Document", true, |s, tx| {
-            s.new_tab(tx);
-        }))
-        .child(action_btn("empty-open", "Open File", false, |s, tx| {
-            s.pick(false, tx)
-        }));
+        .w(268.)
+        .child(action(
+            "empty-new",
+            "New document",
+            &icons::PLUS,
+            "T",
+            |s, tx| {
+                s.new_tab(tx);
+            },
+        ))
+        .child(action(
+            "empty-open",
+            "Open file…",
+            &icons::NOTE,
+            "O",
+            |s, tx| s.pick(false, tx),
+        ));
     if state.workspace.is_none() {
-        actions = actions.child(action_btn(
+        actions = actions.child(action(
             "empty-workspace",
-            "Open Workspace",
-            false,
+            "Open workspace…",
+            &icons::FOLDER,
+            "Shift+O",
             App::pick_workspace,
         ));
     }
-
     col()
         .key("empty-state")
         .grow(1.)
         .w_full()
         .h_full()
         .center()
-        .gap(12.)
+        .gap(16.)
         .child(text("Runic.md").font(Theme::TITLE).color(t.ink))
-        .child(
-            text(format!(
-                "{m}T   New document     ·     {m}O   Open file",
-                m = crate::platform::PRIMARY_MOD_LABEL
-            ))
-            .font(Theme::CAPTION)
-            .color(t.secondary),
-        )
         .child(actions)
 }
 
@@ -655,75 +718,94 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
             );
     };
 
-    // Workspace header with name, switch and close.
-    panel = panel.child(
+    let small_button = |key: &'static str,
+                        label: &'static str,
+                        glyph: &'static rune::Icon,
+                        action: fn(&mut App, &mut Tx)| {
         row()
-            .w_full()
-            .px(10.)
-            .py(8.)
-            .center_y()
-            .gap(2.)
-            .child(
-                text(ws.name().to_owned())
-                    .key("ws-name")
-                    .font(Theme::LABEL)
-                    .color(t.ink)
-                    .single_line()
-                    .truncate_fade()
-                    .min_w(0.)
-                    .grow(1.),
-            )
-            .child(tool_btn("ws-open", "Switch", App::pick_workspace))
-            .child(tool_btn("ws-close", "Close", |s, tx| {
-                s.request(Action::CloseWorkspace, tx)
-            })),
-    );
+            .key(key)
+            .role("button")
+            .focusable(true)
+            .label(label)
+            .help(label)
+            .preserve_focus_on_press(true)
+            .w(28.)
+            .h(28.)
+            .center()
+            .radius(Theme::RADIUS)
+            .hover_fill(t.hover())
+            .hover_motion(motion, motion)
+            .child(icon(glyph, 16.).color(t.secondary))
+            .on_press(action)
+    };
+    for (key, label, glyph, hint, kind) in [
+        (
+            "ws-files",
+            "Find file",
+            &icons::NOTE,
+            "P",
+            crate::search::Kind::Files,
+        ),
+        (
+            "ws-search",
+            "Search text",
+            &icons::SEARCH,
+            "Shift+F",
+            crate::search::Kind::Content,
+        ),
+    ] {
+        panel = panel.child(
+            row()
+                .key(key)
+                .role("button")
+                .focusable(true)
+                .label(label)
+                .preserve_focus_on_press(true)
+                .mx(6.)
+                .px(8.)
+                .h(29.)
+                .center_y()
+                .gap(7.)
+                .radius(Theme::RADIUS)
+                .hover_fill(t.hover())
+                .hover_motion(motion, motion)
+                .child(icon(glyph, 15.).color(t.secondary))
+                .child(text(label).font(Theme::LABEL).color(t.ink).grow(1.))
+                .child(
+                    text(format!("{}{hint}", crate::platform::PRIMARY_MOD_LABEL))
+                        .font(Theme::CAPTION)
+                        .color(t.secondary),
+                )
+                .on_press(move |s: &mut App, tx: &mut Tx| s.navigate(kind, tx)),
+        );
+    }
+    panel = panel.child(row().mx(14.).my(6.).h(1.).fill(t.divider()));
 
-    panel = panel.child(
-        row()
-            .w_full()
-            .center_y()
-            .px(10.)
-            .gap(4.)
-            .child(icon(&icons::SEARCH, 15.).color(t.secondary))
-            .child(tool_btn("ws-files", "Find file", |s, tx| {
-                s.navigate(crate::search::Kind::Files, tx)
-            }))
-            .child(tool_btn("ws-search", "Search text", |s, tx| {
-                s.navigate(crate::search::Kind::Content, tx)
-            })),
-    );
-
-    // Primary file-management toolbar.
     panel = panel.child(
         row()
             .w_full()
             .px(8.)
-            .py(6.)
-            .gap(2.)
-            .child(tool_btn("ws-new-file", "+ File", App::start_create_file))
-            .child(tool_btn("ws-new-dir", "+ Folder", App::start_create_dir))
-            .child(tool_btn("ws-refresh", "Refresh", App::refresh_files)),
+            .pl(14.)
+            .center_y()
+            .child(
+                text("Files")
+                    .font(TextStyle::new(12., 600.))
+                    .color(t.secondary)
+                    .grow(1.),
+            )
+            .child(small_button(
+                "ws-new-file",
+                "New file",
+                &icons::ADD_FILE,
+                App::start_create_file,
+            ))
+            .child(small_button(
+                "ws-new-dir",
+                "New folder",
+                &icons::ADD_FOLDER,
+                App::start_create_dir,
+            )),
     );
-
-    // Contextual selection actions.
-    if state.explorer.selected.is_some() {
-        panel = panel.child(
-            row()
-                .w_full()
-                .px(8.)
-                .py(4.)
-                .gap(2.)
-                .child(tool_btn("ws-rename", "Rename", App::start_rename_selected))
-                .child(tool_btn("ws-move", "Move", App::start_move_selected))
-                .child(tool_btn(
-                    "ws-delete",
-                    "Delete",
-                    App::request_delete_selected,
-                )),
-        );
-    }
-
     // Inline prompt for create / rename / move.
     if let Some(op) = &state.explorer.inline {
         let (prompt, placeholder) = match op {
@@ -818,7 +900,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                         .color(t.secondary),
                 )
                 .child(
-                    text("Use + File or + Folder to begin.")
+                    text("Create a file or folder above.")
                         .font(Theme::CAPTION)
                         .color(t.secondary),
                 ),
@@ -854,6 +936,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                 t.ink
             };
             let rel = item.rel.clone();
+            let target = rel.clone();
             let indent = 8. + (item.depth as f32) * 14.;
             list = list.child(
                 row()
@@ -882,6 +965,9 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                             .min_w(0.)
                             .grow(1.),
                     )
+                    .on_secondary_press(move |s: &mut App, point, tx| {
+                        Menu::Entry(target.clone(), point.x, point.y).open(s, tx);
+                    })
                     .on_press(move |s: &mut App, tx: &mut Tx| s.activate_row(rel.clone(), tx)),
             );
         }
@@ -1148,4 +1234,163 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
                 .child(list)
                 .child(preview),
         )
+}
+
+pub(super) enum Menu {
+    File,
+    Workspace,
+    Entry(std::path::PathBuf, f32, f32),
+}
+
+impl Menu {
+    fn open(self, state: &mut App, tx: &mut Tx) {
+        tx.instant();
+        tx.focus_when_shown(
+            match self {
+                Self::File => "open",
+                Self::Workspace => "ws-open",
+                Self::Entry(..) => "ws-rename",
+            },
+            true,
+        );
+        state.menu = Some(self);
+    }
+
+    fn dismiss(state: &mut App, tx: &mut Tx) {
+        tx.instant();
+        state.menu = None;
+    }
+
+    fn render(&self, state: &App, t: Theme) -> El {
+        use rune::{Align, Side};
+        let menu = col()
+            .key("actions")
+            .role("menu")
+            .focus_group()
+            .focus_group_wrap(true)
+            .modal_tx(true, Self::dismiss)
+            .w(248.)
+            .px(5.)
+            .py(5.)
+            .radius(9.)
+            .fill(t.paper)
+            .border_sides([1.; 4], t.divider())
+            .shadow(4., 16., rune::Color::BLACK.alpha(0.16));
+        let item =
+            |key: &'static str, label: &'static str, hint: &str, action: fn(&mut App, &mut Tx)| {
+                row()
+                    .key(key)
+                    .role("menuitem")
+                    .focus_fill(t.hover())
+                    .label(label)
+                    .focusable(true)
+                    .w_full()
+                    .center_y()
+                    .px(9.)
+                    .h(30.)
+                    .radius(5.)
+                    .hover_fill(t.hover())
+                    .child(text(label).font(Theme::LABEL).color(t.ink).grow(1.))
+                    .child(
+                        text(hint.to_owned())
+                            .font(Theme::CAPTION)
+                            .color(t.secondary),
+                    )
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        tx.instant();
+                        if let Some(Self::Entry(path, ..)) = s.menu.take() {
+                            if s.workspace
+                                .as_ref()
+                                .and_then(|ws| ws.find_entry(&path))
+                                .is_none()
+                            {
+                                return;
+                            }
+                            s.explorer.selected = Some(path);
+                        }
+                        action(s, tx);
+                    })
+            };
+        let divider = || row().w_full().h(1.).my(4.).fill(t.divider());
+        let m = crate::platform::PRIMARY_MOD_LABEL;
+        let entries = |menu: El, path: &std::path::Path| {
+            let target = path.display().to_string();
+            menu.child(
+                text(target.clone())
+                    .key("entry-target")
+                    .px(9.)
+                    .py(5.)
+                    .font(Theme::CAPTION)
+                    .color(t.secondary)
+                    .single_line()
+                    .truncate_fade()
+                    .help_when_truncated(target),
+            )
+            .child(item(
+                "ws-rename",
+                "Rename…",
+                "F2",
+                App::start_rename_selected,
+            ))
+            .child(item("ws-move", "Move…", "", App::start_move_selected))
+            .child(item(
+                "ws-delete",
+                "Delete…",
+                "Delete",
+                App::request_delete_selected,
+            ))
+        };
+        match self {
+            Self::File => {
+                let menu = menu
+                    .anchored("file-menu", Side::Bottom, Align::Start, 5.)
+                    .child(item("open", "Open file…", &format!("{m}O"), |s, tx| {
+                        s.pick(false, tx)
+                    }))
+                    .child(item(
+                        "open-folder",
+                        "Open workspace…",
+                        &format!("{m}Shift+O"),
+                        App::pick_workspace,
+                    ));
+                if state.active.is_none() {
+                    return menu;
+                }
+                menu.child(divider())
+                    .child(item("save", "Save", &format!("{m}S"), App::save))
+                    .child(item(
+                        "save-as",
+                        "Save as…",
+                        &format!("{m}Shift+S"),
+                        |s, tx| s.pick(true, tx),
+                    ))
+            }
+            Self::Workspace => {
+                let menu = menu
+                    .anchored("workspace-menu", Side::Bottom, Align::Start, 3.)
+                    .child(item(
+                        "ws-open",
+                        "Switch workspace…",
+                        &format!("{m}Shift+O"),
+                        App::pick_workspace,
+                    ))
+                    .child(item(
+                        "ws-close",
+                        "Close workspace",
+                        &format!("{m}Shift+W"),
+                        |s, tx| s.request(Action::CloseWorkspace, tx),
+                    ))
+                    .child(item("ws-refresh", "Refresh", "F5", App::refresh_files));
+                if let Some(path) = &state.explorer.selected {
+                    entries(menu.child(divider()), path)
+                } else {
+                    menu
+                }
+            }
+            Self::Entry(path, x, y) => entries(
+                menu.anchored_rect([*x, *y, 0., 0.], Side::Bottom, Align::Start, 0.),
+                path,
+            ),
+        }
+    }
 }

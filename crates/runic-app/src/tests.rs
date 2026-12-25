@@ -2495,7 +2495,14 @@ fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
         };
         for group in [
             &[
-                "sidebar", "open", "save", "save-as", "find", "hybrid", "source", "theme",
+                "sidebar",
+                "file-menu",
+                "tab-strip",
+                "tab-new",
+                "find",
+                "hybrid",
+                "source",
+                "theme",
             ][..],
             &["explorer", "query", "case", "prev", "next", "close"][..],
         ] {
@@ -2519,4 +2526,83 @@ fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
         assert_eq!(rt.state.dark, Some(dark));
         assert_eq!(ed(&rt).revision(), revision);
     }
+}
+
+#[test]
+fn file_menu_and_find_restore_writing_focus() {
+    let mut rt = runtime("one **café**");
+    let revision = ed(&rt).revision();
+    click_key(&mut rt, "file-menu");
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("open")));
+    press(&mut rt, Key::Down, false);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("open-folder")));
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.menu.is_none());
+    assert!(ed(&rt).is_focused());
+    click_key(&mut rt, "find");
+    click_key(&mut rt, "find");
+    assert!(!ed(&rt).search().is_open());
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).revision(), revision);
+}
+
+#[test]
+fn context_menu_targets_clicked_file_without_opening_it() {
+    let root = isolated_unique("entry-menu");
+    std::fs::write(root.join("a.md"), "alpha").unwrap();
+    std::fs::write(root.join("b.md"), "beta").unwrap();
+    let mut rt = runtime("");
+    rt.update(|s, _| assert!(s.open_workspace_now(root.clone(), false, false)));
+    rt.frame(0.);
+    click_key(&mut rt, "tree-row-0");
+    assert_eq!(ed(&rt).source(), "alpha");
+    let (x, y) = rt.find("tree-row-1").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.);
+    click_key(&mut rt, "ws-delete");
+    assert_eq!(rt.state.pending, Some(Action::DeleteEntry("b.md".into())));
+    assert_eq!(ed(&rt).source(), "alpha");
+    assert!(root.join("b.md").exists());
+    click_key(&mut rt, "cancel");
+    click_key(&mut rt, "workspace-menu");
+    click_key(&mut rt, "ws-rename");
+    assert!(rt.state.explorer.input.focused);
+    assert_eq!(rt.state.explorer.input.text, "b.md");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
+    let root = isolated_unique("narrow-workspace");
+    let file = root.join("Long document name that cannot fit in a single tab.md");
+    std::fs::write(&file, "abc").unwrap();
+    for width in [580., 700., 860.] {
+        let mut app = App::default();
+        assert!(app.open_workspace_now(root.clone(), false, false));
+        assert!(app.open_file(file.clone(), None));
+        let id = app.active.unwrap();
+        let mut rt = Runtime::new(app, view, (width, 320.), Env::new(false, 1.));
+        rt.frame(0.);
+        click_key(&mut rt, "workspace-menu");
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [x, _, w, _] = rect("tab-strip");
+        let [left, _, size, _] = rect(&format!("tab-close-{}", id.0));
+        assert!(
+            left >= x && left + size <= x + w,
+            "{width} {x} {w} {left} {size}"
+        );
+        let [x, y, w, h] = rect("actions");
+        assert!(x >= 0. && x + w <= width && y >= 0. && y + h <= 320.);
+        press(&mut rt, Key::Escape, false);
+        assert!(ed(&rt).is_focused());
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
