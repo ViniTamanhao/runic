@@ -1778,11 +1778,14 @@ fn wait_results(rt: &mut Runtime<App>) {
 #[test]
 fn navigation_dirty_buffers_history_local_find_and_focus() {
     let dir = isolated_unique("navigator");
-    let path = dir.join("one.md");
+    let workspace = dir.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let path = workspace.join("one.md");
     std::fs::write(&path, "disk").unwrap();
     let mut rt = runtime("");
     rt.poll = Some(App::poll);
-    assert!(rt.state.open_workspace_now(dir.clone(), false, false));
+    assert!(rt.state.open_workspace_now(workspace, false, false));
+    // Keep recovery writes outside the watched tree so they cannot invalidate search before Enter.
     rt.state.recovery.init(dir.join(".drafts")).unwrap();
     rt.update(|s, tx| assert!(s.open_file(path.clone(), Some(tx))));
     rt.frame(0.);
