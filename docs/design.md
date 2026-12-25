@@ -49,7 +49,9 @@ The Rex and Tern brief calls for restraint. [Bear’s editor-only workflow](http
 
 The 46-point header combines the document tabs and writing controls. The selected tab shares the page’s paper color and meets its top edge flush, with only the upper corners rounded. The folder icon opens the [File menu](images/file-menu.png). The **+** stays visible as tabs scroll. Use the wheel or Ctrl+Tab to traverse overflow. Each tab shows its own dirty dot and close button. The magnifier opens and closes Find. **Aa** toggles case sensitivity. Find reveals matching syntax and retains separate query history.
 
-The eye and code icons switch between Live Preview and Markdown. Labels appear at 700 points, or 860 with a visible workspace. In smaller windows hover for names. The empty window pairs each action with its shortcut.
+The eye and code icons switch between Live Preview and Markdown. Labels appear at 700 points, or 860 with a visible sidebar. In smaller windows hover for names. The empty window pairs each action with its shortcut.
+
+When the sidebar is visible, its divider continues through the header. The tab strip starts at the page edge, even without an open folder. Navigation and file rows share a 28-point height and the same icon and label columns.
 
 The [workspace](images/workspace-light.png) puts Find file and Search text above the tree. Create files and folders beside **Files**. Click the workspace name to [switch, close or refresh](images/workspace-actions.png). A selected path appears above its Rename, Move and Delete actions. Right-click another entry to act on it without opening it. Arrow keys navigate menus, Enter invokes the focused item and Escape dismisses the menu. F6 focuses the tree and Esc returns to writing. Confirmation banners keep the document visible.
 

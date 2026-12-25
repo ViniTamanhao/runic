@@ -4,6 +4,7 @@ use runic_edit::{Mode, Theme};
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const HEADER_HEIGHT: f32 = 46.;
+const SIDEBAR_ROW: f32 = 28.;
 
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let dark = state.dark.unwrap_or_else(|| cx.system_dark());
@@ -26,10 +27,10 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         Theme::HOVER_SECONDS
     });
     let width = cx.window_size().0;
-    let workspace = state.workspace.as_ref().filter(|_| state.explorer.visible);
+    let sidebar = state.explorer.visible;
     // Reserve space for a full tab and its close button before adding mode labels.
-    let narrow = workspace.is_some() && width < 700.;
-    let compact = width < if workspace.is_some() { 860. } else { 700. };
+    let narrow = sidebar && width < 700.;
+    let compact = width < if sidebar { 860. } else { 700. };
     let button =
         |key: &'static str, name: &'static str, active: bool, action: fn(&mut App, &mut Tx)| {
             let symbol = match key {
@@ -90,23 +91,24 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         };
     let bar = || row().w_full().px(12.).py(8.).center_y().gap(4.);
     let active_doc = state.active_doc();
-    let mut header = row()
-        .key("header")
-        .instant_changes()
-        .w_full()
+    let mut files = row()
+        .key("file-controls")
         .h(HEADER_HEIGHT)
-        .px(8.)
+        .px(6.)
         .gap(2.)
         .center_y()
-        .fill(t.wash)
         .child(button(
             "sidebar",
             "Files",
             state.explorer.visible,
             App::toggle_sidebar,
         ));
-    if let Some(ws) = workspace {
-        header = header.child(
+    if sidebar {
+        files = files
+            .w(SIDEBAR_WIDTH)
+            .shrink_by(0.)
+            .border_sides([0., 1., 0., 0.], t.divider());
+        let title = if let Some(ws) = &state.workspace {
             row()
                 .key("workspace-menu")
                 .role("button")
@@ -118,7 +120,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .preserve_focus_on_press(true)
                 .hover_fill(t.hover())
                 .radius(Theme::RADIUS)
-                .w(SIDEBAR_WIDTH - 80.)
+                .grow(1.)
                 .min_w(0.)
                 .px(6.)
                 .h(28.)
@@ -134,18 +136,34 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                         .min_w(0.),
                 )
                 .child(icon(&icons::DOWN, 13.).color(t.secondary))
-                .on_press(|s: &mut App, tx: &mut Tx| Menu::Workspace.open(s, tx)),
-        );
+                .on_press(|s: &mut App, tx: &mut Tx| Menu::Workspace.open(s, tx))
+        } else {
+            text("Workspace")
+                .font(TextStyle::new(14., 600.))
+                .color(t.ink)
+                .px(6.)
+                .grow(1.)
+        };
+        files = files.child(title);
     }
-    header = header.child(
+    files = files.child(
         button("file-menu", "File", false, |s, tx| Menu::File.open(s, tx))
             .has_popup(rune::HasPopup::Menu)
             .expanded(matches!(state.menu, Some(Menu::File))),
     );
+    let mut header = row()
+        .key("header")
+        .instant_changes()
+        .w_full()
+        .h(HEADER_HEIGHT)
+        .pr(8.)
+        .center_y()
+        .fill(t.wash)
+        .child(files);
     if let Some(open) = active_doc {
         let mode = open.editor.mode();
         header = header
-            .child(tab_bar_view(state, t, motion, narrow))
+            .child(tab_bar_view(state, t, motion, narrow).mr(2.))
             .child(button(
                 "find",
                 "Find",
@@ -162,6 +180,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             .child(
                 row()
                     .gap(1.)
+                    .mx(2.)
                     .px(2.)
                     .py(2.)
                     .radius(Theme::RADIUS)
@@ -477,7 +496,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
         .scroll_x_wheel(true)
         .scroll_edge_fade(16.)
         .scroll_margin(8.)
-        .px(6.)
+        .pr(6.)
         .pt(Theme::RADIUS)
         .gap(2.);
 
@@ -680,46 +699,36 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         .border_sides([0., 1., 0., 0.], t.divider());
 
     let Some(ws) = &state.workspace else {
-        return panel
-            .child(
-                row().w_full().px(12.).py(10.).center_y().child(
-                    text("Workspace")
-                        .font(Theme::LABEL)
-                        .color(t.ink)
-                        .grow(1.)
-                        .min_w(0.),
+        return panel.child(
+            col()
+                .w_full()
+                .px(12.)
+                .py(16.)
+                .gap(10.)
+                .child(
+                    text("Open a folder to browse your Markdown files.")
+                        .w_full()
+                        .wrap()
+                        .font(Theme::CAPTION)
+                        .color(t.secondary),
+                )
+                .child(
+                    row()
+                        .key("ws-open-empty")
+                        .role("button")
+                        .focusable(true)
+                        .label("Open Workspace")
+                        .preserve_focus_on_press(true)
+                        .px(10.)
+                        .py(6.)
+                        .radius(Theme::RADIUS)
+                        .fill(t.selection)
+                        .hover_fill(t.hover())
+                        .hover_motion(motion, motion)
+                        .child(text("Open Workspace").font(Theme::LABEL).color(t.accent))
+                        .on_press(App::pick_workspace),
                 ),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .px(12.)
-                    .py(16.)
-                    .gap(10.)
-                    .child(
-                        text("Open a folder to browse your Markdown files.")
-                            .w_full()
-                            .wrap()
-                            .font(Theme::CAPTION)
-                            .color(t.secondary),
-                    )
-                    .child(
-                        row()
-                            .key("ws-open-empty")
-                            .role("button")
-                            .focusable(true)
-                            .label("Open Workspace")
-                            .preserve_focus_on_press(true)
-                            .px(10.)
-                            .py(6.)
-                            .radius(Theme::RADIUS)
-                            .fill(t.selection)
-                            .hover_fill(t.hover())
-                            .hover_motion(motion, motion)
-                            .child(text("Open Workspace").font(Theme::LABEL).color(t.accent))
-                            .on_press(App::pick_workspace),
-                    ),
-            );
+        );
     };
 
     let small_button = |key: &'static str,
@@ -734,7 +743,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
             .help(label)
             .preserve_focus_on_press(true)
             .w(28.)
-            .h(28.)
+            .h(SIDEBAR_ROW)
             .center()
             .radius(Theme::RADIUS)
             .hover_fill(t.hover())
@@ -767,13 +776,13 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                 .preserve_focus_on_press(true)
                 .mx(6.)
                 .px(8.)
-                .h(29.)
+                .h(SIDEBAR_ROW)
                 .center_y()
-                .gap(7.)
+                .gap(6.)
                 .radius(Theme::RADIUS)
                 .hover_fill(t.hover())
                 .hover_motion(motion, motion)
-                .child(icon(glyph, 15.).color(t.secondary))
+                .child(icon(glyph, 16.).color(t.secondary))
                 .child(text(label).font(Theme::LABEL).color(t.ink).grow(1.))
                 .child(
                     text(format!("{}{hint}", crate::platform::PRIMARY_MOD_LABEL))
@@ -888,7 +897,6 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         .min_h(0.)
         .px(6.)
         .py(6.)
-        .gap(1.)
         .scroll(Default::default());
 
     if rows.is_empty() {
@@ -952,10 +960,10 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                     .w_full()
                     .pl(indent)
                     .center_y()
-                    .gap(7.)
-                    .child(icon(symbol, 15.).color(fg))
+                    .gap(6.)
+                    .child(icon(symbol, 16.).color(fg))
                     .pr(8.)
-                    .py(5.)
+                    .h(SIDEBAR_ROW)
                     .radius(Theme::RADIUS)
                     .fill(fill)
                     .hover_fill(t.hover())

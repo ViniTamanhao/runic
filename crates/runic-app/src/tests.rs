@@ -2517,6 +2517,8 @@ fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
             }
         }
         assert!(rect("tab-item-1")[2] <= 240.);
+        assert_eq!(rect("tab-item-1")[0], rect("page")[0]);
+        assert_eq!(rect("file-controls")[2], rect("explorer")[2]);
         press(&mut rt, Key::Escape, false);
         rt.update(|_, tx| tx.focus("source", true));
         rt.frame(0.);
@@ -2595,7 +2597,7 @@ fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
         };
         let [x, _, w, _] = rect("tab-strip");
         let [tab_left, top, _, height] = rect(&format!("tab-item-{}", id.0));
-        assert!(tab_left >= rect("page")[0]);
+        assert_eq!(tab_left, rect("page")[0]);
         assert!((top + height - rect("page")[1]).abs() < 0.01);
         let [left, _, size, _] = rect(&format!("tab-close-{}", id.0));
         assert!(
