@@ -1,5 +1,32 @@
 # Rune integration and evidence
 
+## 0.3.0 upgrade
+
+From e53d2ef2f to [6e57ad774e94b3409cd24ba138678b43e7e9ff5a](https://github.com/anomalyco/rune/commit/6e57ad774e94b3409cd24ba138678b43e7e9ff5a), the fetched dev tip. The 2,439 intervening commits include incremental placement (#11845), corrected parent indices in Runtime element trees (#11833), single-line truncation fixes (#11202) and undo delta work (#11518). The workspace lock moves from 84 to 93 packages and the independent host from 76 to 79, with no new registry packages. Rune split the runtime, rendering and font stack into smaller crates. Both roots still have empty patch lists. Keep the existing host feature sets.
+
+Use [El::conceal](../references/rune/crates/rune-el/src/el/text/spans.rs), [post-layout reads](../references/rune/crates/rune-el/src/el/tx/rects.rs), [focus rings](../references/rune/crates/rune-el/src/el/focus/ring.rs) and [static icons](../references/rune/crates/rune-text-types/src/icon/mod.rs). The [runtime caret request](../references/rune/crates/rune-runtime/src/runtime/selection/caret.rs) is hidden and unavailable through the public Tx used here. Retain the highlight-based follow path. No new animation or backdrop features are needed. See [performance](performance.md) for end-to-end results.
+
+### Tab switching
+
+Rune’s [instant_changes](../references/rune/crates/rune-el/src/el/motion.rs) applies layout immediately but leaves color springs running. In the [previous capture](images/tab-switch-before.png), the document had changed while the previous tab still had 84% fill opacity. The [updated capture](images/tab-switch-after.png) shows the selected tab and explorer row on the same frame as the document. The app uses [Tx::instant](../references/rune/crates/rune-el/src/el/tx.rs) for the selection change. Hover keeps its own timing.
+
+For the headless comparison, use a fresh isolated Notebook workspace with Carriage.md from scripts/carriage.md and a short Notes.md. At 900×440, light, scale 1, click tree-row-0 at 0.1 s, tree-row-1 at 0.5 s and tab-1 at 1.2 s. Inspect the tree and PNG at 1.30 s. Over the full 1.90 s replay Rune reported 87 animating frames before and 12 after. These counts cover the whole interaction, including hover. They do not measure native input latency.
+
+### Single-row header refinement
+
+At the same Rune pin, the 860×780 headless captures put the 756-point editor at y=46, previously y=88. The Find replay focuses the query and reports 2 / 12. See [workspace and menu captures](design.md#chrome-and-orientation).
+
+- **Runtime** — At 580 points a long title pushed the close target to x=491.94 while the strip ended at x=389. Capping the inner tab label group reserves 28 points for Close. The regression checks the close target and menu at 580, 700 and 860 points. After cancelling deletion, the moving File button intercepted a click on the workspace name. An immediate layout change on the header and body keeps that click and the recovery controls available on the first frame.
+- **Menus** — Rune's [popup fallback](../references/rune/crates/rune-runtime/src/runtime/input/popup_fallback.rs) needs an in-window implementation on Linux. The app uses Rune anchored elements, modal dismissal and focus groups on both desktops. No new dependencies.
+- **Native Wayland** — A scripted click on File then Save wrote the expected replacement to an isolated file. Workspace navigation, UTF-8 saving, SIGKILL recovery, failed portal and dirty quit scripts passed. Debug logs reported occasional main-thread stalls during concurrent compilation. Physical input and macOS remain unverified.
+
+### Initial candidate validation
+
+- **Headless** — Capture `scripts/carriage.md` at 860×780, scale 1 with `--settle`, `--tree` and `--snap` on each revision and theme, without a script. In both themes the tab width changed from 811.31 to 119.22 points, the centered field from 780 to 756 and the header from 46.25 to 50. Editor focus held in all four trees. The separate Find replay moved focus to the query and reported 2 / 12. See [image pairs](design.md#chrome-and-orientation). Runtime tests cover reverse UTF-8 selection, Tab and Enter, and control bounds at widths 580, 700 and 1280.
+- **Layout timing** — Rune [animates handler commits by default](../references/rune/crates/rune-el/src/el/tx.rs). In the 580-point test, immediately opening Find after Files put the field at x=69.23 inside the 240-point sidebar. Call `Tx::instant` for both layout changes. In the simulated multi-draft restart, a four-line recovery summary left Recover All under the moving body. Limit the summary to two lines and expose the full text on truncation. Both reproductions pass. Rune source is unchanged.
+- **External consumer** — Both editor trees and PNGs passed inspection, with independent Find counts 2 / 2 and 2 / 4. A separate temporary host consumed the two libraries from a local Git URL at `7df7c10` and replayed both panes using one Rune identity. This validates an unpublished revision locally.
+- **Native Wayland** — With DISPLAY unset, the isolated debug replays passed UTF-8 save, SIGKILL recovery, failed portal, dirty quit protection, navigation, selected edit and save. The first session replay timed out after Rune reported script completion. An unchanged retry passed restart, inotify change, explicit reload and save. The timeout remains unexplained. Debug traces also reported occasional main-thread poll and key stalls around 11–12 ms. Physical input, macOS, Windows and hosted CI remain unverified here.
+
 ## 0.2.4 upgrade
 
 Move from `ab451bd21766c6e706ce33dbe2a74636c4eac031` to [e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef](https://github.com/anomalyco/rune/commit/e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef).
@@ -20,15 +47,15 @@ Pinned [dev commit ab451bd21766c6e706ce33dbe2a74636c4eac031](https://github.com/
 Initialize [references/rune](../references/rune) before making UI changes. Key verified files at `ab451bd`:
 
 - [DisplayMap](../references/rune/crates/rune-edit/src/display_map/mod.rs) and [offsets](../references/rune/crates/rune-edit/src/display_map/offsets.rs): bidirectional model-to-display byte mapping for concealed ranges and IME preedit.
-- [El::conceal](../references/rune/crates/rune/src/el/text/spans.rs): per-frame zero-width concealment on `text_input`; caret motion and hit-testing step across concealed ranges, accessibility exposes visible text, and copy/cut/find/undo operate on full `TextEdit::text`.
+- [El::conceal](../references/rune/crates/rune-el/src/el/text/spans.rs): per-frame zero-width concealment on `text_input`; caret motion and hit-testing step across concealed ranges, accessibility exposes visible text, and copy/cut/find/undo operate on full `TextEdit::text`.
 - [TextEdit::undo_group](../references/rune/crates/rune-edit/src/history/edit.rs): groups multi-step replacements and selection updates into one logical undo step.
 - [TextEdit::replace_text](../references/rune/crates/rune-edit/src/document.rs) and [replace_text_recorded](../references/rune/crates/rune-edit/src/amend.rs): explicit history reset vs recorded replacement semantics.
-- [El::on_input_key](../references/rune/crates/rune/src/el/input.rs), [Tx::key_repeat](../references/rune/crates/rune/src/el/tx/keys.rs) and [CaretFollowCheck](../references/rune/crates/rune/src/runtime/selection/caret.rs): routes editor shortcuts strictly when the editor is focused, lets Runic suppress OS key repeats on formatting toggles, and automatically requests `caret_follow` when the handler mutates text or caret.
-- [Tx::read_highlights_after_layout_erased](../references/rune/crates/rune/src/el/tx/rects.rs) and `TextHighlight::caret`: post-layout highlight/caret geometry reads for offscreen search navigation and mode-switch caret following.
+- [El::on_input_key](../references/rune/crates/rune-el/src/el/input.rs), [Tx::key_repeat](../references/rune/crates/rune-el/src/el/tx/keys.rs) and [CaretFollowCheck](../references/rune/crates/rune-runtime/src/runtime/selection/caret.rs): routes editor shortcuts strictly when the editor is focused, lets Runic suppress OS key repeats on formatting toggles, and automatically requests `caret_follow` when the handler mutates text or caret.
+- [Tx::read_highlights_after_layout_erased](../references/rune/crates/rune-el/src/el/tx/rects.rs) and `TextHighlight::caret`: post-layout highlight/caret geometry reads for offscreen search navigation and mode-switch caret following.
 
 ## Integration contract
 
-Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef`). `just pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
+Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `6e57ad774e`). `just pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
 
 ## Contextual concealment at ab451bd (v0.1.2 resolution)
 
@@ -48,7 +75,7 @@ No upstream Rune fork or revision bump was required.
 
 - **Paste CRLF sanitization**: Rune's default `TextEdit::paste` normalizes CRLF to LF; `runic-edit` retains its `on_input_paste` hook using `TextEdit::insert` for plain text containing `\r`.
 - **IME commit sanitization**: Rune's `commit_composed` sanitizes committed IME text.
-- **Explicit `caret_follow`**: Rune's internal `request_caret_follow` remains `pub(crate)`; Runic's `TextHighlight::caret` + `read_highlights_after_layout_erased` works cleanly with a 1-frame post-layout scroll adjustment.
+- **Explicit `caret_follow`**: Rune's `request_caret_follow` remains internal; Runic's `TextHighlight::caret` + `read_highlights_after_layout_erased` works cleanly with a 1-frame post-layout scroll adjustment.
 - **Native scripted replay timing**: On Wayland, `scripts/native.py`'s `portal-failure` step still occasionally misses the `"dismiss"` button with the original 0.2.2 timings, while `save` and `recover` (real SIGKILL + draft recovery) pass reliably. `runic-app`'s Runtime test `dialog_failure_cancel_and_stale_save_protection` covers the portal failure path deterministically. In 0.2.3 one attempt missed Dismiss and another missed Discard. The final replay passed with more time between both portal requests and quit actions.
 - **Large document mount**: The historical hybrid mount included 52,164 concealed ranges. The 0.2.3 bare-field reproduction also shows substantial first layout cost without concealment (see [performance](performance.md)).
 

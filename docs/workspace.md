@@ -156,5 +156,5 @@ restore = true # false skips automatic restoration
 
 ## Known limitations and deferred functionality
 
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.2.5.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.2.5.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.0.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.3.0.

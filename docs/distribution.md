@@ -1,4 +1,4 @@
-# Distribution review for v0.2.5
+# Distribution review for v0.3.0
 
 Build locally with `just package` and verify in an isolated extraction directory with `just verify-package`.
 
@@ -8,17 +8,17 @@ Build distributable archives with the manual desktop CI workflow on Ubuntu and m
 
 The Nix development shell produces a local test build with a Nix store loader and library paths. Do not redistribute that archive as a portable Linux build. The Ubuntu job checks the system loader and rejects Nix store linkage. The resulting binary still requires compatible glibc and desktop libraries.
 
-Produces `target/dist/runic-0.2.5-linux-x86_64.tar.gz` and `.sha256`. Unpack to a fresh directory outside the checkout, verify `sha256sum -c`, and run `python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. Release binaries omit Rune `devtools` flags; debug builds produce headless evidence.
+Produces `target/dist/runic-0.3.0-linux-x86_64.tar.gz` and `.sha256`. Unpack to a fresh directory outside the checkout, verify `sha256sum -c`, and run `python scripts/native_profile.py /absolute/path/to/extracted/runic` under Wayland. Release binaries omit Rune `devtools` flags; debug builds produce headless evidence.
 
 ## macOS Apple Silicon (`aarch64-apple-darwin`, macOS 13.0+)
 
-Produces `target/dist/runic-0.2.5-macos-aarch64.tar.gz` and `.sha256` containing a native `Runic.app` bundle:
+Produces `target/dist/runic-0.3.0-macos-aarch64.tar.gz` and `.sha256` containing a native `Runic.app` bundle:
 - `Runic.app/Contents/MacOS/runic` (arm64 executable)
 - `Runic.app/Contents/Info.plist` (`CFBundleIdentifier: md.runic.Runic`, `LSMinimumSystemVersion: 13.0`, `NSHighResolutionCapable: true`, Markdown `.md`/`.markdown`/`.mdown` document types)
 - `Runic.app/Contents/Resources/` (`LICENSE`, `README.md`, `CHANGELOG.md`, `Cargo.lock`, `docs/`, `licenses/` including `dependencies.json`, Rune notices, and font licenses)
 
 ### Signing, Gatekeeper, Installation & Uninstallation (macOS)
-- v0.2.5 bundles are **ad-hoc signed** (`codesign --force --deep --sign - Runic.app`), not Developer ID signed or Apple notarized.
+- v0.3.0 bundles are **ad-hoc signed** (`codesign --force --deep --sign - Runic.app`), not Developer ID signed or Apple notarized.
 - **Installation**: Extract the archive and drag `Runic.app` to `/Applications` (or `~/Applications`).
 - **Gatekeeper**: Downloaded unsigned/ad-hoc-signed archives will trigger macOS Gatekeeper on first launch. Do **not** globally disable Gatekeeper (`spctl --master-disable`). Instead, use macOS System Settings → Privacy & Security → **Open Anyway** (or right-click → Open) for the verified archive after checking its SHA-256 digest.
 - **Data locations**: Global config lives in `~/Library/Application Support/Runic/config/config.toml`; machine state, sessions, and crash recovery drafts live in `~/Library/Application Support/Runic/state/`.
@@ -26,7 +26,7 @@ Produces `target/dist/runic-0.2.5-macos-aarch64.tar.gz` and `.sha256` containing
 
 ## Release Tag Gate
 
-The workspace and independent fixture use 0.2.5. The [private Git example](external-integration.md) stays on the verified v0.2.4 tag at `3d999982d75391225c5464b336198cd32617cf40`. Update it only after authorized tagging and an independent build and replay of the new tag outside this checkout.
+Both workspaces use 0.3.0. Verify [Git consumption](external-integration.md) from an independent directory at the candidate revision. Publication and tagging require separate authorization.
 
 ## Historical registry review for v0.1.4
 
@@ -51,7 +51,7 @@ Runic is licensed under [MIT](../LICENSE). Retain its copyright and permission n
 
 ## Local archive audit
 
-The Linux x86_64 Cargo metadata inventory covers 58 non-workspace packages, including build tools and possible unused code. It cannot establish which code reached the executable. Cargo.lock also contains other platforms. See licenses/dependencies.json in the archive for versions, sources, declared expressions and notice paths. The packager checks that each dependency has a declaration and notice coverage. File presence alone cannot verify attribution completeness.
+The Linux x86_64 Cargo metadata inventory covers 71 non-workspace packages, including build tools and possible unused code. It cannot establish which code reached the executable. Cargo.lock also contains other platforms. See licenses/dependencies.json in the archive for versions, sources, declared expressions and notice paths. The packager checks that each dependency has a declaration and notice coverage. File presence alone cannot verify attribution completeness.
 
 - Pinned Rune and its internal crates use the upstream MIT license. Include the full framework THIRD_PARTY_NOTICES.md as well, including the cursor attributions. It describes optional assets outside this build too.
 - pulldown-cmark declares MIT. unicase, serde, serde_json and crc32fast offer MIT or Apache-2.0. rustix also offers an LLVM exception option. Check conjunctions independently, especially unicode-ident (Unicode plus MIT or Apache).

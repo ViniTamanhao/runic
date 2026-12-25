@@ -1778,11 +1778,14 @@ fn wait_results(rt: &mut Runtime<App>) {
 #[test]
 fn navigation_dirty_buffers_history_local_find_and_focus() {
     let dir = isolated_unique("navigator");
-    let path = dir.join("one.md");
+    let workspace = dir.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let path = workspace.join("one.md");
     std::fs::write(&path, "disk").unwrap();
     let mut rt = runtime("");
     rt.poll = Some(App::poll);
-    assert!(rt.state.open_workspace_now(dir.clone(), false, false));
+    assert!(rt.state.open_workspace_now(workspace, false, false));
+    // Keep recovery writes outside the watched tree so they cannot invalidate search before Enter.
     rt.state.recovery.init(dir.join(".drafts")).unwrap();
     rt.update(|s, tx| assert!(s.open_file(path.clone(), Some(tx))));
     rt.frame(0.);
@@ -2466,4 +2469,256 @@ fn window_shortcuts_survive_an_empty_unfocused_shell() {
     rt.frame(0.);
     assert_eq!(rt.state.docs.len(), 1);
     assert!(ed(&rt).is_focused());
+}
+
+#[test]
+fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
+    for (width, dark) in [(580., true), (700., false), (1280., true)] {
+        let mut app = app_with_source("one **café**");
+        app.active_editor_mut().set_selection(11, 6);
+        let mut rt = Runtime::new(app, view, (width, 420.), Env::new(dark, 1.));
+        rt.frame(0.);
+        let selection = ed(&rt).selection();
+        let revision = ed(&rt).revision();
+        click_key(&mut rt, "theme");
+        assert_eq!(rt.state.dark, Some(!dark));
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("shell"))
+                .unwrap()
+                .fill,
+            Theme::new(!dark).paper
+        );
+        assert!(ed(&rt).is_focused());
+        assert_eq!(ed(&rt).selection(), selection);
+        assert_eq!(ed(&rt).revision(), revision);
+        click_key(&mut rt, "sidebar");
+        click_key(&mut rt, "find");
+        assert!(ed(&rt).search().is_query_focused());
+        let elements = rt.elements();
+        let rect = |key| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        for group in [
+            &[
+                "sidebar",
+                "file-menu",
+                "tab-strip",
+                "tab-new",
+                "find",
+                "hybrid",
+                "source",
+                "theme",
+            ][..],
+            &["explorer", "query", "case", "prev", "next", "close"][..],
+        ] {
+            let mut edge = 0.;
+            for key in group {
+                let [x, _, w, _] = rect(key);
+                assert!(
+                    x >= edge - 0.01 && w >= 24. && x + w <= width + 0.01,
+                    "{key} at {width} x={x} w={w} previous={edge}"
+                );
+                edge = x + w;
+            }
+        }
+        assert!(rect("tab-item-1")[2] <= 240.);
+        assert_eq!(rect("tab-item-1")[0] - rect("page")[0], 16.);
+        assert_eq!(rect("file-controls")[2], rect("explorer")[2]);
+        press(&mut rt, Key::Escape, false);
+        rt.update(|_, tx| tx.focus("source", true));
+        rt.frame(0.);
+        press(&mut rt, Key::Tab, false);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some("theme")));
+        press(&mut rt, Key::Enter, false);
+        assert_eq!(rt.state.dark, Some(dark));
+        assert_eq!(ed(&rt).revision(), revision);
+    }
+}
+
+#[test]
+fn file_menu_and_find_restore_writing_focus() {
+    let mut rt = runtime("one **café**");
+    let revision = ed(&rt).revision();
+    click_key(&mut rt, "file-menu");
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("open")));
+    press(&mut rt, Key::Down, false);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("open-folder")));
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.menu.is_none());
+    assert!(ed(&rt).is_focused());
+    click_key(&mut rt, "find");
+    click_key(&mut rt, "find");
+    assert!(!ed(&rt).search().is_open());
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).revision(), revision);
+}
+
+#[test]
+fn context_menu_targets_clicked_file_without_opening_it() {
+    let root = isolated_unique("entry-menu");
+    std::fs::write(root.join("a.md"), "alpha").unwrap();
+    std::fs::write(root.join("b.md"), "beta").unwrap();
+    let mut rt = runtime("");
+    rt.update(|s, _| assert!(s.open_workspace_now(root.clone(), false, false)));
+    rt.frame(0.);
+    click_key(&mut rt, "tree-row-0");
+    assert_eq!(ed(&rt).source(), "alpha");
+    let (x, y) = rt.find("tree-row-1").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.);
+    click_key(&mut rt, "ws-delete");
+    assert_eq!(rt.state.pending, Some(Action::DeleteEntry("b.md".into())));
+    assert_eq!(ed(&rt).source(), "alpha");
+    assert!(root.join("b.md").exists());
+    click_key(&mut rt, "cancel");
+    click_key(&mut rt, "workspace-menu");
+    click_key(&mut rt, "ws-rename");
+    assert!(rt.state.explorer.input.focused);
+    assert_eq!(rt.state.explorer.input.text, "b.md");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
+    let root = isolated_unique("narrow-workspace");
+    let file = root.join("Long document name that cannot fit in a single tab.md");
+    std::fs::write(&file, "abc").unwrap();
+    for width in [580., 700., 860.] {
+        let mut app = App::default();
+        assert!(app.open_workspace_now(root.clone(), false, false));
+        let mut rt = Runtime::new(app, view, (width, 320.), Env::new(false, 1.));
+        rt.frame(0.);
+        click_key(&mut rt, "tree-row-0");
+        rt.frame(0.5);
+        let id = rt.state.active.unwrap();
+        assert_eq!(active_doc(&rt).path.as_ref(), Some(&file));
+        click_key(&mut rt, "workspace-menu");
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [x, _, w, _] = rect("tab-strip");
+        let [tab_left, top, _, height] = rect(&format!("tab-item-{}", id.0));
+        assert_eq!(tab_left - rect("page")[0], 16.);
+        assert_eq!(height, 32.);
+        let center = |[_, y, _, h]: [f32; 4]| y + h / 2.;
+        let label = center(rect(&format!("tab-{}", id.0)));
+        for key in ["file-menu", "tab-new", "find", "hybrid", "source", "theme"] {
+            assert!((center(rect(key)) - label).abs() < 0.01, "{key} at {width}");
+        }
+        assert!((top + height - rect("page")[1]).abs() < 0.01);
+        let [left, _, size, _] = rect(&format!("tab-close-{}", id.0));
+        assert!(
+            left >= x && left + size <= x + w,
+            "{width} {x} {w} {left} {size}"
+        );
+        let [x, y, w, h] = rect("actions");
+        assert!(x >= 0. && x + w <= width && y >= 0. && y + h <= 320.);
+        press(&mut rt, Key::Escape, false);
+        assert!(ed(&rt).is_focused());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn switching_overflow_tabs_reveals_both_curves_and_close_control() {
+    let mut rt = Runtime::new(App::default(), view, (580., 320.), Env::new(true, 1.));
+    rt.frame(0.);
+    let first = rt.state.active.unwrap();
+    for _ in 0..7 {
+        shortcut(&mut rt, 't', false);
+    }
+    let last = rt.state.active.unwrap();
+    for id in [last, first, last] {
+        rt.update(|s, tx| s.activate_doc(id, tx));
+        rt.frame(1. / 60.);
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [x, _, w, _] = rect("tab-strip");
+        let [left, y, width, height] = rect(&format!("tab-item-{}", id.0));
+        assert!(
+            left >= x + 10. && left + width + 10. <= x + w + 0.01,
+            "{x} {w} {left} {width}"
+        );
+        assert_eq!(y + height, rect("page")[1]);
+        assert!(ed(&rt).is_focused());
+    }
+    click_key(&mut rt, &format!("tab-close-{}", last.0));
+    assert!(!rt.state.docs.iter().any(|doc| doc.id == last));
+}
+
+#[test]
+fn tab_and_explorer_selection_land_with_the_document_on_the_first_frame() {
+    let root = isolated_unique("tab-motion");
+    std::fs::write(root.join("alpha.md"), "alpha\n".repeat(500)).unwrap();
+    std::fs::write(root.join("beta.md"), "beta\n".repeat(500)).unwrap();
+    for dark in [false, true] {
+        let mut app = App::default();
+        assert!(app.open_workspace_now(root.clone(), false, false));
+        let mut rt = Runtime::new(app, view, (900., 440.), Env::new(dark, 1.));
+        rt.frame(0.);
+        click_key(&mut rt, "tree-row-0");
+        click_key(&mut rt, "tree-row-1");
+        rt.frame(1.);
+        let theme = Theme::new(dark);
+        // Alternate pointer and keyboard without waiting for any transition.
+        for i in [0, 1, 0, 1] {
+            if i == 0 {
+                click_key(&mut rt, "tab-1");
+            } else {
+                press_key_mods(
+                    &mut rt,
+                    Key::Tab,
+                    Mods {
+                        ctrl: true,
+                        ..Mods::NONE
+                    },
+                );
+            }
+            let elements = rt.elements();
+            let fill = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .fill
+            };
+            assert!(ed(&rt).source().starts_with(["alpha", "beta"][i]));
+            assert_eq!(fill(&format!("tab-item-{}", i + 1)), theme.paper);
+            assert_eq!(fill(&format!("tab-item-{}", 2 - i)).a, 0.);
+            assert_eq!(fill(&format!("tree-row-{i}")), theme.selection);
+            assert_eq!(fill(&format!("tree-row-{}", 1 - i)), theme.wash);
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn dirty_indicator_does_not_shift_other_tabs() {
+    let mut rt = runtime("");
+    shortcut(&mut rt, 't', false);
+    click_key(&mut rt, "tab-1");
+    let before = rt.find("tab-2").unwrap();
+    press(&mut rt, Key::Text("a".into()), false);
+    assert!(rt.state.active_dirty());
+    assert_eq!(rt.find("tab-2").unwrap(), before);
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.find("tab-2").unwrap(), before);
 }

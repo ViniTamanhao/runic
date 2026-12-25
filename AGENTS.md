@@ -16,5 +16,5 @@
 - Reuse Markdown metadata only on exact committed source equality. Recompute focus, selection, theme and search presentation from current state.
 - Keep `runic-edit::Editor` self-contained and independent of `runic-app`. Hosts interact through the public API (`Editor`, `Command`, `Mode`, `HistoryMode`, `SearchState`) rather than raw Rune `TextEdit` internals.
 - Keep formatting transformations pure in `runic-markdown::format`, record one logical Rune undo group per command, and never mutate document bytes or dirty state on presentation-only changes.
-- Keep examples/external independently locked and free of runic-app and native dialogs. Match both root patch lists to the exact upstream manifest (currently empty). Run `just integration` and `just docs`, inspect both external trees and PNGs, and validate private Git pins outside the checkout.
+- Keep examples/external independently locked and free of runic-app and native dialogs. Match both root patch lists to the exact upstream manifest (currently empty). Run `just integration` and `just docs`, inspect both external trees and PNGs, and validate Git pins outside the checkout.
 - Count only committed byte mutations in revision. Use the view callback for interactive edits and compare revisions for direct calls. Keep host-specific Rune features in host manifests.

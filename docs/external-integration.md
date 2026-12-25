@@ -1,6 +1,6 @@
 # Runic Edit in another Rune app
 
-The [fixture manifest](../examples/external/Cargo.toml) uses local 0.2.5 libraries. The private Git example uses the existing v0.2.4 tag at `3d99998`, which predates the Nix development changes. Both use Rune `e53d2ef2f` without patches.
+The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.0 libraries and Rune `6e57ad774e` without patches.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
@@ -20,11 +20,7 @@ Use a graphical Wayland session for a window. The desktop portal and a file
 chooser are only needed by hosts requesting dialogs.
 
 Create a directory with the following Cargo.toml and paste the
-[minimal host](editor-api.md#minimal-host) into src/main.rs. The private
-repository requires SSH access. Use your authorized Git identity or SSH agent.
-The pin below targets the existing `v0.2.4` tag. Cargo records the
-exact commit in `Cargo.lock`, or you can pin that full `rev` directly. Keep
-the exact same Runic tag or revision for both libraries.
+[minimal host](editor-api.md#minimal-host) into src/main.rs. Replace RUNIC_COMMIT with the full SHA of the Runic checkout you are integrating. For an unpublished branch, use the absolute `file:///path/to/runic` Git URL of your local clone. Keep the Runic revision identical for both libraries. Copy the Rune revision from that commit's manifest.
 
 ```toml
 [workspace]
@@ -32,21 +28,20 @@ resolver = "3"
 
 [package]
 name = "external-editor"
-version = "0.2.4"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
 
 [dependencies]
-runic-edit = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.2.4" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "e53d2ef2f1d1ad4a4c577bcc45384ec4edf9d7ef", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
+runic-edit = { git = "https://github.com/ViniTamanhao/runic.git", rev = "RUNIC_COMMIT" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
 
 [profile.dev]
 debug = 0
 ```
 
 ```sh
-export CARGO_NET_GIT_FETCH_WITH_CLI=true
 cargo build
 cargo tree -i rune
 cargo run --locked
@@ -59,7 +54,7 @@ Markdown-only program use just the following dependency, with no Rune patches.
 
 ```toml
 [dependencies]
-runic-markdown = { git = "ssh://git@github.com/ViniTamanhao/runic.git", tag = "v0.2.4" }
+runic-markdown = { git = "https://github.com/ViniTamanhao/runic.git", rev = "RUNIC_COMMIT" }
 ```
 
 Cargo reads the libraries' workspace metadata from their checkout. It resolves

@@ -1,6 +1,6 @@
 # Desktop smoke test
 
-This is a human checklist. Physical-input checks remain open for v0.2.5 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
+This is a human checklist. Physical-input checks remain open for v0.3.0 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
 In a fresh [development shell](../README.md#develop), run `just build` and prepare two instances with the same private state root:
 
@@ -14,7 +14,7 @@ target/debug/runic &
 second=$!
 ```
 
-- [ ] **Contextual concealment & reveal**: In **Live Preview** mode, verify inactive `# `, `**`, `*`, `` ` ``, `[`/`](url)`, `> ` and fenced code markers take zero visual space. Move caret into each construct via arrows and mouse click; confirm delimiters reveal in teal and every byte is editable. Toggle `Ctrl+E` to **Markdown** and back; confirm selection, caret visibility and undo history survive.
+- [ ] **Contextual concealment & reveal**: In **Live Preview** mode, verify inactive `# `, `**`, `*`, `` ` ``, `[`/`](url)`, `> ` and fenced code markers take zero visual space. Move caret into each construct via arrows and mouse click; confirm delimiters reveal in warm orange and every byte is editable. Toggle `Ctrl+E` to **Markdown** and back; confirm selection, caret visibility and undo history survive.
 - [ ] **Formatting shortcuts & repeated toggles**: Test `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, `` Ctrl+` ``, `Ctrl+1`–`Ctrl+6` and `Ctrl+Shift+X` on selections, collapsed carets, nested bold+italic (`***hello***`), task items (`- [ ] Buy groceries`), multi-paragraph selections, mixed selections and inside code blocks (no-op). Press `Ctrl+I` and `Ctrl+B` repeatedly and hold them down; confirm delimiters never accumulate, each command undoes in one `Ctrl+Z` step, and no-op commands do not mark the document dirty.
 - [ ] **Find & `Alt+C`**: Press `Ctrl+F`, search for `**` and a distant Unicode match. Verify concealed delimiters overlapped by matches reveal and highlight cleanly. Toggle Match case with `Alt+C` (confirm `Ctrl+I` no longer conflicts). Close Find with `Esc` and verify caret lands at the active match.
 - [ ] **Standalone embedding example**: Run `just example`. Verify **Live Preview** / **Markdown** switching, formatting buttons and shortcuts, Find (`Ctrl+F` / `Alt+C`), and live revision/byte status updates without `runic-app`.
@@ -43,14 +43,14 @@ After `just build`, run `python scripts/navigation.py`. Inspect the finder, cont
 
 Automated local evidence for this revision includes light and dark headless trees and captures, a scripted Wayland finder → content search → second occurrence → replacement and explicit save, and the separate native save, SIGKILL recovery and portal-failure replays. Physical keyboard and IME checks remain manual.
 
-## Native macOS Apple Silicon checklist (v0.2.5)
+## Native macOS Apple Silicon checklist (v0.3.0)
 
 Automated macOS CI (`macos-15`, arm64) validates compilation, unit/Runtime tests, headless CPU-first rendering (`RUNE_CPU_FIRST=only`), external integration, and `Runic.app` bundle structure/codesign/lipo. Physical sign-off is pending. On an Apple Silicon Mac running macOS 13 or later, record the commit, archive digest, OS version, hardware and results for each check. Use a disposable account with XDG overrides unset to test default storage.
 
 ```sh
 # In the directory containing the archive and checksum
-shasum -a 256 -c runic-0.2.5-macos-aarch64.tar.gz.sha256
-tar -xzf runic-0.2.5-macos-aarch64.tar.gz
+shasum -a 256 -c runic-0.3.0-macos-aarch64.tar.gz.sha256
+tar -xzf runic-0.3.0-macos-aarch64.tar.gz
 # Open Runic.app via Finder (right-click -> Open, or System Settings -> Privacy & Security -> Open Anyway)
 ```
 

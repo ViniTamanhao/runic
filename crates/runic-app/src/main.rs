@@ -1,5 +1,6 @@
 mod config;
 mod document;
+mod icons;
 mod navigator;
 mod platform;
 mod recovery;
@@ -95,6 +96,7 @@ struct App {
     next_doc_id: u64,
     mode: Mode,
     dark: Option<bool>,
+    menu: Option<view::Menu>,
     pending: Option<Action>,
     close_after_save: Option<DocId>,
     error: Option<String>,
@@ -119,6 +121,7 @@ impl Default for App {
             next_doc_id: 2,
             mode: Mode::Hybrid,
             dark: None,
+            menu: None,
             pending: None,
             close_after_save: None,
             error: None,
@@ -212,6 +215,7 @@ impl App {
             .map(|d| d.id)
     }
 
+    #[cfg(test)]
     pub(crate) fn active_dirty(&self) -> bool {
         self.active_doc().is_some_and(OpenDocument::dirty)
     }
@@ -423,7 +427,7 @@ impl App {
         self.error = warning;
         let (x, y) = self.active_doc().unwrap().scroll.get();
         tx.scroll_to_instant_f64("page", x, y);
-        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        crate::view::reveal_tab(id, tx);
         self.focus_active(tx);
     }
 
@@ -474,7 +478,8 @@ impl App {
         }
     }
 
-    fn set_dark(&mut self, dark: Option<bool>) {
+    fn set_dark(&mut self, dark: Option<bool>, tx: &mut Tx) {
+        tx.instant();
         self.dark = dark;
         let pref = ThemePreference::from_dark_override(dark);
         if let Err(e) = self
@@ -486,6 +491,7 @@ impl App {
     }
 
     fn set_mode(&mut self, mode: Mode, tx: &mut Tx) {
+        tx.instant();
         self.mode = mode;
         let active_id = self.active;
         for doc in &mut self.docs {
@@ -514,6 +520,7 @@ impl App {
     }
 
     fn toggle_sidebar(&mut self, tx: &mut Tx) {
+        tx.instant();
         self.explorer.visible = !self.explorer.visible;
         if !self.explorer.visible {
             self.explorer.inline = None;
@@ -570,7 +577,7 @@ impl App {
             .map(|d| d.scroll.get())
             .unwrap_or((0., 0.));
         tx.scroll_to_instant_f64("page", sx, sy);
-        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        crate::view::reveal_tab(id, tx);
         self.sync_explorer_selection_for(id);
         self.focus_active(tx);
     }
@@ -613,7 +620,7 @@ impl App {
         ));
         self.active = Some(id);
         tx.scroll_to_instant_f64("page", 0., 0.);
-        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        crate::view::reveal_tab(id, tx);
         self.focus_active(tx);
         id
     }
@@ -671,7 +678,7 @@ impl App {
         self.sync_explorer_selection_for(id);
         if let Some(tx) = tx {
             tx.scroll_to_instant_f64("page", 0., 0.);
-            tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+            crate::view::reveal_tab(id, tx);
             self.focus_active(tx);
         }
     }
@@ -702,6 +709,8 @@ impl App {
         if !self.cleanup_doc(id) {
             return;
         }
+        // Closing the last or an inactive tab has no subsequent reveal.
+        tx.instant();
         let was_active = self.active == Some(id);
         self.docs.remove(idx);
         self.pending = None;
@@ -857,6 +866,7 @@ impl App {
     }
 
     fn request(&mut self, action: Action, tx: &mut Tx) {
+        self.menu = None;
         self.nav.close();
         self.recovery.dismiss_offers();
         self.explorer.inline = None;
@@ -1123,6 +1133,7 @@ impl App {
     }
 
     fn search(&mut self, tx: &mut Tx) {
+        tx.instant();
         if self.active.is_none() {
             return;
         }
@@ -1407,6 +1418,7 @@ impl App {
             } else if let Some(doc) = self.active_doc_mut()
                 && doc.editor.search().is_open()
             {
+                tx.instant();
                 doc.editor.close_search(tx);
                 return;
             }
@@ -1428,6 +1440,9 @@ impl App {
     }
 
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.menu.is_some() {
+            return false;
+        }
         let active_composing = self
             .active_doc()
             .is_some_and(|d| d.editor.is_composing() || d.editor.search().is_composing());
@@ -1483,8 +1498,8 @@ impl App {
             }
             Key::Command('f') if !shift => self.search(tx),
             Key::Command('e') if !shift => self.toggle_mode(tx),
-            Key::Command('l') if shift => self.set_dark(Some(false)),
-            Key::Command('k') if shift => self.set_dark(Some(true)),
+            Key::Command('l') if shift => self.set_dark(Some(false), tx),
+            Key::Command('k') if shift => self.set_dark(Some(true), tx),
             Key::Command('d') if shift && self.pending.is_some() => self.confirm_pending(tx),
             Key::Function(5) => self.refresh_files(tx),
             Key::Function(6) if self.explorer.visible && self.workspace.is_some() => {

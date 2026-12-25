@@ -591,6 +591,8 @@ impl Editor {
             .px(10.)
             .py(6.)
             .fill(theme.wash)
+            .focus_ring(1.5, -1.5, theme.accent)
+            .focus_ring_always()
             .radius(Theme::RADIUS)
             .color(theme.ink)
             .caret(theme.caret, theme.selection)

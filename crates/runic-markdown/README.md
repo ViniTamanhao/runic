@@ -17,4 +17,4 @@ assert_eq!(source, "**café**");
 
 Use the returned selection in the updated source. A command can return
 `None` or select a link destination without changing bytes.
-See the [integration guide](https://github.com/ViniTamanhao/runic/blob/main/docs/external-integration.md) for private Git access.
+See the [integration guide](https://github.com/ViniTamanhao/runic/blob/main/docs/external-integration.md) for Git access.

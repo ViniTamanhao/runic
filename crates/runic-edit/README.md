@@ -21,5 +21,5 @@ Observe interactive edits with `EditorView::on_change`. Compare revisions around
 direct calls. For multiple fields give each a unique name and a matching scroll
 viewport. Use the [tested consumer manifest](https://github.com/ViniTamanhao/runic/blob/main/examples/external/Cargo.toml)
 and [integration guide](https://github.com/ViniTamanhao/runic/blob/main/docs/external-integration.md) for Rust 1.99.1,
-the Rune pin and private Git setup. See the
+the Rune pin and Git setup. See the
 [API guide](https://github.com/ViniTamanhao/runic/blob/main/docs/editor-api.md) for search, shortcuts and history.
