@@ -1,4 +1,4 @@
-//! Static 16-point strokes. Rune rasterizes and tints them with the control.
+//! Static vector shapes. Rune rasterizes and tints them with the control.
 use rune::Icon;
 
 macro_rules! glyph {
@@ -37,3 +37,15 @@ glyph!(
     "M1 8Q8 -2 15 8Q8 18 1 8Z M10 8A2 2 0 1 1 6 8A2 2 0 1 1 10 8"
 );
 glyph!(SOURCE, "M5 5L2 8L5 11 M11 5L14 8L11 11 M9 3L7 13");
+
+// Concave quarter circles connecting the selected tab to the paper.
+pub static TAB_LEFT: Icon = Icon {
+    name: "runic-tab-left",
+    view: 10.,
+    body: r#"<path fill="currentColor" d="M0 10A10 10 0 0 0 10 0V10Z"/>"#,
+};
+pub static TAB_RIGHT: Icon = Icon {
+    name: "runic-tab-right",
+    view: 10.,
+    body: r#"<path fill="currentColor" d="M0 0A10 10 0 0 0 10 10H0Z"/>"#,
+};

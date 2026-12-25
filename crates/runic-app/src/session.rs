@@ -282,7 +282,7 @@ impl App {
             && Some(id) == self.active
         {
             tx.scroll_to_instant_f64("page", x, y);
-            tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+            crate::view::reveal_tab(id, tx);
             changed = true;
         }
         if let Some(session) = &mut self.session {

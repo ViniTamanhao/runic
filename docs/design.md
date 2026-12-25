@@ -47,11 +47,15 @@ Formatting commands operate on the underlying Markdown source in both **Markdown
 
 The Rex and Tern brief calls for restraint. [Bear’s editor-only workflow](https://blog.bear.app/2021/04/celebrate-shakespeare-day-with-bear-10-tips-to-read-and-write-more-efficiently/) informed the collapsible sidebar. [Zed’s project panel](https://zed.dev/docs/project-panel) informed the link between active tab, tree highlight and keyboard navigation.
 
-The 46-point header combines the document tabs and writing controls. The selected tab shares the page’s paper color and meets its top edge flush, with only the upper corners rounded. The folder icon opens the [File menu](images/file-menu.png). The **+** stays visible as tabs scroll. Use the wheel or Ctrl+Tab to traverse overflow. Each tab shows its own dirty dot and close button. The magnifier opens and closes Find. **Aa** toggles case sensitivity. Find reveals matching syntax and retains separate query history.
+The 46-point header combines the document tabs and writing controls. The selected tab rises 32 points above the paper. Its 10-point upper corners turn inward and its lower curves sweep outward into the page. The first tab starts 16 points inside the strip, leaving six points between the curve and the sidebar. The filename, close button and writing controls share a centerline.
 
-The eye and code icons switch between Live Preview and Markdown. Labels appear at 700 points, or 860 with a visible sidebar. In smaller windows hover for names. The empty window pairs each action with its shortcut.
+[Chromium’s tab geometry](https://chromium.googlesource.com/chromium/src/%2B/bfe4d0f3141035d46858b92f00807452ca7bf1e9/chrome/browser/ui/views/tabs/tab_style_views.cc) informed the outward curves. [Apple’s design guidance](https://developer.apple.com/videos/play/wwdc2025/356/?time=726) informed the relationship between the mode switch’s inner and outer radii. The dimensions are specific to Runic.
 
-When the sidebar is visible, its divider continues through the header. The tab strip starts at the page edge, even without an open folder. Navigation and file rows share a 28-point height and the same icon and label columns.
+The folder icon opens the [File menu](images/file-menu.png). The **+** stays visible as tabs scroll. Use the wheel or Ctrl+Tab to traverse overflow. Each tab shows its own dirty dot and close button. The magnifier opens and closes Find. **Aa** toggles case sensitivity. Find reveals matching syntax and retains separate query history.
+
+The mode switch shows Live Preview and Markdown as labels at 700 points, or 860 with a visible sidebar. Below those widths it uses the eye and code icons. In smaller windows hover for names. The empty window pairs each action with its shortcut.
+
+When the sidebar is visible, its divider continues through the header. The tab strip aligns with the page edge, even without an open folder. Switching tabs brings the selected tab and its close button into view. Navigation and file rows share a 28-point height and the same icon and label columns.
 
 The [workspace](images/workspace-light.png) puts Find file and Search text above the tree. Create files and folders beside **Files**. Click the workspace name to [switch, close or refresh](images/workspace-actions.png). A selected path appears above its Rename, Move and Delete actions. Right-click another entry to act on it without opening it. Arrow keys navigate menus, Enter invokes the focused item and Escape dismisses the menu. F6 focuses the tree and Esc returns to writing. Confirmation banners keep the document visible.
 

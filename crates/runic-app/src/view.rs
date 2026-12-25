@@ -4,6 +4,12 @@ use runic_edit::{Mode, Theme};
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const HEADER_HEIGHT: f32 = 46.;
+const TAB_HEIGHT: f32 = 32.;
+const TAB_RADIUS: f32 = 10.;
+const TAB_INSET: f32 = 16.;
+const TAB_BASE: f32 = 6.;
+// Keep all toolbar controls centered on the tab label above the curved base.
+const CONTROL_OFFSET: f32 = HEADER_HEIGHT - TAB_HEIGHT - TAB_BASE;
 const SIDEBAR_ROW: f32 = 28.;
 
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
@@ -36,8 +42,8 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             let symbol = match key {
                 "sidebar" => Some(&icons::FILES),
                 "file-menu" => Some(&icons::FOLDER),
-                "hybrid" => Some(&icons::PREVIEW),
-                "source" => Some(&icons::SOURCE),
+                "hybrid" if compact => Some(&icons::PREVIEW),
+                "source" if compact => Some(&icons::SOURCE),
                 "find" => Some(&icons::SEARCH),
                 "theme" => Some(&icons::APPEARANCE),
                 "prev" => Some(&icons::UP),
@@ -56,7 +62,11 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .center_y()
                 .gap(6.)
                 .px(8.)
-                .h(30.)
+                .h(if matches!(key, "hybrid" | "source") {
+                    26.
+                } else {
+                    30.
+                })
                 .radius(Theme::RADIUS)
                 .focus_ring(1.5, -1., t.accent)
                 .hover_fill(t.hover())
@@ -76,10 +86,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                     "find" => format!("Find in document · {}F", crate::platform::PRIMARY_MOD_LABEL),
                     _ => name.to_owned(),
                 };
-                control = control.help(help);
-                if compact || !matches!(key, "hybrid" | "source") {
-                    return control;
-                }
+                return control.help(help);
             }
             let caption = if key == "case" {
                 control = control.help(name);
@@ -93,6 +100,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let active_doc = state.active_doc();
     let mut files = row()
         .key("file-controls")
+        .pt(CONTROL_OFFSET)
         .h(HEADER_HEIGHT)
         .px(6.)
         .gap(2.)
@@ -164,26 +172,25 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         let mode = open.editor.mode();
         header = header
             .child(tab_bar_view(state, t, motion, narrow).mr(2.))
-            .child(button(
-                "find",
-                "Find",
-                open.editor.search().is_open(),
-                |s, tx| {
+            .child(
+                button("find", "Find", open.editor.search().is_open(), |s, tx| {
                     if s.active_doc().is_some_and(|d| d.editor.search().is_open()) {
                         tx.instant();
                         s.active_editor_mut().close_search(tx);
                     } else {
                         s.search(tx);
                     }
-                },
-            ))
+                })
+                .mt(CONTROL_OFFSET),
+            )
             .child(
                 row()
+                    .mt(CONTROL_OFFSET)
                     .gap(1.)
                     .mx(2.)
                     .px(2.)
                     .py(2.)
-                    .radius(Theme::RADIUS)
+                    .radius(Theme::RADIUS + 2.)
                     .fill(t.paper)
                     .child(button(
                         "hybrid",
@@ -201,16 +208,21 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     } else {
         header = header.child(row().grow(1.));
     }
-    let mut root = root.child(header.child(button(
-        "theme",
-        if dark { "Light" } else { "Dark" },
-        false,
-        if dark {
-            |s, _| s.set_dark(Some(false))
-        } else {
-            |s, _| s.set_dark(Some(true))
-        },
-    )));
+    let mut root = root.child(
+        header.child(
+            button(
+                "theme",
+                if dark { "Light" } else { "Dark" },
+                false,
+                if dark {
+                    |s, _| s.set_dark(Some(false))
+                } else {
+                    |s, _| s.set_dark(Some(true))
+                },
+            )
+            .mt(CONTROL_OFFSET),
+        ),
+    );
 
     if let Some(action) = &state.pending {
         match action {
@@ -484,7 +496,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
-    let tab_limit = if narrow { 136. } else { 240. };
+    let tab_limit = if narrow { 120. } else { 240. };
     let titles = state.tab_titles();
     let mut strip = row()
         .key("tab-strip")
@@ -494,18 +506,16 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
         .min_w(0.)
         .scroll_x()
         .scroll_x_wheel(true)
-        .scroll_edge_fade(16.)
-        .scroll_margin(8.)
-        .pr(6.)
-        .pt(Theme::RADIUS)
-        .gap(2.);
+        .scroll_edge_fade(6.)
+        .scroll_margin(TAB_INSET)
+        .px(TAB_INSET)
+        .pt(HEADER_HEIGHT - TAB_HEIGHT)
+        .gap(TAB_RADIUS);
 
     for (open, (_, title)) in state.docs.iter().zip(titles) {
         let id = open.id;
         let is_active = state.active == Some(id);
         let is_dirty = open.dirty();
-        let tab_fill = if is_active { t.paper } else { t.wash };
-        let tab_hover = if is_active { t.paper } else { t.hover() };
 
         let mut select = row()
             .key(format!("tab-{}", id.0))
@@ -519,9 +529,9 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
             .preserve_focus_on_press(true)
             .center_y()
             .gap(5.)
-            .pl(10.)
+            .pl(12.)
             .pr(6.)
-            .py(6.)
+            .h(TAB_HEIGHT - TAB_BASE)
             .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
 
         if open.external {
@@ -556,26 +566,42 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
             .child(icon(&icons::CLOSE, 14.).color(t.secondary))
             .on_press(move |s: &mut App, tx: &mut Tx| s.request_close_tab(id, tx));
 
-        let tab = row()
+        let mut tab = row()
             .key(format!("tab-item-{}", id.0))
             .center_y()
-            .h(HEADER_HEIGHT - Theme::RADIUS)
-            // Extend the paper to the page while keeping the label on the toolbar baseline.
-            .pb(Theme::RADIUS)
+            .h(TAB_HEIGHT)
+            .pb(TAB_BASE)
             .shrink_by(0.)
-            .fill(tab_fill)
-            .hover_fill(tab_hover)
-            .hover_motion(motion, motion)
-            .corners([Theme::RADIUS, Theme::RADIUS, 0., 0.])
+            .corners([TAB_RADIUS, TAB_RADIUS, 0., 0.])
             .max_w(tab_limit)
             .child(select)
             .child(close_btn);
 
+        if is_active {
+            // Paint outside the hit area so selection never changes tab widths.
+            tab = tab
+                .fill(t.paper)
+                .child(icon(&icons::TAB_LEFT, TAB_RADIUS).color(t.paper).pin(
+                    Some(-TAB_RADIUS),
+                    None,
+                    None,
+                    Some(0.),
+                ))
+                .child(icon(&icons::TAB_RIGHT, TAB_RADIUS).color(t.paper).pin(
+                    None,
+                    None,
+                    Some(-TAB_RADIUS),
+                    Some(0.),
+                ));
+        } else {
+            tab = tab.hover_fill(t.hover()).hover_motion(motion, motion);
+        }
         strip = strip.child(tab);
     }
 
     let add_btn = row()
         .key("tab-new")
+        .mt(CONTROL_OFFSET)
         .role("button")
         .focusable(true)
         .label("New tab")
@@ -584,7 +610,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
         .shrink_by(0.)
         .px(10.)
         .py(6.)
-        .mx(4.)
+        .mx(2.)
         .radius(Theme::RADIUS)
         .fill(t.wash)
         .hover_fill(t.hover())
@@ -1405,4 +1431,9 @@ impl Menu {
             ),
         }
     }
+}
+
+// Include Close in the reveal target. The scroll margin accommodates both curves.
+pub(super) fn reveal_tab(id: super::DocId, tx: &mut Tx) {
+    tx.scroll_into_view_in("tab-strip", format!("tab-item-{}", id.0));
 }

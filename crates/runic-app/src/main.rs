@@ -427,7 +427,7 @@ impl App {
         self.error = warning;
         let (x, y) = self.active_doc().unwrap().scroll.get();
         tx.scroll_to_instant_f64("page", x, y);
-        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        crate::view::reveal_tab(id, tx);
         self.focus_active(tx);
     }
 
@@ -575,7 +575,7 @@ impl App {
             .map(|d| d.scroll.get())
             .unwrap_or((0., 0.));
         tx.scroll_to_instant_f64("page", sx, sy);
-        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        crate::view::reveal_tab(id, tx);
         self.sync_explorer_selection_for(id);
         self.focus_active(tx);
     }
@@ -618,7 +618,7 @@ impl App {
         ));
         self.active = Some(id);
         tx.scroll_to_instant_f64("page", 0., 0.);
-        tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+        crate::view::reveal_tab(id, tx);
         self.focus_active(tx);
         id
     }
@@ -676,7 +676,7 @@ impl App {
         self.sync_explorer_selection_for(id);
         if let Some(tx) = tx {
             tx.scroll_to_instant_f64("page", 0., 0.);
-            tx.scroll_into_view_in("tab-strip", format!("tab-{}", id.0));
+            crate::view::reveal_tab(id, tx);
             self.focus_active(tx);
         }
     }

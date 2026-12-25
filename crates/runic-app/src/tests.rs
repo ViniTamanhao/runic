@@ -2517,7 +2517,7 @@ fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
             }
         }
         assert!(rect("tab-item-1")[2] <= 240.);
-        assert_eq!(rect("tab-item-1")[0], rect("page")[0]);
+        assert_eq!(rect("tab-item-1")[0] - rect("page")[0], 16.);
         assert_eq!(rect("file-controls")[2], rect("explorer")[2]);
         press(&mut rt, Key::Escape, false);
         rt.update(|_, tx| tx.focus("source", true));
@@ -2582,10 +2582,12 @@ fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
     for width in [580., 700., 860.] {
         let mut app = App::default();
         assert!(app.open_workspace_now(root.clone(), false, false));
-        assert!(app.open_file(file.clone(), None));
-        let id = app.active.unwrap();
         let mut rt = Runtime::new(app, view, (width, 320.), Env::new(false, 1.));
         rt.frame(0.);
+        click_key(&mut rt, "tree-row-0");
+        rt.frame(0.5);
+        let id = rt.state.active.unwrap();
+        assert_eq!(active_doc(&rt).path.as_ref(), Some(&file));
         click_key(&mut rt, "workspace-menu");
         let elements = rt.elements();
         let rect = |key: &str| {
@@ -2597,7 +2599,13 @@ fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
         };
         let [x, _, w, _] = rect("tab-strip");
         let [tab_left, top, _, height] = rect(&format!("tab-item-{}", id.0));
-        assert_eq!(tab_left, rect("page")[0]);
+        assert_eq!(tab_left - rect("page")[0], 16.);
+        assert_eq!(height, 32.);
+        let center = |[_, y, _, h]: [f32; 4]| y + h / 2.;
+        let label = center(rect(&format!("tab-{}", id.0)));
+        for key in ["file-menu", "tab-new", "find", "hybrid", "source", "theme"] {
+            assert!((center(rect(key)) - label).abs() < 0.01, "{key} at {width}");
+        }
         assert!((top + height - rect("page")[1]).abs() < 0.01);
         let [left, _, size, _] = rect(&format!("tab-close-{}", id.0));
         assert!(
@@ -2610,4 +2618,37 @@ fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
         assert!(ed(&rt).is_focused());
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn switching_overflow_tabs_reveals_both_curves_and_close_control() {
+    let mut rt = Runtime::new(App::default(), view, (580., 320.), Env::new(true, 1.));
+    rt.frame(0.);
+    let first = rt.state.active.unwrap();
+    for _ in 0..7 {
+        shortcut(&mut rt, 't', false);
+    }
+    let last = rt.state.active.unwrap();
+    for id in [last, first, last] {
+        rt.update(|s, tx| s.activate_doc(id, tx));
+        rt.frame(0.5);
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [x, _, w, _] = rect("tab-strip");
+        let [left, y, width, height] = rect(&format!("tab-item-{}", id.0));
+        assert!(
+            left >= x + 10. && left + width + 10. <= x + w + 0.01,
+            "{x} {w} {left} {width}"
+        );
+        assert_eq!(y + height, rect("page")[1]);
+        assert!(ed(&rt).is_focused());
+    }
+    click_key(&mut rt, &format!("tab-close-{}", last.0));
+    assert!(!rt.state.docs.iter().any(|doc| doc.id == last));
 }
