@@ -47,7 +47,7 @@ Formatting commands operate on the underlying Markdown source in both **Markdown
 
 The Rex and Tern brief calls for restraint. [Bear’s editor-only workflow](https://blog.bear.app/2021/04/celebrate-shakespeare-day-with-bear-10-tips-to-read-and-write-more-efficiently/) informed the collapsible sidebar. [Zed’s project panel](https://zed.dev/docs/project-panel) informed the link between active tab, tree highlight and keyboard navigation.
 
-The 46-point header combines the document tabs and writing controls. The folder icon opens the [File menu](images/file-menu.png). The **+** stays visible as tabs scroll. Use the wheel or Ctrl+Tab to traverse overflow. Each tab shows its own dirty dot and close button. The magnifier opens and closes Find. **Aa** toggles case sensitivity. Find reveals matching syntax and retains separate query history.
+The 46-point header combines the document tabs and writing controls. The selected tab shares the page’s paper color and meets its top edge flush, with only the upper corners rounded. The folder icon opens the [File menu](images/file-menu.png). The **+** stays visible as tabs scroll. Use the wheel or Ctrl+Tab to traverse overflow. Each tab shows its own dirty dot and close button. The magnifier opens and closes Find. **Aa** toggles case sensitivity. Find reveals matching syntax and retains separate query history.
 
 The eye and code icons switch between Live Preview and Markdown. Labels appear at 700 points, or 860 with a visible workspace. In smaller windows hover for names. The empty window pairs each action with its shortcut.
 

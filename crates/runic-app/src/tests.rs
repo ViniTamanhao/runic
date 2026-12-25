@@ -2594,6 +2594,9 @@ fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
                 .rect
         };
         let [x, _, w, _] = rect("tab-strip");
+        let [tab_left, top, _, height] = rect(&format!("tab-item-{}", id.0));
+        assert!(tab_left >= rect("page")[0]);
+        assert!((top + height - rect("page")[1]).abs() < 0.01);
         let [left, _, size, _] = rect(&format!("tab-close-{}", id.0));
         assert!(
             left >= x && left + size <= x + w,

@@ -3,6 +3,7 @@ use rune::{Curve, Cx, El, ScrollPos, TextStyle, Tx, col, icon, row, text, text_i
 use runic_edit::{Mode, Theme};
 
 const SIDEBAR_WIDTH: f32 = 240.;
+const HEADER_HEIGHT: f32 = 46.;
 
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let dark = state.dark.unwrap_or_else(|| cx.system_dark());
@@ -93,7 +94,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .key("header")
         .instant_changes()
         .w_full()
-        .h(46.)
+        .h(HEADER_HEIGHT)
         .px(8.)
         .gap(2.)
         .center_y()
@@ -117,7 +118,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .preserve_focus_on_press(true)
                 .hover_fill(t.hover())
                 .radius(Theme::RADIUS)
-                .w(if narrow { 112. } else { SIDEBAR_WIDTH - 80. })
+                .w(SIDEBAR_WIDTH - 80.)
                 .min_w(0.)
                 .px(6.)
                 .h(28.)
@@ -464,7 +465,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
-    let tab_limit = if narrow { 180. } else { 240. };
+    let tab_limit = if narrow { 136. } else { 240. };
     let titles = state.tab_titles();
     let mut strip = row()
         .key("tab-strip")
@@ -477,7 +478,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
         .scroll_edge_fade(16.)
         .scroll_margin(8.)
         .px(6.)
-        .py(5.)
+        .pt(Theme::RADIUS)
         .gap(2.);
 
     for (open, (_, title)) in state.docs.iter().zip(titles) {
@@ -539,11 +540,14 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
         let tab = row()
             .key(format!("tab-item-{}", id.0))
             .center_y()
+            .h(HEADER_HEIGHT - Theme::RADIUS)
+            // Extend the paper to the page while keeping the label on the toolbar baseline.
+            .pb(Theme::RADIUS)
             .shrink_by(0.)
             .fill(tab_fill)
             .hover_fill(tab_hover)
             .hover_motion(motion, motion)
-            .radius(Theme::RADIUS)
+            .corners([Theme::RADIUS, Theme::RADIUS, 0., 0.])
             .max_w(tab_limit)
             .child(select)
             .child(close_btn);
