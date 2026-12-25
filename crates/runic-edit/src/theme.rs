@@ -19,7 +19,7 @@ impl Theme {
     pub const WIDTH: f32 = 756.;
     pub const GUTTER: f32 = 32.;
     pub const RADIUS: f32 = 7.;
-    pub const HOVER_SECONDS: f32 = 0.12;
+    pub const HOVER_SECONDS: f32 = 0.08;
     pub const BODY: TextStyle = TextStyle::new(17., 400.).lh(28.);
     pub const LABEL: TextStyle = TextStyle::new(13., 500.);
 

@@ -478,7 +478,8 @@ impl App {
         }
     }
 
-    fn set_dark(&mut self, dark: Option<bool>) {
+    fn set_dark(&mut self, dark: Option<bool>, tx: &mut Tx) {
+        tx.instant();
         self.dark = dark;
         let pref = ThemePreference::from_dark_override(dark);
         if let Err(e) = self
@@ -490,6 +491,7 @@ impl App {
     }
 
     fn set_mode(&mut self, mode: Mode, tx: &mut Tx) {
+        tx.instant();
         self.mode = mode;
         let active_id = self.active;
         for doc in &mut self.docs {
@@ -707,6 +709,8 @@ impl App {
         if !self.cleanup_doc(id) {
             return;
         }
+        // Closing the last or an inactive tab has no subsequent reveal.
+        tx.instant();
         let was_active = self.active == Some(id);
         self.docs.remove(idx);
         self.pending = None;
@@ -1414,6 +1418,7 @@ impl App {
             } else if let Some(doc) = self.active_doc_mut()
                 && doc.editor.search().is_open()
             {
+                tx.instant();
                 doc.editor.close_search(tx);
                 return;
             }
@@ -1493,8 +1498,8 @@ impl App {
             }
             Key::Command('f') if !shift => self.search(tx),
             Key::Command('e') if !shift => self.toggle_mode(tx),
-            Key::Command('l') if shift => self.set_dark(Some(false)),
-            Key::Command('k') if shift => self.set_dark(Some(true)),
+            Key::Command('l') if shift => self.set_dark(Some(false), tx),
+            Key::Command('k') if shift => self.set_dark(Some(true), tx),
             Key::Command('d') if shift && self.pending.is_some() => self.confirm_pending(tx),
             Key::Function(5) => self.refresh_files(tx),
             Key::Function(6) if self.explorer.visible && self.workspace.is_some() => {

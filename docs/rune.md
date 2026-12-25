@@ -6,6 +6,12 @@ From e53d2ef2f to [6e57ad774e94b3409cd24ba138678b43e7e9ff5a](https://github.com/
 
 Use [El::conceal](../references/rune/crates/rune-el/src/el/text/spans.rs), [post-layout reads](../references/rune/crates/rune-el/src/el/tx/rects.rs), [focus rings](../references/rune/crates/rune-el/src/el/focus/ring.rs) and [static icons](../references/rune/crates/rune-text-types/src/icon/mod.rs). The [runtime caret request](../references/rune/crates/rune-runtime/src/runtime/selection/caret.rs) is hidden and unavailable through the public Tx used here. Retain the highlight-based follow path. No new animation or backdrop features are needed. See [performance](performance.md) for end-to-end results.
 
+### Tab switching
+
+Rune’s [instant_changes](../references/rune/crates/rune-el/src/el/motion.rs) applies layout immediately but leaves color springs running. In the [previous capture](images/tab-switch-before.png), the document had changed while the previous tab still had 84% fill opacity. The [updated capture](images/tab-switch-after.png) shows the selected tab and explorer row on the same frame as the document. The app uses [Tx::instant](../references/rune/crates/rune-el/src/el/tx.rs) for the selection change. Hover keeps its own timing.
+
+For the headless comparison, use a fresh isolated Notebook workspace with Carriage.md from scripts/carriage.md and a short Notes.md. At 900×440, light, scale 1, click tree-row-0 at 0.1 s, tree-row-1 at 0.5 s and tab-1 at 1.2 s. Inspect the tree and PNG at 1.30 s. Over the full 1.90 s replay Rune reported 87 animating frames before and 12 after. These counts cover the whole interaction, including hover. They do not measure native input latency.
+
 ### Single-row header refinement
 
 At the same Rune pin, the 860×780 headless captures put the 756-point editor at y=46, previously y=88. The Find replay focuses the query and reports 2 / 12. See [workspace and menu captures](design.md#chrome-and-orientation).

@@ -215,9 +215,9 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 if dark { "Light" } else { "Dark" },
                 false,
                 if dark {
-                    |s, _| s.set_dark(Some(false))
+                    |s, tx| s.set_dark(Some(false), tx)
                 } else {
-                    |s, _| s.set_dark(Some(true))
+                    |s, tx| s.set_dark(Some(true), tx)
                 },
             )
             .mt(CONTROL_OFFSET),
@@ -529,7 +529,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
             .preserve_focus_on_press(true)
             .center_y()
             .gap(5.)
-            .pl(12.)
+            .pl(16.)
             .pr(6.)
             .h(TAB_HEIGHT - TAB_BASE)
             .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
@@ -538,7 +538,15 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
             select = select.child(text("!").font(Theme::CAPTION).color(t.code));
         }
         if is_dirty {
-            select = select.child(text("●").font(Theme::CAPTION).color(t.accent));
+            // The dot occupies the leading inset so edits never move adjacent tabs.
+            select = select.child(
+                row()
+                    .w(6.)
+                    .h(6.)
+                    .radius(3.)
+                    .fill(t.accent)
+                    .absolute(5., (TAB_HEIGHT - TAB_BASE - 6.) / 2.),
+            );
         }
         select = select.child(
             text(title.clone())
@@ -1435,5 +1443,7 @@ impl Menu {
 
 // Include Close in the reveal target. The scroll margin accommodates both curves.
 pub(super) fn reveal_tab(id: super::DocId, tx: &mut Tx) {
+    // instant_changes() keeps color springs. Commit the tab and tree fills with the page.
+    tx.instant();
     tx.scroll_into_view_in("tab-strip", format!("tab-item-{}", id.0));
 }

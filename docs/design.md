@@ -41,7 +41,7 @@ Formatting commands operate on the underlying Markdown source in both **Markdown
 
 ## Visual tokens
 
-[Theme](../crates/runic-edit/src/theme.rs) pairs warm paper (#fbf9f4) and near-black (#151515) with neutral secondary surfaces. Orange marks active syntax, links, caret and selected controls. Hover uses neutral ink. The centered writing field caps at 756 points with 32-point gutters. Body type is 17 on 28, headings descend from 32 to 18, controls use 13 and secondary labels use 12. Default text colors are tested at 4.5:1 on paper, wash and selection. Existing hover feedback respects reduced motion.
+[Theme](../crates/runic-edit/src/theme.rs) pairs warm paper (#fbf9f4) and near-black (#151515) with neutral secondary surfaces. Orange marks active syntax, links, caret and selected controls. Hover uses neutral ink. The centered writing field caps at 756 points with 32-point gutters. Body type is 17 on 28, headings descend from 32 to 18, controls use 13 and secondary labels use 12. Default text colors are tested at 4.5:1 on paper, wash and selection. Hover feedback lasts 80 ms and respects reduced motion.
 
 ## Chrome and orientation
 
@@ -51,11 +51,11 @@ The 46-point header combines the document tabs and writing controls. The selecte
 
 [Chromium’s tab geometry](https://chromium.googlesource.com/chromium/src/%2B/bfe4d0f3141035d46858b92f00807452ca7bf1e9/chrome/browser/ui/views/tabs/tab_style_views.cc) informed the outward curves. [Apple’s design guidance](https://developer.apple.com/videos/play/wwdc2025/356/?time=726) informed the relationship between the mode switch’s inner and outer radii. The dimensions are specific to Runic.
 
-The folder icon opens the [File menu](images/file-menu.png). The **+** stays visible as tabs scroll. Use the wheel or Ctrl+Tab to traverse overflow. Each tab shows its own dirty dot and close button. The magnifier opens and closes Find. **Aa** toggles case sensitivity. Find reveals matching syntax and retains separate query history.
+The folder icon opens the [File menu](images/file-menu.png). The **+** stays visible as tabs scroll. Use the wheel or Ctrl+Tab to traverse overflow. Each tab reserves space for its dirty dot so the first edit, undo and save leave the other tabs in place. The magnifier opens and closes Find. **Aa** toggles case sensitivity. Find reveals matching syntax and retains separate query history.
 
 The mode switch shows Live Preview and Markdown as labels at 700 points, or 860 with a visible sidebar. Below those widths it uses the eye and code icons. In smaller windows hover for names. The empty window pairs each action with its shortcut.
 
-When the sidebar is visible, its divider continues through the header. The tab strip aligns with the page edge, even without an open folder. Switching tabs brings the selected tab and its close button into view. Navigation and file rows share a 28-point height and the same icon and label columns.
+When the sidebar is visible, its divider continues through the header. The tab strip aligns with the page edge, even without an open folder. Switching tabs brings the selected tab and its close button into view. The document, tab and file highlight change together on the first frame. Writing mode and theme changes also apply immediately. Navigation and file rows share a 28-point height and the same icon and label columns.
 
 The [workspace](images/workspace-light.png) puts Find file and Search text above the tree. Create files and folders beside **Files**. Click the workspace name to [switch, close or refresh](images/workspace-actions.png). A selected path appears above its Rename, Move and Delete actions. Right-click another entry to act on it without opening it. Arrow keys navigate menus, Enter invokes the focused item and Escape dismisses the menu. F6 focuses the tree and Esc returns to writing. Confirmation banners keep the document visible.
 

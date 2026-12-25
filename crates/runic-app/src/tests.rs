@@ -2479,6 +2479,14 @@ fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
         let revision = ed(&rt).revision();
         click_key(&mut rt, "theme");
         assert_eq!(rt.state.dark, Some(!dark));
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("shell"))
+                .unwrap()
+                .fill,
+            Theme::new(!dark).paper
+        );
         assert!(ed(&rt).is_focused());
         assert_eq!(ed(&rt).selection(), selection);
         assert_eq!(ed(&rt).revision(), revision);
@@ -2631,7 +2639,7 @@ fn switching_overflow_tabs_reveals_both_curves_and_close_control() {
     let last = rt.state.active.unwrap();
     for id in [last, first, last] {
         rt.update(|s, tx| s.activate_doc(id, tx));
-        rt.frame(0.5);
+        rt.frame(1. / 60.);
         let elements = rt.elements();
         let rect = |key: &str| {
             elements
@@ -2651,4 +2659,63 @@ fn switching_overflow_tabs_reveals_both_curves_and_close_control() {
     }
     click_key(&mut rt, &format!("tab-close-{}", last.0));
     assert!(!rt.state.docs.iter().any(|doc| doc.id == last));
+}
+
+#[test]
+fn tab_and_explorer_selection_land_with_the_document_on_the_first_frame() {
+    let root = isolated_unique("tab-motion");
+    std::fs::write(root.join("alpha.md"), "alpha\n".repeat(500)).unwrap();
+    std::fs::write(root.join("beta.md"), "beta\n".repeat(500)).unwrap();
+    for dark in [false, true] {
+        let mut app = App::default();
+        assert!(app.open_workspace_now(root.clone(), false, false));
+        let mut rt = Runtime::new(app, view, (900., 440.), Env::new(dark, 1.));
+        rt.frame(0.);
+        click_key(&mut rt, "tree-row-0");
+        click_key(&mut rt, "tree-row-1");
+        rt.frame(1.);
+        let theme = Theme::new(dark);
+        // Alternate pointer and keyboard without waiting for any transition.
+        for i in [0, 1, 0, 1] {
+            if i == 0 {
+                click_key(&mut rt, "tab-1");
+            } else {
+                press_key_mods(
+                    &mut rt,
+                    Key::Tab,
+                    Mods {
+                        ctrl: true,
+                        ..Mods::NONE
+                    },
+                );
+            }
+            let elements = rt.elements();
+            let fill = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .fill
+            };
+            assert!(ed(&rt).source().starts_with(["alpha", "beta"][i]));
+            assert_eq!(fill(&format!("tab-item-{}", i + 1)), theme.paper);
+            assert_eq!(fill(&format!("tab-item-{}", 2 - i)).a, 0.);
+            assert_eq!(fill(&format!("tree-row-{i}")), theme.selection);
+            assert_eq!(fill(&format!("tree-row-{}", 1 - i)), theme.wash);
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn dirty_indicator_does_not_shift_other_tabs() {
+    let mut rt = runtime("");
+    shortcut(&mut rt, 't', false);
+    click_key(&mut rt, "tab-1");
+    let before = rt.find("tab-2").unwrap();
+    press(&mut rt, Key::Text("a".into()), false);
+    assert!(rt.state.active_dirty());
+    assert_eq!(rt.find("tab-2").unwrap(), before);
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(rt.find("tab-2").unwrap(), before);
 }
