@@ -826,6 +826,22 @@ mod tests {
     }
 
     #[test]
+    fn nested_concealment_is_ordered_and_preserves_utf8() {
+        let source = "**a *東京* b** and [é](url)";
+        let ed = Editor::new(source);
+        let ranges = ed.concealed_ranges();
+        assert!(ranges.windows(2).all(|w| w[0].end <= w[1].start));
+        assert_eq!(
+            ranges
+                .iter()
+                .map(|r| &source[r.clone()])
+                .collect::<Vec<_>>(),
+            ["**", "*", "*", "**", "[", "](url)"]
+        );
+        assert_eq!(ed.source(), source);
+    }
+
+    #[test]
     fn contextual_concealment_hides_inactive_and_reveals_active() {
         let mut ed = Editor::new(
             "# Heading\n\nSee **café** and *日* and `code` and [link](url).\n\n> quote\n\n```rs\nlet x = 1;\n```\n",

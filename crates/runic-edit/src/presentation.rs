@@ -196,6 +196,10 @@ pub(crate) fn build(
         }
     }
 
+    // Markers arrive in owner order. Nested owners can put closing
+    // delimiters before their children. Rune can skip its general sort
+    // when we supply model ranges in source order.
+    concealed.sort_unstable_by_key(|r| r.start);
     Presentation {
         families,
         spans,
