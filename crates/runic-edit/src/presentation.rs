@@ -53,11 +53,22 @@ pub(crate) fn build(
     let mut spans = Vec::with_capacity(doc.elements().len() + doc.syntax().len());
     let mut families = Vec::new();
     let mut fills = Vec::new();
-    let mut concealed = Vec::new();
+    let mut concealed = Vec::with_capacity(if hybrid { doc.syntax().len() } else { 0 });
 
-    for e in doc.elements() {
+    let (lo, hi) = edit.range();
+    let elements = doc.elements();
+    let syntax = doc.syntax();
+    let mut active_owners = vec![false; elements.len()];
+    for (idx, e) in elements.iter().enumerate() {
         let start = e.range.start;
         let end = content_end(e);
+        active_owners[idx] = hybrid
+            && edit.focused
+            && if lo == hi {
+                (start..=end).contains(&lo)
+            } else {
+                lo < end && hi > start
+            };
         let span = Span::new(start, end);
         let code = |mut span: Span| {
             if let Some(size) = t.mono_size {
@@ -112,26 +123,18 @@ pub(crate) fn build(
         });
     }
 
-    let (lo, hi) = edit.range();
-    let elements = doc.elements();
-    let syntax = doc.syntax();
-
-    // Precompute per-owner activation: selection/caret touch OR search match overlapping a concealable marker.
-    let mut active_owners = vec![false; elements.len()];
-    if hybrid {
-        for (idx, e) in elements.iter().enumerate() {
-            let start = e.range.start;
-            let end = content_end(e);
-            let touched = edit.focused
-                && if lo == hi {
-                    (start..=end).contains(&lo)
-                } else {
-                    lo < end && hi > start
-                };
-            if touched {
-                active_owners[idx] = true;
-            }
-        }
+    if !hybrid {
+        spans.extend(
+            syntax
+                .iter()
+                .map(|m| Span::new(m.range.start, m.range.end).color(t.accent)),
+        );
+        return Presentation {
+            families,
+            spans,
+            fills,
+            concealed,
+        };
     }
 
     // Pre-index first and second syntax marker indices per owner in O(N) so
@@ -149,33 +152,30 @@ pub(crate) fn build(
 
     // Compute concealable ranges per marker in O(N), and if any search hit overlaps a
     // concealable marker of an owner, mark that owner active so search results stay visible.
-    let mut marker_conceal: Vec<Option<Range<usize>>> = Vec::with_capacity(syntax.len());
-    for marker in syntax {
-        let conceal_range = if hybrid {
-            concealable_range(
-                source,
-                elements,
-                syntax,
-                owner_markers[marker.owner],
-                marker.owner,
-                &marker.range,
-            )
-        } else {
-            None
-        };
-        if let Some(r) = &conceal_range
-            && !search_hits.is_empty()
-            && !active_owners[marker.owner]
-            && search_hits
-                .get(search_hits.partition_point(|hit| hit.end <= r.start))
-                .is_some_and(|hit| hit.start < r.end)
-        {
-            active_owners[marker.owner] = true;
+    let conceal = |marker: &runic_markdown::Syntax| {
+        concealable_range(
+            source,
+            elements,
+            syntax,
+            owner_markers[marker.owner],
+            marker.owner,
+            &marker.range,
+        )
+    };
+    if !search_hits.is_empty() {
+        for marker in syntax {
+            if let Some(r) = conceal(marker)
+                && !active_owners[marker.owner]
+                && search_hits
+                    .get(search_hits.partition_point(|hit| hit.end <= r.start))
+                    .is_some_and(|hit| hit.start < r.end)
+            {
+                active_owners[marker.owner] = true;
+            }
         }
-        marker_conceal.push(conceal_range);
     }
 
-    for (marker, conceal_range) in syntax.iter().zip(marker_conceal) {
+    for marker in syntax {
         let mut owner_idx = marker.owner;
         if matches!(elements[owner_idx].kind, Kind::TaskMarker { .. }) {
             // Loose lists can wrap the task marker in a paragraph.
@@ -187,9 +187,9 @@ pub(crate) fn build(
             }
         }
         let active = active_owners[owner_idx];
-        if !hybrid || active {
+        if active {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
-        } else if let Some(r) = conceal_range {
+        } else if let Some(r) = conceal(marker) {
             concealed.push(r);
         } else {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.syntax));

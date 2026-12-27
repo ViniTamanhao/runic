@@ -4,6 +4,8 @@ mod icons;
 mod navigator;
 mod platform;
 mod recovery;
+#[cfg(test)]
+mod rune_probe;
 mod search;
 mod session;
 mod themes;

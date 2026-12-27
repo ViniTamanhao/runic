@@ -702,12 +702,14 @@ impl<'a, S: 'static> EditorView<'a, S> {
             .color(t.ink)
             .caret(t.caret, t.selection)
             .conceal(pres.concealed)
-            .spans(pres.spans)
             .line_fills(pres.fills);
 
         if !pres.families.is_empty() {
             field = field.span_families(pres.families);
         }
+        // Every rich-input setter remaps the decorations already present.
+        // Add the largest collection last so Rune only flattens it once.
+        field = field.spans(pres.spans);
         if let Some(max_w) = self.editor.config.max_width {
             field = field.max_w(if max_w == Theme::WIDTH {
                 t.width
