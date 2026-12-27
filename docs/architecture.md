@@ -92,5 +92,12 @@ The view selects by effective override or Rune system appearance. This
 keeps font discovery and parsing outside rendering. Editor-local overrides
 take precedence over the supplied view theme. Text styles and palette
 travel as data, independently of editor identity and Markdown snapshots.
-Future motion policy belongs at the host's reduced-motion decision and
-backdrop policy at the shell surface. Neither requires parser changes.
+
+The app resolves `themes::Effects` in the view from layered settings and
+Rune's live motion, transparency and blur policy. The shell lands geometry
+and colors immediately. Keyed surfaces opt into presence springs, and
+Rune drives hover and press feedback without an application clock.
+Reversing visibility updates the target immediately. The tab and explorer
+memo keys include the effective animation flag. Menu material is resolved
+outside those memos. Editor presentation keys and revision stay independent.
+Only the desktop manifest requests Rune's layer effects.

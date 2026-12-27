@@ -137,6 +137,8 @@ version = 1
 
 [appearance]
 theme = "system" # "system" | "light" | "dark"
+motion = true
+effects = true
 
 [editor]
 mode = "live_preview" # "live_preview" | "markdown"
@@ -157,5 +159,5 @@ restore = true # false skips automatic restoration
 
 ## Known limitations and deferred functionality
 
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.1.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, animations, and mobile support are out of scope for v0.3.1.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.2.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, and mobile support are out of scope for v0.3.2.

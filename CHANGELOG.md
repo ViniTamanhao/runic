@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 · Motion and visual effects · unpublished
+
+- Added interruptible shell transitions, hover springs and tab press feedback.
+- Added hardware-aware menu blur and opaque fallbacks, with layered `appearance.motion` and `appearance.effects` settings.
+- Added motion replays and frame timing probes. Rune remains at `e6de46ca13`.
+
 ## 0.3.1 · Theme architecture and editing performance · unpublished
 
 - Added layered light and dark [theme files](docs/themes.md), runtime switching, keyboard reload and independent host styling.

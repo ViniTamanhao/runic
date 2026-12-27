@@ -152,3 +152,37 @@ Pagella field also resolved correctly.
   used. See [native measurements](performance.md).
 - Physical macOS, Windows engine CI and hosted release builds remain
   unverified here. Follow the [desktop checklist](manual-testing.md).
+
+## 0.3.2 motion validation
+
+At `e6de46ca13`, the public backdrop API also compiles without the
+`layer-effects` feature. The pinned Rune manifest documents that this
+omits the shader passes. The desktop host enables it and requests
+`BlurPolicy::Auto`. No change to the Rune pin, patches or engine features.
+
+Run `just smoke` for scripted 860 × 640 captures of `scripts/carriage.md`.
+The replay in `scripts/motion.json` samples the sidebar at 0.32 s,
+the menu at 0.73 s and rest at 2.6 s after rapid reversals. In the
+first tree, explorer x was −8.16 and editor x was already 240.
+Open had focus in the second. The editor regained focus and the final
+tree reported no animation. Static and settled PNGs matched byte for byte
+on the software run. Rune counted two animating frames across the entire
+static replay and 104 with effects. These totals include input handling.
+
+The Vulkan trees for light and dark at 0.95 s showed backdropBlur 8.
+Software captures, including a custom light palette, showed 0 with solid
+paper. Inspect the [captures](design.md#motion-and-depth). To repeat on
+hardware, use the command below from an isolated environment.
+
+```sh
+export XDG_CONFIG_HOME=$(mktemp -d) XDG_STATE_HOME=$(mktemp -d)
+RUNE_CPU_FIRST=off target/debug/runic scripts/carriage.md --theme dark --scale 1 --size 860x640 --script scripts/motion.json --at 0.95 --tree target/menu.json --snap target/menu.png
+```
+
+Native Wayland with DISPLAY unset passed the save and appearance replay,
+SIGKILL recovery and portal-failure cancellation and discard. Runtime
+tests inject motion and transparency changes. Physical accessibility
+switches and physical input remain untested. Both independent host PNGs
+and trees showed separate fields and query focus. An outside-checkout
+consumer built with Cargo check against the local Git revision
+`12f6969`, resolving both 0.3.2 libraries and Rune `e6de46ca13`.

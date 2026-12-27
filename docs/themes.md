@@ -62,3 +62,24 @@ shell after updating to 0.3.1. Without that library, even a family listed by
 the embedded proportional face. Inspect the editor's resolved family in the
 Rune tree. On macOS Rune uses CoreText. Named families use the spelling
 reported by Rune, and files never specify a local path.
+
+## Motion and effects
+
+Set these optional booleans in the existing `[appearance]` table in
+`config.toml`. Both default to true. The workspace wins per key over the
+global file. Restart or reopen the workspace after editing preferences.
+Shift+F5 reloads the palette files only.
+
+```toml
+version = 1
+[appearance]
+motion = true
+effects = true
+```
+
+Set `motion = false` for immediate shell transitions and hover changes
+while retaining eligible menu blur. Set `effects = false` for static,
+opaque chrome, including when motion is enabled. System Reduce Motion
+always suppresses shell motion. Reduce Transparency independently selects
+solid menu paper. Custom palettes use the same rules. Neither key belongs
+in light.toml or dark.toml.

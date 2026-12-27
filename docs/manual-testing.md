@@ -1,6 +1,6 @@
 # Desktop smoke test
 
-This is a human checklist. Physical-input checks remain open for v0.3.1 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
+This is a human checklist. Physical-input checks remain open for v0.3.2 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
 In a fresh [development shell](../README.md#develop), run `just build` and prepare two instances with the same private state root:
 
@@ -43,7 +43,7 @@ After `just build`, run `python scripts/navigation.py`. Inspect the finder, cont
 
 Automated local evidence for this revision includes light and dark headless trees and captures, a scripted Wayland finder → content search → second occurrence → replacement and explicit save, and the separate native save, SIGKILL recovery and portal-failure replays. Physical keyboard and IME checks remain manual.
 
-## Native macOS Apple Silicon checklist (v0.3.1)
+## Native macOS Apple Silicon checklist (v0.3.2)
 
 Switch macOS appearance while typing in system mode. Exercise the toolbar,
 Command + Shift + L/K/J and Shift + F5 with a selection and an IME session.
@@ -54,8 +54,8 @@ Automated macOS CI (`macos-15`, arm64) validates compilation, unit/Runtime tests
 
 ```sh
 # In the directory containing the archive and checksum
-shasum -a 256 -c runic-0.3.1-macos-aarch64.tar.gz.sha256
-tar -xzf runic-0.3.1-macos-aarch64.tar.gz
+shasum -a 256 -c runic-0.3.2-macos-aarch64.tar.gz.sha256
+tar -xzf runic-0.3.2-macos-aarch64.tar.gz
 # Open Runic.app via Finder (right-click -> Open, or System Settings -> Privacy & Security -> Open Anyway)
 ```
 
@@ -87,3 +87,15 @@ The first replay creates two headless PNGs and trees under target/smoke. The sec
 - [ ] Verify real key repeat and layout, portal selection, cross-app clipboard, IME preedit and commit, high and fractional scaling, screen reader announcements and focus after a conflict. Test X11 separately.
 
 Automated Wayland replay and Runtime evidence leave all physical-input items open.
+
+## Shell motion
+
+- Toggle Files repeatedly, resize mid-transition and type immediately.
+  Check the final wrap, caret, selection and scroll position.
+- Close a menu during entry and reopen it. Verify keyboard focus and
+  confirm a dirty close can be cancelled from its first frame.
+- With a menu visible, toggle Reduce Transparency. Check solid paper.
+  Toggle Reduce Motion while tabs and rows are mounted. Check hover,
+  tab presses and Find again after restoring the preference.
+- Compare both palettes and a custom theme with effects disabled. Check
+  the system file chooser separately. Record compositor and refresh rate.
