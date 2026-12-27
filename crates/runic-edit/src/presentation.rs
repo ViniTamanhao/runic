@@ -97,14 +97,14 @@ pub(crate) fn build(
             Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
             Kind::Link => span.color(t.accent),
             Kind::TaskMarker { .. } | Kind::ThematicBreak => span.bold().color(t.accent),
-            Kind::InlineCode if hybrid => code(span).color(t.code).bg(t.wash, 1.5),
+            Kind::InlineCode if hybrid => code(span).color(t.code).bg(t.wash, Theme::CODE_PAD),
             Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode => {
                 if hybrid {
                     fills.push(
                         LineFill::new(start, end)
                             .bg(t.wash)
                             .radius(t.radius)
-                            .outset(10., 3.),
+                            .outset(Theme::BLOCK_OUTSET, 2. * Theme::CODE_PAD),
                     );
                 }
                 code(span).color(t.code)
@@ -113,8 +113,8 @@ pub(crate) fn build(
                 if hybrid {
                     fills.push(
                         LineFill::new(start, end)
-                            .left_bar(2., t.accent)
-                            .outset_x(10.),
+                            .left_bar(Theme::QUOTE_RAIL, t.accent)
+                            .outset_x(Theme::BLOCK_OUTSET),
                     );
                 }
                 span.italic().color(t.secondary)

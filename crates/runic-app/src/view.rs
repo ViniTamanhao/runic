@@ -15,7 +15,7 @@ const SIDEBAR_ROW: f32 = 28.;
 pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let dark = state.dark.unwrap_or_else(|| cx.system_dark());
     let t = state.themes[dark as usize];
-    cx.focus_ring(1.5, -1., t.accent);
+    cx.focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent);
     cx.press_on_return();
     let root = col()
         .key("shell")
@@ -68,7 +68,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                     30.
                 })
                 .radius(t.radius)
-                .focus_ring(1.5, -1., t.accent)
+                .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
                 .hover_fill(t.hover())
                 .hover_motion(motion, motion)
                 .on_press(action);
@@ -902,7 +902,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                 .child(
                     text_input(&state.explorer.input, t.label)
                         .key("explorer-input")
-                        .focus_ring(1.5, -1., t.accent)
+                        .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
                         .focus_ring_always()
                         .label("Workspace entry name")
                         .placeholder(placeholder, t.secondary)
@@ -974,7 +974,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
             let fill = if is_active {
                 t.selection
             } else if is_selected {
-                t.accent.alpha(0.08)
+                t.active_fill()
             } else {
                 t.wash
             };
@@ -1028,7 +1028,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         .role("tree")
         .label("Workspace files")
         .focusable(true)
-        .focus_ring(1.5, -1.5, t.accent.alpha(0.6))
+        .focus_ring(Theme::FOCUS_WIDTH, -Theme::FOCUS_WIDTH, t.muted_ring())
         .w_full()
         .grow(1.)
         .min_h(0.)
@@ -1072,7 +1072,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
         .child(
             text_input(&p.input, t.interface(Theme::QUERY))
                 .key("workspace-query")
-                .focus_ring(1.5, -1., t.accent)
+                .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
                 .focus_ring_always()
                 .max_len(257)
                 .label(title)
@@ -1325,7 +1325,7 @@ impl Menu {
             .radius(t.radius + 2.)
             .fill(t.paper)
             .border_sides([t.border; 4], t.divider())
-            .shadow(4., 16., rune::Color::BLACK.alpha(0.16));
+            .shadow(4., 16., t.menu_shadow());
         let item =
             |key: &'static str, label: &'static str, hint: &str, action: fn(&mut App, &mut Tx)| {
                 row()

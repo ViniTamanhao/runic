@@ -2590,9 +2590,21 @@ fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
     let root = isolated_unique("narrow-workspace");
     let file = root.join("Long document name that cannot fit in a single tab.md");
     std::fs::write(&file, "abc").unwrap();
-    for width in [580., 700., 860.] {
+    for (width, custom) in [
+        (580., false),
+        (700., false),
+        (860., false),
+        (580., true),
+        (700., true),
+        (860., true),
+    ] {
         let mut app = App::default();
         assert!(app.open_workspace_now(root.clone(), false, false));
+        if custom {
+            app.themes[0].label.size = 16.;
+            app.themes[0].label.line_height = 22.;
+            app.themes[0].gap = 6.;
+        }
         let mut rt = Runtime::new(app, view, (width, 320.), Env::new(false, 1.));
         rt.frame(0.);
         click_key(&mut rt, "tree-row-0");
@@ -2751,6 +2763,16 @@ fn live_theme_preserves_edit_and_reverse_selection() {
     );
     shortcut(&mut rt, 'j', true);
     assert_eq!(rt.state.dark, None);
+    rt.set_system_dark(true);
+    rt.frame(0.5);
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("editor"))
+            .unwrap()
+            .rect[2],
+        400.
+    );
     press(&mut rt, Key::Function(5), true);
     assert_eq!(rt.state.themes[1], Theme::new(true));
     assert_eq!(

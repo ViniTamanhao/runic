@@ -28,6 +28,11 @@ impl Theme {
     pub const WIDTH: f32 = 756.;
     pub const GUTTER: f32 = 32.;
     pub const RADIUS: f32 = 7.;
+    pub const FOCUS_WIDTH: f32 = 1.5;
+    pub const FOCUS_INSET: f32 = -1.;
+    pub const CODE_PAD: f32 = 1.5;
+    pub const BLOCK_OUTSET: f32 = 10.;
+    pub const QUOTE_RAIL: f32 = 2.;
     pub const HOVER_SECONDS: f32 = 0.08;
     pub const BODY: TextStyle = TextStyle::new(17., 400.).lh(28.);
     pub const LABEL: TextStyle = TextStyle::new(13., 500.);
@@ -67,6 +72,15 @@ impl Theme {
 
     pub fn space(self, units: f32) -> f32 {
         self.gap * units
+    }
+    pub fn active_fill(self) -> Color {
+        self.accent.alpha(0.08)
+    }
+    pub fn muted_ring(self) -> Color {
+        self.accent.alpha(0.6)
+    }
+    pub fn menu_shadow(self) -> Color {
+        Color::BLACK.alpha(0.16)
     }
     pub fn current_match(self) -> Color {
         self.accent.alpha(0.42)
