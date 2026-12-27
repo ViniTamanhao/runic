@@ -18,7 +18,14 @@ impl Pane {
         };
         let mut editor = Editor::with_config(source, config);
         editor.set_mode(mode);
-        editor.set_theme(Some(Theme::new(dark)));
+        let mut theme = Theme::new(dark);
+        if !dark {
+            theme.body = theme.body.mono();
+            theme.paper = rune::Color::srgb(0xedfaff);
+            theme.accent = rune::Color::srgb(0x00496b);
+            theme.radius = 2.;
+        }
+        editor.set_theme(Some(theme));
         Self { editor, changes: 0 }
     }
 
@@ -70,7 +77,7 @@ fn pane<const I: usize>(host: &Host) -> El {
     );
     let mut column = col().w(0.).grow(1.).h_full().fill(theme.paper).child(
         text(status)
-            .font(Theme::LABEL)
+            .font(theme.label)
             .color(theme.accent)
             .px(24.)
             .py(16.)
@@ -88,7 +95,7 @@ fn pane<const I: usize>(host: &Host) -> El {
                 .child(ed.search_input(access, theme))
                 .child(
                     text(format!("{current} / {}", ed.search().matches().len()))
-                        .font(Theme::LABEL)
+                        .font(theme.label)
                         .color(theme.ink)
                         .px(8.),
                 ),
@@ -149,6 +156,13 @@ fn main() {
 mod tests {
     use super::*;
     use rune::{Env, Mods, Runtime};
+
+    #[test]
+    fn independent_theme() {
+        let pane = Pane::new("Custom", "é", Mode::Source, false);
+        assert_eq!(pane.editor.theme(true).body.family, rune::Family::Mono);
+        assert!(pane.editor.theme(true).readable());
+    }
 
     #[test]
     fn only_the_focused_pane_receives_edits() {

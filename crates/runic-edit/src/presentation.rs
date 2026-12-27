@@ -33,6 +33,7 @@ impl ParseCache {
 }
 
 pub(crate) struct Presentation {
+    pub families: Vec<(Range<usize>, rune::Family)>,
     pub spans: Vec<Span>,
     pub fills: Vec<LineFill>,
     pub concealed: Vec<Range<usize>>,
@@ -50,6 +51,7 @@ pub(crate) fn build(
         |e: &Element| e.range.start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
     let hybrid = mode == Mode::Hybrid;
     let mut spans = Vec::with_capacity(doc.elements().len() + doc.syntax().len());
+    let mut families = Vec::new();
     let mut fills = Vec::new();
     let mut concealed = Vec::new();
 
@@ -57,24 +59,44 @@ pub(crate) fn build(
         let start = e.range.start;
         let end = content_end(e);
         let span = Span::new(start, end);
+        let code = |mut span: Span| {
+            if let Some(size) = t.mono_size {
+                span = span.size(size);
+            }
+            if t.mono == rune::Family::Mono {
+                span.mono()
+            } else {
+                span
+            }
+        };
+        if t.mono != rune::Family::Mono
+            && matches!(
+                e.kind,
+                Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode
+            )
+        {
+            families.push((start..end, t.mono));
+        }
         spans.push(match e.kind {
-            Kind::Heading(level) => span.size(Theme::HEADING[level as usize - 1]).weight(700.),
+            Kind::Heading(level) => span
+                .size(Theme::HEADING[level as usize - 1] * (t.body.size / Theme::BODY.size))
+                .weight(700.),
             Kind::Strong => span.bold(),
             Kind::Emphasis => span.italic(),
             Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
             Kind::Link => span.color(t.accent),
             Kind::TaskMarker { .. } | Kind::ThematicBreak => span.bold().color(t.accent),
-            Kind::InlineCode if hybrid => span.mono().color(t.code).bg(t.wash, 1.5),
+            Kind::InlineCode if hybrid => code(span).color(t.code).bg(t.wash, 1.5),
             Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode => {
                 if hybrid {
                     fills.push(
                         LineFill::new(start, end)
                             .bg(t.wash)
-                            .radius(Theme::RADIUS)
+                            .radius(t.radius)
                             .outset(10., 3.),
                     );
                 }
-                span.mono().color(t.code)
+                code(span).color(t.code)
             }
             Kind::BlockQuote => {
                 if hybrid {
@@ -175,6 +197,7 @@ pub(crate) fn build(
     }
 
     Presentation {
+        families,
         spans,
         fills,
         concealed,

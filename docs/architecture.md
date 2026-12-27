@@ -84,3 +84,13 @@ The app owns a private JSON v1 snapshot per canonical workspace and a separate s
 Resolve global settings, honor explicit CLI paths first, then load workspace settings and validate session paths against current disk files without following links. Bound aggregate loading and mount only the active editor. Validate both selection ends against the loaded UTF-8. Scan locked recovery slots separately. Explicit recovery reuses a matching clean slot with the draft's original baseline. Independent unsaved versions must survive collisions. Neither session loading nor recovery writes to document paths.
 
 Use nonblocking inotify on Linux and CoreServices FSEvents on macOS. Watch the scanned directories and open file parents. A keyed Rune timer drains events, coalesces bursts and invalidates navigation work and disk cache. Reconcile the explorer and watches on structural changes. Treat overflow as lost knowledge and refresh. Closing or switching drops obsolete watches. Report degraded coverage and retain F5. Keep externally changed buffers visible until explicit reload of a clean tab. Dirty tabs retain the existing save conflict checks.
+
+## Theme lifetime
+
+The app resolves [two theme slots](themes.md) when applying configuration.
+The view selects by effective override or Rune system appearance. This
+keeps font discovery and parsing outside rendering. Editor-local overrides
+take precedence over the supplied view theme. Text styles and palette
+travel as data, independently of editor identity and Markdown snapshots.
+Future motion policy belongs at the host's reduced-motion decision and
+backdrop policy at the shell surface. Neither requires parser changes.

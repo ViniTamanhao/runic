@@ -6,6 +6,7 @@ mod platform;
 mod recovery;
 mod search;
 mod session;
+mod themes;
 mod view;
 mod watcher;
 mod workspace;
@@ -95,6 +96,7 @@ struct App {
     active: Option<DocId>,
     next_doc_id: u64,
     mode: Mode,
+    themes: [runic_edit::Theme; 2],
     dark: Option<bool>,
     menu: Option<view::Menu>,
     pending: Option<Action>,
@@ -120,6 +122,7 @@ impl Default for App {
             active: Some(id),
             next_doc_id: 2,
             mode: Mode::Hybrid,
+            themes: themes::defaults(),
             dark: None,
             menu: None,
             pending: None,
@@ -468,6 +471,11 @@ impl App {
 
     fn apply_effective_config(&mut self, update_sidebar: bool) {
         let eff = self.config.effective();
+        let (themes, warnings) = self.config.themes();
+        self.themes = themes;
+        for warning in warnings {
+            self.push_error(warning);
+        }
         self.dark = eff.theme.to_dark_override();
         self.mode = eff.mode.to_mode();
         for doc in &mut self.docs {
@@ -481,6 +489,10 @@ impl App {
     fn set_dark(&mut self, dark: Option<bool>, tx: &mut Tx) {
         tx.instant();
         self.dark = dark;
+        if let (Some(doc), Some(dark)) = (self.active_doc(), dark) {
+            doc.editor
+                .follow_caret_with_theme(tx, self.themes[dark as usize]);
+        }
         let pref = ThemePreference::from_dark_override(dark);
         if let Err(e) = self
             .config
@@ -780,8 +792,8 @@ impl App {
         self.explorer.inline = None;
         self.explorer.input.focused = false;
         self.explorer.selected = None;
-        self.apply_effective_config(true);
         self.error = None;
+        self.apply_effective_config(true);
         for w in [flush_warning, scan_warn, cfg_warn, state_warn]
             .into_iter()
             .flatten()
@@ -1552,6 +1564,7 @@ fn initial() -> App {
     let (config, cfg_warn) = ConfigStore::from_xdg();
     app.config = config;
     app.apply_effective_config(false);
+    let theme_warning = app.error.take();
 
     let mut cli_path: Option<PathBuf> = None;
     let mut args = std::env::args_os().skip(1);
@@ -1588,6 +1601,11 @@ fn initial() -> App {
         }
     }
 
+    if app.workspace.is_none()
+        && let Some(w) = theme_warning
+    {
+        app.push_error(w);
+    }
     if let Some(w) = cfg_warn {
         app.push_error(w);
     }

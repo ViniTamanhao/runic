@@ -72,3 +72,21 @@ embed_editor, = [e for e in embed_els if e.get("key") == "editor"]
 if "Embedded Runic Editor" not in embed_editor["text"] or not embed_png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
     raise SystemExit(f"Unexpected embed example output: {embed_editor}")
 print(f"Verified standalone embed example in {embed_tree}, rendered {embed_png}")
+
+# Use fresh config for each slot. Confirm the custom file changes layout too.
+for slot in ("light", "dark", "custom"):
+    with tempfile.TemporaryDirectory() as home:
+        if slot == "custom":
+            config = Path(home, "runic")
+            config.mkdir()
+            (config / "light.toml").write_bytes(Path("examples/light.toml").read_bytes())
+        tree = out / f"{slot}.json"
+        png = tree.with_suffix(".png")
+        subprocess.run([
+            "target/debug/runic", source, "--size", "860x780", "--scale", "1",
+            "--theme", "dark" if slot == "dark" else "light", "--settle",
+            "--tree", tree, "--snap", png,
+        ], check=True, env=dict(os.environ, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home))
+        field, = [e for e in json.loads(tree.read_text())["elements"] if e.get("key") == "editor"]
+        assert field["focused"] and field["rect"][2] == (660 if slot == "custom" else 756), field
+        assert png.read_bytes().startswith(b"\x89PNG")

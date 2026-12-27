@@ -537,12 +537,17 @@ impl Editor {
 
     /// Scroll the configured viewport to keep the editor caret visible after a layout change.
     pub fn follow_caret(&self, tx: &mut Tx) {
+        self.follow_caret_with_theme(tx, self.theme(false));
+    }
+
+    /// Follow after switching to a new host-supplied writing scale.
+    pub fn follow_caret_with_theme(&self, tx: &mut Tx, theme: Theme) {
+        let margin = self.theme_override.unwrap_or(theme).body.line_px();
         let Some(viewport) = self.config.scroll_viewport.clone() else {
             return;
         };
         let key = self.caret_highlight_key();
         tx.read_highlights_after_layout_erased(viewport.clone(), [key], move |_, b, tx| {
-            let margin = Theme::BODY.line_px();
             if let (Some(rect), Some(hit)) = (b.viewport_rect, &b.highlights[0])
                 && (hit.top() < margin || hit.bottom() > rect[3] - margin)
             {
@@ -581,7 +586,7 @@ impl Editor {
     /// Build the Rune text input for this editor's search query.
     pub fn search_input<S: 'static>(&self, access: fn(&mut S) -> &mut Editor, theme: Theme) -> El {
         let theme = self.theme_override.unwrap_or(theme);
-        text_input(&self.search.query, Theme::LABEL)
+        text_input(&self.search.query, theme.label)
             .key(self.config.query_key.clone())
             .label("Find in document")
             .placeholder("Find in document", theme.secondary)
@@ -593,7 +598,7 @@ impl Editor {
             .fill(theme.wash)
             .focus_ring(1.5, -1.5, theme.accent)
             .focus_ring_always()
-            .radius(Theme::RADIUS)
+            .radius(theme.radius)
             .color(theme.ink)
             .caret(theme.caret, theme.selection)
             .on_edit(move |s: &mut S| &mut access(s).search.query)
@@ -644,12 +649,16 @@ impl<'a, S: 'static> EditorView<'a, S> {
             presentation::build(&self.editor.edit, self.editor.mode, t, doc, search_hits)
         });
 
-        let mut field = text_input(&self.editor.edit, Theme::BODY)
+        let mut field = text_input(&self.editor.edit, t.body)
             .key(self.editor.config.editor_key.clone())
             .label(self.editor.config.label.clone())
             .w_full()
             .grow(1.)
-            .padding(self.editor.config.padding)
+            .padding(if self.editor.config.padding == Theme::GUTTER {
+                t.gutter
+            } else {
+                self.editor.config.padding
+            })
             .placeholder(self.editor.config.placeholder.clone(), t.secondary)
             .on_edit(move |s: &mut S| &mut access(s).edit)
             .on_input_paste(move |state: &mut S, content, _| {
@@ -696,8 +705,15 @@ impl<'a, S: 'static> EditorView<'a, S> {
             .spans(pres.spans)
             .line_fills(pres.fills);
 
+        if !pres.families.is_empty() {
+            field = field.span_families(pres.families);
+        }
         if let Some(max_w) = self.editor.config.max_width {
-            field = field.max_w(max_w);
+            field = field.max_w(if max_w == Theme::WIDTH {
+                t.width
+            } else {
+                max_w
+            });
         }
 
         let mut highlights = Vec::new();
@@ -707,10 +723,10 @@ impl<'a, S: 'static> EditorView<'a, S> {
             for (i, r) in self.editor.search.matches().iter().enumerate() {
                 if Some(i) == current {
                     highlights.push(
-                        TextHighlight::new(r.clone(), t.accent.alpha(0.42)).key(match_key.clone()),
+                        TextHighlight::new(r.clone(), t.current_match()).key(match_key.clone()),
                     );
                 } else {
-                    highlights.push(TextHighlight::new(r.clone(), t.code.alpha(0.22)));
+                    highlights.push(TextHighlight::new(r.clone(), t.other_match()));
                 }
             }
         }

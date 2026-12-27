@@ -72,3 +72,10 @@ The read-only pane shows raw source so Markdown punctuation stays visible. Windo
 Reopen the last active named tab and reveal it in the strip. Keep anchor and focus in source byte order, including reversed selections. Only the active editor mounts. Rune clamps scroll to current layout. Theme, sidebar visibility and mode come from config. Local Find and the transient workspace picker start closed.
 
 An exclamation mark identifies an externally changed tab even when inactive. The active tab explains the conflict below the strip. A clean tab offers **Reload**. A dirty tab directs the writer to **Save As** and keeps the existing dirty dot. Dismiss an error to see the persistent conflict. Compare [before interruption](images/session-before.png) with [recovered edits after an external write](images/session-conflict.png).
+
+## Theme customization
+
+[Schema 1](themes.md) derives headings from the writing scale and chrome
+from the interface scale. Built-ins retain the warm paper and near-black
+surfaces. Code shares the writing line box. The editor, chrome and Find
+switch together. Use the external example for per-pane overrides.

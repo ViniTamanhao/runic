@@ -2722,3 +2722,58 @@ fn dirty_indicator_does_not_shift_other_tabs() {
     shortcut(&mut rt, 'z', false);
     assert_eq!(rt.find("tab-2").unwrap(), before);
 }
+
+#[test]
+fn live_theme_preserves_edit_and_reverse_selection() {
+    let mut rt = runtime("");
+    press(&mut rt, Key::Text("éabc".into()), false);
+    rt.update(|s, _| {
+        s.themes[1].body = s.themes[1].body.mono().lh(32.);
+        s.themes[1].width = 400.;
+        s.active_editor_mut().set_selection(5, 2);
+    });
+    rt.frame(0.);
+    let before = (
+        ed(&rt).revision(),
+        ed(&rt).selection(),
+        rt.state.active_dirty(),
+    );
+    shortcut(&mut rt, 'k', true);
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).source(), "éabc");
+    assert_eq!(
+        before,
+        (
+            ed(&rt).revision(),
+            ed(&rt).selection(),
+            rt.state.active_dirty()
+        )
+    );
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(ed(&rt).source(), "");
+}
+
+#[test]
+fn theme_files_merge_without_following_links_or_repairing_bad_data() {
+    use std::{fs, os::unix::fs::symlink};
+    let dir = isolated_unique("theme-files");
+    let ws = dir.join(".runic");
+    fs::create_dir(&ws).unwrap();
+    fs::write(dir.join("light.toml"), "version=1\nwidth=700\ngutter=18").unwrap();
+    let local = ws.join("light.toml");
+    fs::write(&local, "version=1\nwidth=600").unwrap();
+    let (mut config, _) = ConfigStore::with_paths(dir.join("config.toml"), dir.join("state.json"));
+    config.load_workspace(&dir);
+    let ([light, dark], warnings) = config.themes();
+    assert!(warnings.is_empty());
+    assert_eq!((light.width, light.gutter), (600., 18.));
+    assert_eq!(dark, Theme::new(true));
+    fs::write(&local, "version=42").unwrap();
+    let ([light, _], warnings) = config.themes();
+    assert_eq!(light.width, 700.);
+    assert!(warnings[0].contains("light.toml"));
+    assert_eq!(fs::read_to_string(&local).unwrap(), "version=42");
+    symlink(dir.join("light.toml"), ws.join("dark.toml")).unwrap();
+    assert_eq!(config.themes().1.len(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}

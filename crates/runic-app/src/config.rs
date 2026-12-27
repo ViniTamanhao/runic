@@ -293,7 +293,7 @@ impl ConfigLayer {
     }
 }
 
-fn strip_comment(line: &str) -> Result<&str, String> {
+pub(super) fn strip_comment(line: &str) -> Result<&str, String> {
     let mut in_basic = false;
     let mut in_literal = false;
     let mut escaped = false;
@@ -325,7 +325,7 @@ fn strip_comment(line: &str) -> Result<&str, String> {
     Ok(line)
 }
 
-fn parse_toml_string(raw: &str) -> Result<String, String> {
+pub(super) fn parse_toml_string(raw: &str) -> Result<String, String> {
     if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
         let mut out = String::with_capacity(inner.len());
         let mut chars = inner.chars();
@@ -380,6 +380,10 @@ pub struct ConfigStore {
 }
 
 impl ConfigStore {
+    pub fn themes(&self) -> ([runic_edit::Theme; 2], Vec<String>) {
+        crate::themes::load([self.global_path.as_deref(), self.workspace_path.as_deref()])
+    }
+
     pub fn from_xdg() -> (Self, Option<String>) {
         let global_path = platform::config_dir().map(|d| d.join("config.toml"));
         let state_path = platform::state_dir().map(|d| d.join("state.json"));
