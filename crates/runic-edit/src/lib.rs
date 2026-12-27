@@ -4,7 +4,7 @@ pub mod search;
 mod theme;
 
 use presentation::ParseCache;
-use rune::{Color, DisplayMap, El, Key, KeyEvent, TextEdit, TextHighlight, Tx, text_input};
+use rune::{Color, DisplayMap, El, Key, KeyEvent, TextEdit, TextHighlight, Tx, col, text_input};
 pub use runic_markdown::{Document, Element, FormatCommand as Command, Kind, Syntax};
 pub use search::SearchState;
 use std::ops::Range;
@@ -113,6 +113,7 @@ pub struct Editor {
     edit: TextEdit,
     mode: Mode,
     config: EditorConfig,
+    memo_key: String,
     theme_override: Option<Theme>,
     cache: ParseCache,
     search: SearchState,
@@ -135,10 +136,12 @@ impl Editor {
     pub fn with_config(source: impl Into<String>, config: EditorConfig) -> Self {
         let mut edit = TextEdit::new(source);
         edit.set_caret(0);
+        let memo_key = format!("__runic_editor_memo_{}", config.editor_key);
         Self {
             edit,
             mode: Mode::Hybrid,
             config,
+            memo_key,
             theme_override: None,
             cache: ParseCache::default(),
             search: SearchState::default(),
@@ -495,8 +498,9 @@ impl Editor {
     /// Currently concealed source byte ranges under the active mode, selection, focus and search state.
     pub fn concealed_ranges(&self) -> Vec<Range<usize>> {
         let theme = self.theme(false);
-        self.cache.with_doc(&self.edit.text, |doc| {
-            presentation::build(&self.edit, self.mode, theme, doc, self.search.matches()).concealed
+        self.cache.with_cached(&self.edit.text, |cached| {
+            presentation::build_cached(&self.edit, self.mode, theme, cached, self.search.matches())
+                .concealed
         })
     }
 
@@ -641,107 +645,168 @@ impl<'a, S: 'static> EditorView<'a, S> {
 
     /// Build the configured Rune [`El`] for the editor surface.
     pub fn build(self) -> El {
+        use std::hash::{Hash, Hasher};
+
         let access = self.access;
         let on_change = self.on_change;
         let t = self.editor.theme_override.unwrap_or(self.theme);
-        let search_hits = self.editor.search.matches();
-        let pres = self.editor.cache.with_doc(&self.editor.edit.text, |doc| {
-            presentation::build(&self.editor.edit, self.editor.mode, t, doc, search_hits)
-        });
-
-        let mut field = text_input(&self.editor.edit, t.body)
-            .key(self.editor.config.editor_key.clone())
-            .label(self.editor.config.label.clone())
-            .w_full()
-            .grow(1.)
-            .padding(if self.editor.config.padding == Theme::GUTTER {
-                t.gutter
-            } else {
-                self.editor.config.padding
-            })
-            .placeholder(self.editor.config.placeholder.clone(), t.secondary)
-            .on_edit(move |s: &mut S| &mut access(s).edit)
-            .on_input_paste(move |state: &mut S, content, _| {
-                // Rune's default paste sanitizes CRLF to LF. Raw insertion keeps
-                // clipboard bytes intact while still recording a Rune undo step
-                // and triggering on_input_change.
-                if !content.text().contains('\r') {
-                    return false;
-                }
-                access(state).edit.insert(content.text());
-                true
-            })
-            .on_input_key(move |state: &mut S, event, tx| {
-                let ed = access(state);
-                if ed.is_composing() {
-                    return false;
-                }
-                let Some(cmd) = Editor::shortcut_command(event) else {
-                    return false;
-                };
-                if tx.key_repeat() {
-                    return true;
-                }
-                let changed = ed.execute(cmd);
-                if changed && let Some(cb) = on_change {
-                    cb(state, tx);
-                }
-                true
-            })
-            .on_input_change(move |state: &mut S, tx| {
-                let ed = access(state);
-                ed.committed();
-                if ed.search.is_query_focused() {
-                    ed.reveal_search_match(tx);
-                }
-                if let Some(cb) = on_change {
-                    cb(state, tx);
-                }
-            })
-            .return_inserts_newline(true)
-            .color(t.ink)
-            .caret(t.caret, t.selection)
-            .conceal(pres.concealed)
-            .line_fills(pres.fills);
-
-        if !pres.families.is_empty() {
-            field = field.span_families(pres.families);
+        let edit = &self.editor.edit;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        edit.model_id().hash(&mut h);
+        edit.content_revision().hash(&mut h);
+        edit.text.len().hash(&mut h);
+        edit.anchor.hash(&mut h);
+        edit.focus.hash(&mut h);
+        edit.focused.hash(&mut h);
+        edit.affinity.hash(&mut h);
+        edit.preedit().hash(&mut h);
+        if edit.is_composing() {
+            edit.preedit_clauses().hash(&mut h);
         }
-        // Every rich-input setter remaps the decorations already present.
-        // Add the largest collection last so Rune only flattens it once.
-        field = field.spans(pres.spans);
-        if let Some(max_w) = self.editor.config.max_width {
-            field = field.max_w(if max_w == Theme::WIDTH {
-                t.width
-            } else {
-                max_w
-            });
-        }
-
-        let mut highlights = Vec::new();
-        if self.editor.search.is_open() {
-            let current = self.editor.search.current_index();
-            let match_key = self.editor.match_highlight_key();
-            for (i, r) in self.editor.search.matches().iter().enumerate() {
-                if Some(i) == current {
-                    highlights.push(
-                        TextHighlight::new(r.clone(), t.current_match()).key(match_key.clone()),
-                    );
-                } else {
-                    highlights.push(TextHighlight::new(r.clone(), t.other_match()));
-                }
+        edit.has_extra_carets().hash(&mut h);
+        if edit.has_extra_carets() {
+            for c in edit.secondary_carets() {
+                c.hash(&mut h);
             }
         }
-        if self.editor.edit.focused {
-            highlights.push(
-                TextHighlight::caret(self.editor.edit.focus, Color::TRANSPARENT)
-                    .key(self.editor.caret_highlight_key()),
-            );
-        }
-        if !highlights.is_empty() {
-            field = field.text_highlights(highlights);
-        }
-        field
+        (self.editor.mode == Mode::Hybrid).hash(&mut h);
+        t.hash_bits(&mut h);
+        self.editor.search.is_open().hash(&mut h);
+        self.editor.search.matches_version().hash(&mut h);
+        self.editor.search.current_index().hash(&mut h);
+        self.editor.config.editor_key.hash(&mut h);
+        self.editor.config.label.hash(&mut h);
+        self.editor.config.placeholder.hash(&mut h);
+        self.editor.config.max_width.map(f32::to_bits).hash(&mut h);
+        self.editor.config.padding.to_bits().hash(&mut h);
+        (access as usize).hash(&mut h);
+        on_change.map(|f| f as usize).hash(&mut h);
+        let version = h.finish();
+
+        // Wrap the rich text field as a child of a lightweight container so
+        // Rune's memo placeholder clones only the empty wrapper root and shares
+        // the decorated field via Rc without copying text, spans, or ranges.
+        rune::memo(self.editor.memo_key.as_str(), version, || {
+            let search_hits = self.editor.search.matches();
+            let pres = self
+                .editor
+                .cache
+                .with_cached(&self.editor.edit.text, |cached| {
+                    presentation::build_cached(
+                        &self.editor.edit,
+                        self.editor.mode,
+                        t,
+                        cached,
+                        search_hits,
+                    )
+                });
+
+            let max_w = self
+                .editor
+                .config
+                .max_width
+                .map(|w| if w == Theme::WIDTH { t.width } else { w });
+
+            let mut field = text_input(&self.editor.edit, t.body)
+                .key(self.editor.config.editor_key.clone())
+                .label(self.editor.config.label.clone())
+                .w_full()
+                .grow(1.)
+                .padding(if self.editor.config.padding == Theme::GUTTER {
+                    t.gutter
+                } else {
+                    self.editor.config.padding
+                })
+                .placeholder(self.editor.config.placeholder.clone(), t.secondary)
+                .on_edit(move |s: &mut S| &mut access(s).edit)
+                .on_input_paste(move |state: &mut S, content, _| {
+                    // Rune's default paste sanitizes CRLF to LF. Raw insertion keeps
+                    // clipboard bytes intact while still recording a Rune undo step
+                    // and triggering on_input_change.
+                    if !content.text().contains('\r') {
+                        return false;
+                    }
+                    access(state).edit.insert(content.text());
+                    true
+                })
+                .on_input_key(move |state: &mut S, event, tx| {
+                    let ed = access(state);
+                    if ed.is_composing() {
+                        return false;
+                    }
+                    let Some(cmd) = Editor::shortcut_command(event) else {
+                        return false;
+                    };
+                    if tx.key_repeat() {
+                        return true;
+                    }
+                    let changed = ed.execute(cmd);
+                    if changed && let Some(cb) = on_change {
+                        cb(state, tx);
+                    }
+                    true
+                })
+                .on_input_change(move |state: &mut S, tx| {
+                    let ed = access(state);
+                    ed.committed();
+                    if ed.search.is_query_focused() {
+                        ed.reveal_search_match(tx);
+                    }
+                    if let Some(cb) = on_change {
+                        cb(state, tx);
+                    }
+                })
+                .return_inserts_newline(true)
+                .color(t.ink)
+                .caret(t.caret, t.selection);
+
+            if !pres.concealed.is_empty() {
+                field = field.conceal(pres.concealed);
+            }
+            if !pres.fills.is_empty() {
+                field = field.line_fills(pres.fills);
+            }
+            if !pres.families.is_empty() {
+                field = field.span_families(pres.families);
+            }
+            // Every rich-input setter remaps the decorations already present.
+            // Add the largest collection last so Rune only flattens it once.
+            if !pres.spans.is_empty() {
+                field = field.spans(pres.spans);
+            }
+            if let Some(max_w) = max_w {
+                field = field.max_w(max_w);
+            }
+
+            let mut highlights = Vec::new();
+            if self.editor.search.is_open() {
+                let current = self.editor.search.current_index();
+                let match_key = self.editor.match_highlight_key();
+                for (i, r) in self.editor.search.matches().iter().enumerate() {
+                    if Some(i) == current {
+                        highlights.push(
+                            TextHighlight::new(r.clone(), t.current_match()).key(match_key.clone()),
+                        );
+                    } else {
+                        highlights.push(TextHighlight::new(r.clone(), t.other_match()));
+                    }
+                }
+            }
+            if self.editor.edit.focused {
+                highlights.push(
+                    TextHighlight::caret(self.editor.edit.focus, Color::TRANSPARENT)
+                        .key(self.editor.caret_highlight_key()),
+                );
+            }
+            if !highlights.is_empty() {
+                field = field.text_highlights(highlights);
+            }
+            let mut wrap = col().w_full().grow(1.);
+            if let Some(max_w) = max_w {
+                wrap = wrap.max_w(max_w);
+            }
+            wrap.child(field)
+        })
     }
 }
 

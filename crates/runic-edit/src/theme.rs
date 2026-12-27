@@ -89,6 +89,28 @@ impl Theme {
         self.code.alpha(0.22)
     }
 
+    pub(crate) fn hash_bits<H: std::hash::Hasher>(self, h: &mut H) {
+        use std::hash::Hash;
+        self.body.hash(h);
+        self.label.hash(h);
+        self.mono.hash(h);
+        self.mono_size.map(f32::to_bits).hash(h);
+        self.width.to_bits().hash(h);
+        self.gutter.to_bits().hash(h);
+        self.radius.to_bits().hash(h);
+        self.border.to_bits().hash(h);
+        self.gap.to_bits().hash(h);
+        self.paper.hash(h);
+        self.ink.hash(h);
+        self.secondary.hash(h);
+        self.accent.hash(h);
+        self.syntax.hash(h);
+        self.code.hash(h);
+        self.wash.hash(h);
+        self.caret.hash(h);
+        self.selection.hash(h);
+    }
+
     pub fn readable(self) -> bool {
         let l = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
         [self.paper, self.wash, self.selection]

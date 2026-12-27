@@ -11,6 +11,7 @@ pub struct SearchState {
     sensitive: bool,
     hits: Vec<Range<usize>>,
     index: usize,
+    version: u64,
 }
 
 impl SearchState {
@@ -54,6 +55,10 @@ impl SearchState {
         self.hits.get(self.index).cloned()
     }
 
+    pub(crate) fn matches_version(&self) -> u64 {
+        self.version
+    }
+
     pub(crate) fn open(&mut self, source: &str) {
         self.open = true;
         self.query.set_selection(0, self.query.text.len());
@@ -70,6 +75,7 @@ impl SearchState {
         self.query.focused = false;
         self.hits.clear();
         self.index = 0;
+        self.version = self.version.wrapping_add(1);
         current
     }
 
@@ -83,6 +89,7 @@ impl SearchState {
         self.sensitive = false;
         self.hits.clear();
         self.index = 0;
+        self.version = self.version.wrapping_add(1);
     }
 
     pub(crate) fn set_query(&mut self, query: impl Into<String>, source: &str) {
@@ -109,12 +116,16 @@ impl SearchState {
 
     pub(crate) fn refresh(&mut self, source: &str) {
         if !self.open {
-            self.hits.clear();
+            if !self.hits.is_empty() {
+                self.hits.clear();
+                self.version = self.version.wrapping_add(1);
+            }
             self.index = 0;
             return;
         }
         self.hits = matches(source, &self.query.text, self.sensitive);
         self.index = 0;
+        self.version = self.version.wrapping_add(1);
     }
 
     pub(crate) fn step(&mut self, back: bool) -> bool {

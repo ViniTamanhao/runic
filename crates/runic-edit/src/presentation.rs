@@ -4,31 +4,66 @@ use rune::{DisplayMap, LineFill, Span, TextEdit};
 use runic_markdown::{Document, Element, Kind};
 use std::{cell::RefCell, ops::Range};
 
+const NONE_IDX: u32 = u32::MAX;
+
+/// Immutable parsed Markdown snapshot plus pure document-only marker metadata.
+pub(crate) struct CachedDoc {
+    pub doc: Document<'static>,
+    pub owner_markers: Vec<(u32, u32)>,
+}
+
+impl CachedDoc {
+    fn from_source(source: &str) -> Self {
+        let doc = Document::parse(source).into_owned();
+        let owner_markers = index_owner_markers(doc.elements().len(), doc.syntax());
+        Self { doc, owner_markers }
+    }
+}
+
+fn index_owner_markers(element_count: usize, syntax: &[runic_markdown::Syntax]) -> Vec<(u32, u32)> {
+    // Pre-index first and second syntax marker indices per owner in O(N) so
+    // Link and FencedCode concealment checks are O(1) instead of O(N).
+    let mut owner_markers = vec![(NONE_IDX, NONE_IDX); element_count];
+    for (si, m) in syntax.iter().enumerate() {
+        let slot = &mut owner_markers[m.owner];
+        if slot.0 == NONE_IDX {
+            slot.0 = si as u32;
+        } else if slot.1 == NONE_IDX {
+            slot.1 = si as u32;
+        }
+    }
+    owner_markers
+}
+
 /// One immutable parsed Markdown snapshot per editor. Reuse depends on exact
 /// committed UTF-8 bytes, including when the host replaces the document.
 #[derive(Default)]
-pub(crate) struct ParseCache(RefCell<Option<Document<'static>>>);
+pub(crate) struct ParseCache(RefCell<Option<CachedDoc>>);
 
 impl ParseCache {
-    pub(crate) fn with_doc<R>(&self, source: &str, f: impl FnOnce(&Document<'_>) -> R) -> R {
+    pub(crate) fn with_cached<R>(&self, source: &str, f: impl FnOnce(&CachedDoc) -> R) -> R {
         if self
             .0
             .borrow()
             .as_ref()
-            .is_none_or(|d| d.source() != source)
+            .is_none_or(|c| c.doc.source() != source)
         {
             let mut entry = self.0.borrow_mut();
             // Release old vectors before allocating the next full parse.
             *entry = None;
-            *entry = Some(Document::parse(source).into_owned());
+            *entry = Some(CachedDoc::from_source(source));
         }
         // A public with_document callback can inspect presentation recursively.
         f(self.0.borrow().as_ref().unwrap())
     }
 
+    pub(crate) fn with_doc<R>(&self, source: &str, f: impl FnOnce(&Document<'_>) -> R) -> R {
+        self.with_cached(source, |c| f(&c.doc))
+    }
+
     #[cfg(test)]
     pub(crate) fn elements_ptr(&self) -> Option<*const Element> {
-        self.0.borrow().as_ref().map(|d| d.elements().as_ptr())
+        self.0.borrow().as_ref().map(|c| c.doc.elements().as_ptr())
     }
 }
 
@@ -39,6 +74,24 @@ pub(crate) struct Presentation {
     pub concealed: Vec<Range<usize>>,
 }
 
+pub(crate) fn build_cached(
+    edit: &TextEdit,
+    mode: Mode,
+    t: Theme,
+    cached: &CachedDoc,
+    search_hits: &[Range<usize>],
+) -> Presentation {
+    build_inner(
+        edit,
+        mode,
+        t,
+        &cached.doc,
+        Some(&cached.owner_markers),
+        search_hits,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn build(
     edit: &TextEdit,
     mode: Mode,
@@ -46,11 +99,24 @@ pub(crate) fn build(
     doc: &Document<'_>,
     search_hits: &[Range<usize>],
 ) -> Presentation {
+    build_inner(edit, mode, t, doc, None, search_hits)
+}
+
+fn build_inner(
+    edit: &TextEdit,
+    mode: Mode,
+    t: Theme,
+    doc: &Document<'_>,
+    cached_markers: Option<&[(u32, u32)]>,
+    search_hits: &[Range<usize>],
+) -> Presentation {
     let source = doc.source();
-    let content_end =
-        |e: &Element| e.range.start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
     let hybrid = mode == Mode::Hybrid;
-    let mut spans = Vec::with_capacity(doc.elements().len() + doc.syntax().len());
+    let mut spans = Vec::with_capacity(if hybrid {
+        doc.elements().len()
+    } else {
+        doc.elements().len() + doc.syntax().len()
+    });
     let mut families = Vec::new();
     let mut fills = Vec::new();
     let mut concealed = Vec::with_capacity(if hybrid { doc.syntax().len() } else { 0 });
@@ -61,7 +127,7 @@ pub(crate) fn build(
     let mut active_owners = vec![false; elements.len()];
     for (idx, e) in elements.iter().enumerate() {
         let start = e.range.start;
-        let end = content_end(e);
+        let end = start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
         active_owners[idx] = hybrid
             && edit.focused
             && if lo == hi {
@@ -137,18 +203,14 @@ pub(crate) fn build(
         };
     }
 
-    // Pre-index first and second syntax marker indices per owner in O(N) so
-    // Link and FencedCode concealment checks are O(1) instead of O(N).
-    const NONE_IDX: u32 = u32::MAX;
-    let mut owner_markers: Vec<(u32, u32)> = vec![(NONE_IDX, NONE_IDX); elements.len()];
-    for (si, m) in syntax.iter().enumerate() {
-        let slot = &mut owner_markers[m.owner];
-        if slot.0 == NONE_IDX {
-            slot.0 = si as u32;
-        } else if slot.1 == NONE_IDX {
-            slot.1 = si as u32;
+    let owned_markers;
+    let owner_markers: &[(u32, u32)] = match cached_markers {
+        Some(m) => m,
+        None => {
+            owned_markers = index_owner_markers(elements.len(), syntax);
+            &owned_markers
         }
-    }
+    };
 
     // Compute concealable ranges per marker in O(N), and if any search hit overlaps a
     // concealable marker of an owner, mark that owner active so search results stay visible.
