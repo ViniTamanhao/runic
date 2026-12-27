@@ -15,7 +15,7 @@ both panes headlessly. `just docs` generates local API documentation.
 
 Use Rust 1.99.1 (edition 2024, resolver 3), Git, a C linker, Wayland,
 xkbcommon and a Vulkan driver. On Ubuntu install build-essential, git,
-libwayland-client0, libxkbcommon0, libvulkan1 and mesa-vulkan-drivers.
+libfontconfig1, libwayland-client0, libxkbcommon0, libvulkan1 and mesa-vulkan-drivers.
 Use a graphical Wayland session for a window. The desktop portal and a file
 chooser are only needed by hosts requesting dialogs.
 

@@ -55,3 +55,10 @@ EditorConfig width and padding follow the theme. Nondefault constraints
 and full-width fields stay host-controlled. See [the independent
 host](../examples/external/src/main.rs). Use `Theme::readable()` to check
 text contrast. The engine does no configuration I/O.
+
+On Linux, Rune opens `libfontconfig.so.1` dynamically. Re-enter the Nix
+shell after updating to 0.3.1. Without that library, even a family listed by
+`fc-list` may be unavailable to the app and the mono slot may resolve to
+the embedded proportional face. Inspect the editor's resolved family in the
+Rune tree. On macOS Rune uses CoreText. Named families use the spelling
+reported by Rune, and files never specify a local path.

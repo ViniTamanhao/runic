@@ -15,7 +15,7 @@ Use the sidebar icon to show or hide **Files**. The folder icon opens the **File
 
 For **Apple Silicon macOS**, verify the archive with `shasum -a 256 -c runic-0.3.1-macos-aarch64.tar.gz.sha256`. Follow the [bundle installation and signing notes](docs/distribution.md). The app is ad-hoc signed and lacks notarization.
 
-For **Linux x86_64**, use a graphical desktop with Vulkan, Wayland, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. Use the Ubuntu CI build for distribution. Local Nix builds depend on the Nix store.
+For **Linux x86_64**, use a graphical desktop with Vulkan, Wayland, Fontconfig, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. Use the Ubuntu CI build for distribution. Local Nix builds depend on the Nix store.
 
 From the directory containing the downloaded or locally built archive and checksum, run
 
