@@ -1315,6 +1315,7 @@ impl App {
         self.explorer.input.replace_text(initial);
         self.explorer.input.set_selection(0, end);
         tx.focus_when_shown("explorer-input", false);
+        tx.scroll_center_unless_visible_in_instant("explorer-scroll", "explorer-input");
     }
 
     fn cancel_inline(&mut self, tx: &mut Tx) {

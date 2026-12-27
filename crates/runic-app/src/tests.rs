@@ -3151,3 +3151,24 @@ fn find_can_reverse_during_entry_and_reduce_motion() {
     shortcut(&mut rt, 'f', false);
     assert_eq!(opacity(&rt), 1.);
 }
+
+#[test]
+fn explorer_selected_label_edits_folder_without_replacing_a_collision() {
+    let dir = isolated_unique("folder-label");
+    std::fs::create_dir(dir.join("Untitled Folder")).unwrap();
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_workspace_now(dir.clone(), false, false));
+        s.start_create_dir(tx);
+    });
+    rt.frame(0.);
+    assert_eq!(rt.state.explorer.input.text, "Untitled Folder 2");
+    press(&mut rt, Key::Escape, false);
+    click_key(&mut rt, "tree-row-1");
+    assert!(rt.state.explorer.input.focused);
+    press(&mut rt, Key::Text("Untitled Folder".into()), false);
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.error.is_some());
+    assert!(dir.join("Untitled Folder 2").is_dir());
+    std::fs::remove_dir_all(dir).unwrap();
+}
