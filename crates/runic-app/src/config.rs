@@ -103,6 +103,17 @@ impl ModePreference {
 /// Partial preference layer loaded from a global or workspace `config.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigLayer {
+    pub custom_themes: Option<bool>,
+    pub transparency: Option<bool>,
+    pub blur: Option<bool>,
+    pub reopen_workspace: Option<bool>,
+    pub monospace: Option<bool>,
+    pub writing_size: Option<u16>,
+    pub mono_size: Option<u16>,
+    pub writing_height: Option<u16>,
+    pub width: Option<u16>,
+    pub gutter: Option<u16>,
+
     pub theme: Option<ThemePreference>,
     pub mode: Option<ModePreference>,
     pub restore: Option<bool>,
@@ -114,6 +125,17 @@ pub struct ConfigLayer {
 /// Resolved preferences after merging defaults → global → workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EffectiveConfig {
+    pub custom_themes: Option<bool>,
+    pub transparency: Option<bool>,
+    pub blur: Option<bool>,
+    pub reopen_workspace: Option<bool>,
+    pub monospace: Option<bool>,
+    pub writing_size: Option<u16>,
+    pub mono_size: Option<u16>,
+    pub writing_height: Option<u16>,
+    pub width: Option<u16>,
+    pub gutter: Option<u16>,
+
     pub theme: ThemePreference,
     pub mode: ModePreference,
     pub restore: bool,
@@ -126,6 +148,17 @@ impl Default for EffectiveConfig {
     fn default() -> Self {
         Self {
             theme: ThemePreference::System,
+            custom_themes: None,
+            transparency: None,
+            blur: None,
+            reopen_workspace: None,
+            monospace: None,
+            writing_size: None,
+            mono_size: None,
+            writing_height: None,
+            width: None,
+            gutter: None,
+
             mode: ModePreference::LivePreview,
             restore: true,
             motion: true,
@@ -139,6 +172,16 @@ impl EffectiveConfig {
     pub fn resolve(global: Option<&ConfigLayer>, workspace: Option<&ConfigLayer>) -> Self {
         let mut out = Self::default();
         for layer in [global, workspace].into_iter().flatten() {
+            out.custom_themes = layer.custom_themes.or(out.custom_themes);
+            out.transparency = layer.transparency.or(out.transparency);
+            out.blur = layer.blur.or(out.blur);
+            out.reopen_workspace = layer.reopen_workspace.or(out.reopen_workspace);
+            out.monospace = layer.monospace.or(out.monospace);
+            out.writing_size = layer.writing_size.or(out.writing_size);
+            out.mono_size = layer.mono_size.or(out.mono_size);
+            out.writing_height = layer.writing_height.or(out.writing_height);
+            out.width = layer.width.or(out.width);
+            out.gutter = layer.gutter.or(out.gutter);
             if let Some(value) = layer.restore {
                 out.restore = value;
             }
@@ -244,7 +287,24 @@ impl ConfigLayer {
                 return Err(format!("Line {line_no}: missing value for {full_key}"));
             }
 
+            let number = |low, high| {
+                val.parse::<u16>()
+                    .ok()
+                    .filter(|v| (low..=high).contains(v) && v.to_string() == val)
+                    .ok_or_else(|| format!("Line {line_no} · {full_key} expects {low}–{high}"))
+            };
             match full_key.as_str() {
+                "appearance.custom_themes" => layer.custom_themes = Some(parse_toml_bool(val)?),
+                "appearance.transparency" => layer.transparency = Some(parse_toml_bool(val)?),
+                "appearance.blur" => layer.blur = Some(parse_toml_bool(val)?),
+                "session.reopen_workspace" => layer.reopen_workspace = Some(parse_toml_bool(val)?),
+                "editor.monospace" => layer.monospace = Some(parse_toml_bool(val)?),
+                "editor.writing_size" => layer.writing_size = Some(number(12, 32)?),
+                "editor.mono_size" => layer.mono_size = Some(number(10, 32)?),
+                "editor.writing_height" => layer.writing_height = Some(number(16, 64)?),
+                "editor.width" => layer.width = Some(number(320, 1600)?),
+                "editor.gutter" => layer.gutter = Some(number(8, 48)?),
+
                 "version" => {
                     let parsed = val.parse::<u32>().map_err(|_| {
                         format!("Line {line_no}: version must be a positive integer")
@@ -288,23 +348,72 @@ impl ConfigLayer {
 
     pub fn to_toml(&self) -> String {
         let mut out = format!("version = {CONFIG_VERSION}\n");
-        if self.theme.is_some() || self.motion.is_some() || self.effects.is_some() {
+        if self.motion.is_some()
+            || self.effects.is_some()
+            || self.theme.is_some()
+            || self.custom_themes.is_some()
+            || self.transparency.is_some()
+            || self.blur.is_some()
+        {
             out.push_str("\n[appearance]\n");
-        }
-        for (key, value) in [("motion", self.motion), ("effects", self.effects)] {
-            if let Some(value) = value {
-                out.push_str(&format!("{key} = {value}\n"));
+            if let Some(value) = self.motion {
+                out.push_str(&format!("motion = {value}\n"));
+            }
+            if let Some(value) = self.effects {
+                out.push_str(&format!("effects = {value}\n"));
+            }
+            if let Some(value) = self.theme {
+                out.push_str(&format!("theme = \"{}\"\n", value.as_str()));
+            }
+            if let Some(value) = self.custom_themes {
+                out.push_str(&format!("custom_themes = {value}\n"));
+            }
+            if let Some(value) = self.transparency {
+                out.push_str(&format!("transparency = {value}\n"));
+            }
+            if let Some(value) = self.blur {
+                out.push_str(&format!("blur = {value}\n"));
             }
         }
-        if let Some(theme) = self.theme {
-            out.push_str(&format!("theme = \"{}\"\n", theme.as_str()));
-        }
-        if let Some(mode) = self.mode {
+        if self.mode.is_some()
+            || self.monospace.is_some()
+            || self.writing_size.is_some()
+            || self.mono_size.is_some()
+            || self.writing_height.is_some()
+            || self.width.is_some()
+            || self.gutter.is_some()
+        {
             out.push_str("\n[editor]\n");
-            out.push_str(&format!("mode = \"{}\"\n", mode.as_str()));
+            if let Some(value) = self.mode {
+                out.push_str(&format!("mode = \"{}\"\n", value.as_str()));
+            }
+            if let Some(value) = self.monospace {
+                out.push_str(&format!("monospace = {value}\n"));
+            }
+            if let Some(value) = self.writing_size {
+                out.push_str(&format!("writing_size = {value}\n"));
+            }
+            if let Some(value) = self.mono_size {
+                out.push_str(&format!("mono_size = {value}\n"));
+            }
+            if let Some(value) = self.writing_height {
+                out.push_str(&format!("writing_height = {value}\n"));
+            }
+            if let Some(value) = self.width {
+                out.push_str(&format!("width = {value}\n"));
+            }
+            if let Some(value) = self.gutter {
+                out.push_str(&format!("gutter = {value}\n"));
+            }
         }
-        if let Some(value) = self.restore {
-            out.push_str(&format!("\n[session]\nrestore = {value}\n"));
+        if self.restore.is_some() || self.reopen_workspace.is_some() {
+            out.push_str("\n[session]\n");
+            if let Some(value) = self.restore {
+                out.push_str(&format!("restore = {value}\n"));
+            }
+            if let Some(value) = self.reopen_workspace {
+                out.push_str(&format!("reopen_workspace = {value}\n"));
+            }
         }
         if let Some(sidebar) = self.sidebar_visible {
             out.push_str("\n[explorer]\n");
@@ -402,7 +511,52 @@ pub struct ConfigStore {
 
 impl ConfigStore {
     pub fn themes(&self) -> ([runic_edit::Theme; 2], Vec<String>) {
-        crate::themes::load([self.global_path.as_deref(), self.workspace_path.as_deref()])
+        self.scoped_themes(true)
+    }
+
+    pub fn scoped_themes(&self, local: bool) -> ([runic_edit::Theme; 2], Vec<String>) {
+        let prefs = EffectiveConfig::resolve(
+            self.global.layer(),
+            if local { self.workspace.layer() } else { None },
+        );
+        let (mut pair, warnings) = if prefs.custom_themes.unwrap_or(true) {
+            crate::themes::load([
+                self.global_path.as_deref(),
+                if local {
+                    self.workspace_path.as_deref()
+                } else {
+                    None
+                },
+            ])
+        } else {
+            (crate::themes::defaults(), Vec::new())
+        };
+        for t in &mut pair {
+            if let Some(mono) = prefs.monospace {
+                t.body.family = if mono { t.mono } else { rune::Family::Sans };
+            }
+            if let Some(size) = prefs.mono_size {
+                t.mono_size = Some(size.into());
+            }
+            if let Some(size) = prefs.writing_size {
+                t.body.size = size.into();
+            }
+            if let Some(height) = prefs.writing_height {
+                t.body.line_height = height.into();
+            }
+            t.body.line_height = t
+                .body
+                .line_height
+                .max(t.body.size)
+                .max(t.mono_size.unwrap_or_default());
+            if let Some(width) = prefs.width {
+                t.width = width.into();
+            }
+            if let Some(gutter) = prefs.gutter {
+                t.gutter = gutter.into();
+            }
+        }
+        (pair, warnings)
     }
 
     pub fn from_xdg() -> (Self, Option<String>) {
@@ -499,6 +653,9 @@ impl ConfigStore {
             {
                 return Err("Cannot save workspace config · .runic is not a directory".into());
             }
+            if load_layer(&path, true) != self.workspace {
+                return Err("Configuration changed on disk · reopen before editing".into());
+            }
             let mut layer = self.workspace.layer().cloned().unwrap_or_default();
             mutate(&mut layer);
             let toml = layer.to_toml();
@@ -514,6 +671,9 @@ impl ConfigStore {
                 return Err(format!(
                     "Global config is malformed and was not overwritten · {reason}"
                 ));
+            }
+            if load_layer(&path, false) != self.global {
+                return Err("Configuration changed on disk · reopen before editing".into());
             }
             let mut layer = self.global.layer().cloned().unwrap_or_default();
             mutate(&mut layer);

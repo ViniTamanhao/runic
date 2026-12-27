@@ -49,3 +49,7 @@ pub static TAB_RIGHT: Icon = Icon {
     view: 10.,
     body: r#"<path fill="currentColor" d="M0 0A10 10 0 0 0 10 10H0Z"/>"#,
 };
+glyph!(
+    SETTINGS,
+    "M2 4H5 M9 4H14 M2 12H7 M11 12H14 M5 4A2 2 0 1 0 9 4A2 2 0 1 0 5 4 M7 12A2 2 0 1 0 11 12A2 2 0 1 0 7 12"
+);

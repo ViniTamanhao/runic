@@ -3071,3 +3071,39 @@ fn create_and_rename_at_selected_row() {
     assert!(rt.state.explorer.inline.is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn settings_window_resolves_layers_and_preserves_user_files() {
+    let root = isolated_unique("settings");
+    let ws = root.join("workspace");
+    std::fs::create_dir_all(&ws).unwrap();
+    let global = root.join("config.toml");
+    std::fs::write(&global, "version=1\n[editor]\nwriting_size=18\n").unwrap();
+    let mut app = app_with_source("**abc**");
+    app.config = ConfigStore::with_paths(global.clone(), root.join("state.json")).0;
+    assert!(app.open_workspace_now(ws.clone(), false, false));
+    let mut rt = Runtime::new(app, settings::view, (760., 560.), Env::new(false, 2.));
+    rt.frame(0.);
+    click_key(&mut rt, "scope-workspace");
+    click_key(&mut rt, "Editor");
+    click_key(&mut rt, "writing_size-true");
+    assert_eq!(rt.state.themes[0].body.size, 19.);
+    assert_eq!(rt.state.themes[1].body.size, 19.);
+    let path = ws.join(".runic/config.toml");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("writing_size = 19")
+    );
+    click_key(&mut rt, "reset-Writing size");
+    assert_eq!(rt.state.themes[0].body.size, 18.);
+    click_key(&mut rt, "mode");
+    click_key(&mut rt, "reset-category");
+    assert_eq!(rt.state.mode, Mode::Hybrid);
+    std::fs::write(&path, "malformed").unwrap();
+    click_key(&mut rt, "mode");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "malformed");
+    assert_eq!(rt.state.mode, Mode::Hybrid);
+    assert!(config::ConfigLayer::parse_toml("version=1\neditor.width=0").is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

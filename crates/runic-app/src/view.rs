@@ -109,6 +109,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 "hybrid" if compact => Some(&icons::PREVIEW),
                 "source" if compact => Some(&icons::SOURCE),
                 "find" => Some(&icons::SEARCH),
+                "settings" => Some(&icons::SETTINGS),
                 "theme" => Some(&icons::APPEARANCE),
                 "prev" => Some(&icons::UP),
                 "next" => Some(&icons::DOWN),
@@ -219,6 +220,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         };
         files = files.child(title);
     }
+    files = files.child(button("settings", "Settings", false, App::open_settings));
     files = files.child(
         button("file-menu", "File", false, |s, tx| Menu::File.open(s, tx))
             .has_popup(rune::HasPopup::Menu)
@@ -1541,6 +1543,12 @@ impl Menu {
             Self::File => {
                 let menu = menu
                     .anchored("file-menu", Side::Bottom, Align::Start, 5.)
+                    .child(item(
+                        "settings-menu",
+                        "Settings…",
+                        &format!("{m},"),
+                        App::open_settings,
+                    ))
                     .child(item("open", "Open file…", &format!("{m}O"), |s, tx| {
                         s.pick(false, tx)
                     }))

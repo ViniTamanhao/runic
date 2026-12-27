@@ -13,6 +13,7 @@ use std::{
 pub(super) struct Effects {
     pub animate: bool,
     pub glass: bool,
+    pub blur: bool,
 }
 
 impl Effects {
@@ -23,7 +24,8 @@ impl Effects {
     ) -> Self {
         Self {
             animate: config.effects && config.motion && !reduced,
-            glass: config.effects && blur_allowed,
+            glass: config.effects && blur_allowed && config.transparency.unwrap_or(true),
+            blur: config.blur.unwrap_or(true),
         }
     }
 
@@ -62,7 +64,9 @@ impl Effects {
 
     pub fn menu(self, panel: rune::El, t: Theme) -> rune::El {
         let panel = if self.glass {
-            panel.backdrop_blur(8.).fill(t.paper.alpha(0.93))
+            panel
+                .backdrop_blur(if self.blur { 8. } else { 0. })
+                .fill(t.paper.alpha(0.93))
         } else {
             panel.fill(t.paper)
         };

@@ -8,6 +8,7 @@ mod recovery;
 mod rune_probe;
 mod search;
 mod session;
+mod settings;
 mod themes;
 mod view;
 mod watcher;
@@ -108,6 +109,7 @@ impl OpenDocument {
 }
 
 struct App {
+    settings: settings::Settings,
     docs: Vec<OpenDocument>,
     active: Option<DocId>,
     next_doc_id: u64,
@@ -134,6 +136,7 @@ impl Default for App {
         let id = DocId(1);
         let initial = OpenDocument::new(id, "", Document::default(), Mode::Hybrid, true);
         Self {
+            settings: Default::default(),
             docs: vec![initial],
             active: Some(id),
             next_doc_id: 2,
@@ -513,6 +516,7 @@ impl App {
     fn load_themes(&mut self) {
         let (themes, warnings) = self.config.themes();
         self.themes = themes;
+        self.refresh_settings_preview();
         for warning in warnings {
             self.push_error(warning);
         }
@@ -1522,6 +1526,10 @@ impl App {
                 _ => false,
             };
         }
+        if event.key == Key::Command(',') && !event.mods.shift {
+            self.open_settings(tx);
+            return true;
+        }
         if self.nav.panel.is_some() {
             return self.navigation_key(event, tx);
         }
@@ -1647,7 +1655,12 @@ fn initial() -> App {
             app.open_file(std::path::absolute(&path).unwrap_or(path), None);
             app.start_session(false);
         }
-    } else if app.config.effective().restore {
+    } else if app
+        .config
+        .effective()
+        .reopen_workspace
+        .unwrap_or(app.config.effective().restore)
+    {
         match app.config.load_last_workspace() {
             Ok(Some(ws_path)) => {
                 if std::fs::canonicalize(&ws_path).is_ok_and(|resolved| resolved != ws_path) {
@@ -1682,6 +1695,10 @@ fn main() {
     spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
+        .menu_item(
+            rune::MenuItem::new("Settings…", App::open_settings)
+                .key_equivalent("mod+,".parse().expect("settings shortcut")),
+        )
         .on_key_capture(App::unfocused_shortcut)
         .blur_policy(rune::BlurPolicy::Auto)
         .on_open_files(|s, paths, tx| {
