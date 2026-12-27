@@ -1675,6 +1675,8 @@ fn initial() -> App {
             Ok(None) => app.start_session(true),
             Err(e) => app.push_error(e),
         }
+    } else if app.config.effective().restore {
+        app.start_session(true);
     }
 
     if app.workspace.is_none()

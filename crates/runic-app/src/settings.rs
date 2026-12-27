@@ -192,20 +192,23 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .truncate_fade(),
         )
         .child(row().w_full().h(1.).fill(t.divider()));
-    let mut list = col()
+    let list = col()
         .w_full()
         .min_h(0.)
         .grow(1.)
         .scroll(Default::default())
         .key(format!("prefs-{category}"));
+    let mut rows = Vec::new();
     let mut resets: Vec<fn(&mut ConfigLayer)> = vec![];
     let mut add = |name: &'static str,
                    set: bool,
                    inherited: bool,
+                   overridden: bool,
                    control: El,
                    reset: fn(&mut ConfigLayer)| {
         resets.push(reset);
         let origin = match (set, local, inherited) {
+            (_, false, _) if overridden => "Overridden in workspace",
             (true, true, _) => "Workspace override",
             (true, false, _) => "Global",
             (false, true, true) => "Inherited from global",
@@ -241,7 +244,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
         } else {
             row().w(66.)
         });
-        list = std::mem::replace(&mut list, col()).child(line);
+        rows.push(line);
     };
     macro_rules! preference {
         ($name:literal,$field:ident,$value:expr,$next:expr) => {
@@ -249,6 +252,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 $name,
                 layer.$field.is_some(),
                 global.is_some_and(|g| g.$field.is_some()),
+                workspace.is_some_and(|w| w.$field.is_some()),
                 button(
                     t,
                     stringify!($field),
@@ -277,7 +281,11 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                     t,
                     &format!("{}-{more}", stringify!($field)),
                     if more { "+" } else { "−" },
-                    &format!("{} {}", if more { "Increase" } else { "Decrease" }, $name),
+                    &format!(
+                        "{} {} · {value} pt",
+                        if more { "Increase" } else { "Decrease" },
+                        $name
+                    ),
                     false,
                     move |s| {
                         s.change_setting(local, |l| {
@@ -294,6 +302,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 $name,
                 layer.$field.is_some(),
                 global.is_some_and(|g| g.$field.is_some()),
+                workspace.is_some_and(|w| w.$field.is_some()),
                 row()
                     .w(122.)
                     .center_y()
@@ -357,7 +366,13 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
             preference!(
                 "Typeface",
                 monospace,
-                if mono { "Monospace" } else { "Sans" },
+                if mono {
+                    "Monospace"
+                } else if preview.body.family == rune::Family::Sans {
+                    "Sans"
+                } else {
+                    "Theme font"
+                },
                 !mono
             );
             step!("Writing size", writing_size, preview.body.size, 12, 32, 1);
@@ -388,7 +403,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
         }
     }
-    content = content.child(list);
+    content = content.child(list.children(rows));
     if let Some(error) = &s.settings.error {
         content = content.child(
             text(error.clone())
