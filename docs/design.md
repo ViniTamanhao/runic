@@ -79,3 +79,15 @@ An exclamation mark identifies an externally changed tab even when inactive. The
 from the interface scale. Built-ins retain the warm paper and near-black
 surfaces. Code shares the writing line box. The editor, chrome and Find
 switch together. Use the external example for per-pane overrides.
+
+### Appearance captures
+
+| Light | Dark | Custom |
+| --- | --- | --- |
+| ![Warm light](images/theme-light.png) | ![Near black](images/theme-dark.png) | ![Blue writing surface](images/theme-custom.png) |
+
+Run `just smoke` for the 860 × 780 captures. Both built-ins use the same
+756-point field at x=52. The custom field starts at x=100 and measures
+660 points. All three trees report editor focus. The
+[independent panes](external-integration.md) use a custom light override
+alongside the default dark palette.

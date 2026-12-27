@@ -1,5 +1,29 @@
 # Rune integration and evidence
 
+## 0.3.1 ordered concealment
+
+Pinned [e6de46ca13](https://github.com/anomalyco/rune/commit/e6de46ca13a64b4b0752975fc340ef12ca01b518)
+after comparing the original fixtures and a [standalone Rune
+probe](../crates/runic-app/src/rune_probe.rs). This is 334 commits beyond
+6e57ad774e. Both patch tables remain empty. The root lock grows from 93
+to 94 packages and the independent host from 79 to 80. The addition is
+Rune's internal rune-rand. Registry versions and host feature sets stay fixed.
+
+The [0.3.0 sorting change](https://github.com/anomalyco/rune/commit/eba7175ed2127c888485cbb21e63c0584d95290d)
+routed display ranges through an erased comparator and a heap sort for
+more than 20 items. See [sort](../references/rune/crates/rune-alloc/src/sort.rs).
+This sorts even an already canonical list. The new
+[display map](../references/rune/crates/rune-edit/src/display_map/mod.rs)
+checks for ordered input before sorting both concealed ranges and replacement
+pairs. Runic supplies sorted ranges, leaving clamping, merging and preedit
+mapping to Rune. The patch is upstream. There are no local edits to Rune.
+
+Separately, [span and line fill setters](../references/rune/crates/rune-el/src/el/text/spans.rs)
+each invoke [rich input synchronization](../references/rune/crates/rune-el/src/el/text/pills.rs).
+For transformed inputs this walks the existing decorations and flattens the
+result again. Supplying the small fill and family collections first avoids
+a second pass over the largest collection. See [measurements](performance.md).
+
 ## 0.3.0 upgrade
 
 From e53d2ef2f to [6e57ad774e94b3409cd24ba138678b43e7e9ff5a](https://github.com/anomalyco/rune/commit/6e57ad774e94b3409cd24ba138678b43e7e9ff5a), the fetched dev tip. The 2,439 intervening commits include incremental placement (#11845), corrected parent indices in Runtime element trees (#11833), single-line truncation fixes (#11202) and undo delta work (#11518). The workspace lock moves from 84 to 93 packages and the independent host from 76 to 79, with no new registry packages. Rune split the runtime, rendering and font stack into smaller crates. Both roots still have empty patch lists. Keep the existing host feature sets.
@@ -55,7 +79,7 @@ Initialize [references/rune](../references/rune) before making UI changes. Key v
 
 ## Integration contract
 
-Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `6e57ad774e`). `just pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
+Cargo does not inherit dependency patches. Match both root `[patch.crates-io]` tables to the exact upstream Rune manifest (currently empty at `e6de46ca13`). `just pins` verifies the submodule gitlink, `Cargo.toml`, `Cargo.lock`, and `examples/external` agree.
 
 ## Contextual concealment at ab451bd (v0.1.2 resolution)
 
@@ -105,3 +129,25 @@ can mask missing features, so CI also runs `just integration` separately.
 Both lockfiles pass the upstream pin check. See the [manifest](external-integration.md)
 and [desktop evidence](manual-testing.md). The same pinned IME sanitization,
 clipboard workaround and one-frame scroll adjustment still apply.
+
+## 0.3.1 validation on Linux
+
+The development shell now exposes libfontconfig.so.1, dynamically
+loaded by Rune. Without it, a custom mono field resolved to Inter and
+Rune reported installed families as missing. Re-entering the shell and
+replaying the same tree produced DejaVu Sans Mono. A named TeX Gyre
+Pagella field also resolved correctly.
+
+- Headless Runtime passed the workspace and independent suites, including
+  a live system appearance change with a reversed UTF-8 selection, undo,
+  reload and custom chrome at 580, 700 and 860 points. Both external
+  trees and PNGs showed independent editor and query focus. A temporary
+  host outside the checkout used a local Git URL at d494251 for both
+  libraries, with one matching Rune revision. See [captures](design.md).
+- Scripted native Wayland with DISPLAY unset passed appearance persistence
+  during UTF-8 editing, save, real SIGKILL recovery, failed portal, dirty
+  quit, navigation, selection, explicit reload and restart. Debug logs
+  included main-thread startup and poll warnings. No physical input was
+  used. See [native measurements](performance.md).
+- Physical macOS, Windows engine CI and hosted release builds remain
+  unverified here. Follow the [desktop checklist](manual-testing.md).

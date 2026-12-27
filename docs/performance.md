@@ -1,3 +1,136 @@
+# v0.3.1 editing and resource measurements
+
+Linux x86_64, AMD Ryzen 7 5700U, Rust 1.99.1, Nix shell with Fontconfig.
+Three interleaved release runs per build, median milliseconds. Each cell
+gives **mount / midpoint insert / Left**, with one frame per key.
+
+| Bytes | v0.2.5 (716d81d) | v0.3.0 (190d411) | App changes on old pin | v0.3.1 (d494251) |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,870 | 61.19 / 2.02 / 0.75 | 62.03 / 2.04 / 1.11 | 75.89 / 2.08 / 1.11 | 62.26 / 1.81 / 0.87 |
+| 104,352 | 123.63 / 5.46 / 3.65 | 72.85 / 7.40 / 6.03 | 70.95 / 5.93 / 5.42 | 67.23 / 4.47 / 3.35 |
+| 1,050,042 | 1206.68 / 51.71 / 38.97 | 700.47 / 71.53 / 64.20 | 667.05 / 60.79 / 53.95 | 626.50 / 43.42 / 31.62 |
+
+For the 1.05 MB fixture this recovers the same-machine v0.2.5 edit and
+navigation times and retains the faster initial layout. Compared with
+v0.3.0, mount dropped 11%, insertion 39% and navigation 51%. The historical
+43.11 ms edit on another CPU remains 0.31 ms faster. Neither event fits
+a 16.67 ms frame. The small document still takes about 0.12 ms longer
+to navigate than on v0.2.5. The intermediate build used the theme and
+presentation changes through daccce0 with 0.3.1 manifests and the original
+6e57ad774e Rune pin. The final column includes the new pin and range ordering.
+
+### Rune field isolation
+
+Single release runs of the same standalone probe, insert / Left frame
+in ms. Dispatch took less than 8 µs in these runs. No Markdown parsing
+or Runic views are involved.
+
+| Field | e53d2ef2 | 6e57ad77 | e6de46ca |
+| --- | ---: | ---: | ---: |
+| Plain | 2.19 / 0.95 | 1.79 / 0.92 | 1.98 / 1.07 |
+| Concealment | 6.60 / 4.83 | 15.99 / 18.97 | 5.98 / 5.24 |
+| Spans before fills | 22.95 / 20.11 | 32.82 / 31.18 | 21.26 / 17.09 |
+| Fills before spans | 20.53 / 16.62 | 28.48 / 29.37 | 16.73 / 13.67 |
+
+A separate 52,164-range check timed TextEdit::set_concealed and then
+display_map on 1,050,042 spaces. Generate four two-byte ranges per 80
+bytes at offsets 0, 14, 4 and 8 for 13,041 groups. Clone the ranges
+before timing. For ordered input, include sorting by start in the first
+timer. The middle sample of 12 ordered runs took 7.58 + 8.96 ms at
+6e57ad77 and 1.50 + 2.74 ms at e6de46ca. Unordered input at e6de46ca
+still took 6.75 + 3.08 ms. This explains the need for both changes.
+
+### Native Wayland and session resources
+
+Medians of three launches of the optimized binary per fixture, with
+DISPLAY unset and WAYLAND_DEBUG=client. Run
+`python scripts/native_profile.py target/release/runic 10240` and repeat
+with 102400 and 1048576. Each launch opens the generated note. Launch
+ends at the first observed surface commit after a buffer attachment.
+CPU is a percentage of one core during seconds 0–2 and 3–5 after that
+commit without input. RSS and PSS are from smaps_rollup after five
+seconds. These measurements include tracing overhead.
+
+| Bytes | Launch ms | Initial CPU | Settled CPU | RSS KiB | PSS KiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,870 | 114.98 | 8% | 2.5% | 129804 | 98141 |
+| 104,352 | 264.00 | 7% | 2.5% | 136376 | 104673 |
+| 1,050,042 | 1709.08 | 30.99% | 9% | 208552 | 176827 |
+
+The separate full `just profile` run gave 646.28 / 43.97 / 31.68 ms
+for the largest document. The first sample slowed across all stages
+including search (73.61 ms edit versus 43.89–43.97 ms in the next two).
+The 1.05 MB fixture produces 34,776 spans and 52,164 hidden ranges.
+Median parse time was 12.27 ms, presentation 3.36 ms, repeat 2.53 ms.
+Bare Rune initial layout was 341.61 ms.
+
+With 100 open 4 KiB notes, the median of three 20-switch means was
+4.53 ms in the full profile. In separate session-only processes the
+medians were 4.05, 4.99 and 6.45 ms for 0.2.5, 0.3.0 and 0.3.1.
+The last group ranged from 5.11 to 7.72 ms with watcher poll times also
+increasing. Session-only RSS after switching was 35,776, 37,216 and
+37,356 KiB respectively. Tab switching needs further investigation.
+No general speedup across every workload is claimed.
+
+A second interleaved session-only check during native validation gave
+6.38 / 8.15 / 7.85 ms respectively. Absolute timings changed with load.
+In the Rune replay of scripts/edit.json, 8 frames were animating and
+52 at rest. The settled appearance captures each had zero animating
+frames. App::poll schedules keyed file, session and recovery checks,
+returning a view change only when needed. A separate 1 MB Wayland trace
+counted two buffer attachments per two-second interval at rest. This
+is consistent with periodic redraws, including Rune's caret timer.
+It does not establish the cause of all idle CPU usage. The large document's
+idle cost remains significant.
+
+### Reproduction and attribution
+
+Use the same Nix shell, release settings, host and power mode throughout.
+For each revision extract a clean tree with `git archive REV | tar -x -C DIR`.
+Build each separately with `cargo test --release --workspace --locked --no-run`.
+Keep the resulting runic-app test binaries separate. Wait for all builds
+to finish. From the candidate checkout run the following, substituting
+the paths printed by Cargo.
+
+```sh
+python scripts/compare.py "$V025" "$V030" "$APP_ONLY" "$V031"
+just profile
+```
+
+The [comparison](../scripts/compare.py) rotates the starting binary over
+three rounds, using fresh XDG config and state for every process. The
+[fixture](../crates/runic-edit/src/workload.rs) and profile_workloads are
+unchanged. Each run mounts a 500 × 320 Runtime, places the caret at the
+UTF-8 midpoint, inserts one character and averages three Left keys.
+Timings include the frame. They exclude compositor and physical latency.
+Normal desktop activity and frequency changes can affect these short runs.
+
+The [Rune-only test](../crates/runic-app/src/rune_probe.rs) uses a separate
+1,040,012-byte field. To compare an older release, copy just that file
+into its runic-app/src and include it as a test module, or compile the
+file with rustc --test -O --edition 2024 against that build's Rune rlib.
+Run the test binary with `profile_rune_events --ignored --nocapture
+--test-threads=1`. It checks the insertion and resulting caret. The first
+timing measures key dispatch, the second measures the Runtime frame.
+The field has 16,000 repeated lines surrounding an undecorated insertion
+line. Variants add 32,000 concealed ranges, then 32,000 spans and 4,000
+line fills. The last two build the same field in different setter order.
+
+The [pin investigation](rune.md) identified two costs. Rune was sorting
+already canonical display transforms through a general heap sort, and
+Runic was making Rune flatten decorations twice. The editor now supplies
+ordered ranges and adds spans last. It also computes owner activation
+during the element walk, skips hybrid work in source mode and only checks
+for search-driven reveal when there are matches. It no longer materializes
+an optional range per marker. Exact source equality still gates parse reuse.
+Theme resolution happens at configuration boundaries. Selection, focus,
+search and appearance are read for every view.
+
+The frame probe includes layout and paint preparation. It does not isolate
+GPU raster time or attribute all first-layout gains to a single change.
+No editor timer or animation loop was added. Rune still remaps the entire
+decorated field, and changing bytes requires a full Markdown parse.
+
 # v0.3.0 editing measurements
 
 Linux x86_64, Ryzen 5 5500, pinned Nix shell, Rust 1.99.1. Run `just profile` on main at `716d81d`, the Rune-only commit `6755d14` and candidate `7df7c10`. These are medians of three optimized Runtime samples in milliseconds. The fixture inserts one character at the UTF-8 midpoint and averages three subsequent Left presses. Each event includes a frame. These CPU measurements exclude native presentation. Desktop load was uncontrolled.
