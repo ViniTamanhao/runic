@@ -20,6 +20,9 @@ def replay(folder, name):
 with tempfile.TemporaryDirectory() as folder:
     os.environ["XDG_STATE_HOME"] = folder
     os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
+    config = Path(os.environ["XDG_CONFIG_HOME"], "runic")
+    config.mkdir(parents=True)
+    (config / "light.toml").write_bytes(Path("examples/light.toml").read_bytes())
     path = Path(folder) / "sample.md"
     path.write_bytes(b"old\r\n")
     with subprocess.Popen([

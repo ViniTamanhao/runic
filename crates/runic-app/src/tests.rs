@@ -2749,6 +2749,18 @@ fn live_theme_preserves_edit_and_reverse_selection() {
             rt.state.active_dirty()
         )
     );
+    shortcut(&mut rt, 'j', true);
+    assert_eq!(rt.state.dark, None);
+    press(&mut rt, Key::Function(5), true);
+    assert_eq!(rt.state.themes[1], Theme::new(true));
+    assert_eq!(
+        before,
+        (
+            ed(&rt).revision(),
+            ed(&rt).selection(),
+            rt.state.active_dirty()
+        )
+    );
     shortcut(&mut rt, 'z', false);
     assert_eq!(ed(&rt).source(), "");
 }

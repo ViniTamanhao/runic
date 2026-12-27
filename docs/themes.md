@@ -15,8 +15,9 @@ width = 700
 Leave `[appearance]` set to `theme = "system"` in config.toml for Rune’s
 system appearance, or choose `"light"` or `"dark"`. The toolbar and primary
 modifier + Shift + L/K switch immediately and persist the appearance choice.
-Files are read at startup and workspace transitions. Reopen after editing a
-file. There is no live filesystem watcher for theme files.
+Use the primary modifier + Shift + J to return to system appearance.
+Files are read at startup and workspace transitions. Shift + F5 reloads both
+theme files during editing. There is no live filesystem watcher for themes.
 
 ## File format
 

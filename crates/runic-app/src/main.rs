@@ -471,13 +471,17 @@ impl App {
         }
     }
 
-    fn apply_effective_config(&mut self, update_sidebar: bool) {
-        let eff = self.config.effective();
+    fn load_themes(&mut self) {
         let (themes, warnings) = self.config.themes();
         self.themes = themes;
         for warning in warnings {
             self.push_error(warning);
         }
+    }
+
+    fn apply_effective_config(&mut self, update_sidebar: bool) {
+        self.load_themes();
+        let eff = self.config.effective();
         self.dark = eff.theme.to_dark_override();
         self.mode = eff.mode.to_mode();
         for doc in &mut self.docs {
@@ -1515,6 +1519,16 @@ impl App {
             Key::Command('l') if shift => self.set_dark(Some(false), tx),
             Key::Command('k') if shift => self.set_dark(Some(true), tx),
             Key::Command('d') if shift && self.pending.is_some() => self.confirm_pending(tx),
+            Key::Command('j') if shift => self.set_dark(None, tx),
+            Key::Function(5) if shift => {
+                if !tx.key_repeat() {
+                    tx.instant();
+                    self.load_themes();
+                    if let Some(doc) = self.active_doc() {
+                        doc.editor.follow_caret(tx);
+                    }
+                }
+            }
             Key::Function(5) => self.refresh_files(tx),
             Key::Function(6) if self.explorer.visible && self.workspace.is_some() => {
                 if tx.focused() == Some("explorer-tree") {
