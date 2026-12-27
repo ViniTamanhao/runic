@@ -97,3 +97,11 @@ preserves selection and history. Reset always clears search and history and
 moves to byte zero, even when revision stays unchanged. An identical insertion
 can collapse selection. Closing Find clears active ranges while retaining the query.
 Hosts that relied on transitive Rune features must request them explicitly.
+
+### Live Preview replacements in 0.3.3
+
+Use `Editor::display_map()` for byte mapping. `concealed_ranges()` covers
+zero-width ranges only. A visible replacement such as • can occupy more
+UTF-8 bytes than its source marker. A checkbox press is an interactive
+edit and triggers the view callback once. Markdown mode and active item
+syntax retain ordinary text selection and editing.

@@ -46,7 +46,7 @@ We use `pulldown-cmark` 0.13.6 with default features disabled and task lists ena
 
 In `Mode::Hybrid` (**Live Preview**), `runic-edit` computes structural spans, line fills and contextual concealment ranges (`El::conceal`) in one linear pass (with $O(1)$ per-owner marker indexing):
 - Inactive `Strong`, `Emphasis`, `InlineCode`, ATX/Setext `Heading` markers (including separating space or underline newline), non-empty `Link` brackets/suffixes, `BlockQuote` `> ` prefixes and non-empty closed `FencedCode` fence lines are passed to Rune's `El::conceal` so they occupy zero visual advance.
-- List bullets/ordinals, task checkboxes and thematic breaks remain visible (quieted when inactive, accented when active) so structure stays legible.
+- Unordered item prefixes and task markers use Rune field replacements. The owner index associates each task with its item across intervening paragraphs. Active items and search hits retain raw syntax. The field and public DisplayMap use the same source ranges. Strict glyph presses invoke a pure parsed-task edit and the normal change callback.
 - Any construct touched by the focused caret (`start..=end`), overlapped by a non-empty selection (`lo < end && hi > start`), or whose concealable marker is overlapped by an active search match reveals its full syntax in warm orange.
 - `Editor::display_map()`, `source_to_visual()` and `visual_to_source()` expose Rune's `DisplayMap` for source-to-visual coordinate translation.
 - Presentation changes never mutate committed source bytes, undo history, dirty state or crash recovery timers. Mode switches request post-layout caret following via `TextHighlight::caret` and `Tx::read_highlights_after_layout_erased`.
@@ -69,7 +69,7 @@ Save writes a private, exclusively created sibling. Existing documents require t
 
 ## Workspace navigation
 
-The app's `navigator.rs` owns a transient query field, previous focus, selection, results and one worker slot. The root handles shortcuts in Rune key preview before text input, with window capture for navigation when focus is absent. IME composition and explorer naming keep their own keys. The shell stays mounted while its body switches to navigation. The preview contains plain Rune text, so it cannot edit a document, create an editor or schedule recovery.
+The app's `navigator.rs` owns a transient query field, previous focus, selection, results and one worker slot. The root handles shortcuts in Rune key preview before text input, with window capture for navigation when focus is absent. IME composition and explorer naming keep their own keys. The editor stays mounted behind a modal Rune palette with its own key preview. The preview contains plain Rune text, so it cannot edit a document, create an editor or schedule recovery.
 
 An edit or case change invalidates visible hits immediately and sets the current job's cancellation flag. A separate keyed Rune wake replaces the pending deadline after 75 ms of quiet. Polling at 16 ms while a job runs never waits for unfinished work. A new search waits for the old worker to exit. Cancellation is cooperative between directory entries, candidates and files. A single read, sort or file match can delay the next query. Switching or closing a workspace invalidates the panel and job. Only uncancelled jobs return results and cache to the live panel.
 
@@ -101,3 +101,15 @@ Reversing visibility updates the target immediately. The tab and explorer
 memo keys include the effective animation flag. Menu material is resolved
 outside those memos. Editor presentation keys and revision stay independent.
 Only the desktop manifest requests Rune's layer effects.
+
+## Settings and window ownership
+
+The primary app requests a Rune `SharedWindowSpec` through `Tx::open_shared_window`.
+The settings view has its own focus and layout. The shared app holds the selected
+category, scope, error and open flag. Repeated requests focus the existing window.
+The close callback clears the flag. The app reuses ConfigStore for writes,
+checks the loaded layer against disk first and applies the merged result only
+after successful persistence. This check detects changed values and malformed
+files, but does not serialize concurrent writers. Appearance slots for the
+global preview are resolved outside rendering while the window is open.
+Session restoration and recovery remain independent.
