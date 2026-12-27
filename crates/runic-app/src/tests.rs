@@ -914,12 +914,14 @@ fn config_parsing_precedence_and_malformed_preservation() {
         theme: Some(ThemePreference::Dark),
         mode: Some(ModePreference::Markdown),
         sidebar_visible: None,
+        ..Default::default()
     };
     let ws_layer = ConfigLayer {
         restore: None,
         theme: Some(ThemePreference::Light),
         mode: None,
         sidebar_visible: Some(false),
+        ..Default::default()
     };
     let eff = EffectiveConfig::resolve(Some(&global), Some(&ws_layer));
     assert_eq!(eff.theme, ThemePreference::Light);
@@ -2866,4 +2868,19 @@ fn dirty_cache_and_session_snapshot_match_stay_exact() {
     assert_ne!(third_bytes, second_bytes);
 
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn appearance_switches_merge_independently() {
+    use config::{ConfigLayer, EffectiveConfig};
+    let parse = |body: &str| ConfigLayer::parse_toml(&format!("version=1\n[appearance]\n{body}"));
+    let global = parse("motion=false\neffects=false").unwrap();
+    let local = parse("effects=true").unwrap();
+    for layer in [&global, &local] {
+        assert_eq!(&ConfigLayer::parse_toml(&layer.to_toml()).unwrap(), layer);
+    }
+    let settings = EffectiveConfig::resolve(Some(&global), Some(&local));
+    assert!(!settings.motion && settings.effects);
+    assert!(parse("motion='false'").is_err());
+    assert!(parse("effects=1").is_err());
 }

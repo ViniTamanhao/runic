@@ -106,6 +106,8 @@ pub struct ConfigLayer {
     pub theme: Option<ThemePreference>,
     pub mode: Option<ModePreference>,
     pub restore: Option<bool>,
+    pub motion: Option<bool>,
+    pub effects: Option<bool>,
     pub sidebar_visible: Option<bool>,
 }
 
@@ -115,6 +117,8 @@ pub struct EffectiveConfig {
     pub theme: ThemePreference,
     pub mode: ModePreference,
     pub restore: bool,
+    pub motion: bool,
+    pub effects: bool,
     pub sidebar_visible: bool,
 }
 
@@ -124,6 +128,8 @@ impl Default for EffectiveConfig {
             theme: ThemePreference::System,
             mode: ModePreference::LivePreview,
             restore: true,
+            motion: true,
+            effects: true,
             sidebar_visible: true,
         }
     }
@@ -141,6 +147,12 @@ impl EffectiveConfig {
             }
             if let Some(mode) = layer.mode {
                 out.mode = mode;
+            }
+            if let Some(value) = layer.motion {
+                out.motion = value;
+            }
+            if let Some(value) = layer.effects {
+                out.effects = value;
             }
             if let Some(sidebar) = layer.sidebar_visible {
                 out.sidebar_visible = sidebar;
@@ -249,6 +261,8 @@ impl ConfigLayer {
                         .map_err(|e| format!("Line {line_no}: editor.mode {e}"))?;
                     layer.mode = Some(ModePreference::parse(&s)?);
                 }
+                "appearance.motion" => layer.motion = Some(parse_toml_bool(val)?),
+                "appearance.effects" => layer.effects = Some(parse_toml_bool(val)?),
                 "session.restore" => layer.restore = Some(parse_toml_bool(val)?),
                 "explorer.sidebar_visible" => {
                     let b = parse_toml_bool(val)
@@ -274,8 +288,15 @@ impl ConfigLayer {
 
     pub fn to_toml(&self) -> String {
         let mut out = format!("version = {CONFIG_VERSION}\n");
-        if let Some(theme) = self.theme {
+        if self.theme.is_some() || self.motion.is_some() || self.effects.is_some() {
             out.push_str("\n[appearance]\n");
+        }
+        for (key, value) in [("motion", self.motion), ("effects", self.effects)] {
+            if let Some(value) = value {
+                out.push_str(&format!("{key} = {value}\n"));
+            }
+        }
+        if let Some(theme) = self.theme {
             out.push_str(&format!("theme = \"{}\"\n", theme.as_str()));
         }
         if let Some(mode) = self.mode {
