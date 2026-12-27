@@ -1,6 +1,6 @@
 # Runic Edit in another Rune app
 
-The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.1 libraries and Rune `6e57ad774e` without patches.
+The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.1 libraries and Rune `e6de46ca13` without patches.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
@@ -35,7 +35,7 @@ publish = false
 
 [dependencies]
 runic-edit = { git = "https://github.com/ViniTamanhao/runic.git", rev = "RUNIC_COMMIT" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "e6de46ca13a64b4b0752975fc340ef12ca01b518", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
 
 [profile.dev]
 debug = 0
