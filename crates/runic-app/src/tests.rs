@@ -2590,9 +2590,21 @@ fn compact_workspace_keeps_the_active_tab_and_menu_in_bounds() {
     let root = isolated_unique("narrow-workspace");
     let file = root.join("Long document name that cannot fit in a single tab.md");
     std::fs::write(&file, "abc").unwrap();
-    for width in [580., 700., 860.] {
+    for (width, custom) in [
+        (580., false),
+        (700., false),
+        (860., false),
+        (580., true),
+        (700., true),
+        (860., true),
+    ] {
         let mut app = App::default();
         assert!(app.open_workspace_now(root.clone(), false, false));
+        if custom {
+            app.themes[0].label.size = 16.;
+            app.themes[0].label.line_height = 22.;
+            app.themes[0].gap = 6.;
+        }
         let mut rt = Runtime::new(app, view, (width, 320.), Env::new(false, 1.));
         rt.frame(0.);
         click_key(&mut rt, "tree-row-0");
@@ -2721,4 +2733,137 @@ fn dirty_indicator_does_not_shift_other_tabs() {
     assert_eq!(rt.find("tab-2").unwrap(), before);
     shortcut(&mut rt, 'z', false);
     assert_eq!(rt.find("tab-2").unwrap(), before);
+}
+
+#[test]
+fn live_theme_preserves_edit_and_reverse_selection() {
+    let mut rt = runtime("");
+    press(&mut rt, Key::Text("éabc".into()), false);
+    rt.update(|s, _| {
+        s.themes[1].body = s.themes[1].body.mono().lh(32.);
+        s.themes[1].width = 400.;
+        s.active_editor_mut().set_selection(5, 2);
+    });
+    rt.frame(0.);
+    let before = (
+        ed(&rt).revision(),
+        ed(&rt).selection(),
+        rt.state.active_dirty(),
+    );
+    shortcut(&mut rt, 'k', true);
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).source(), "éabc");
+    assert_eq!(
+        before,
+        (
+            ed(&rt).revision(),
+            ed(&rt).selection(),
+            rt.state.active_dirty()
+        )
+    );
+    shortcut(&mut rt, 'j', true);
+    assert_eq!(rt.state.dark, None);
+    rt.set_system_dark(true);
+    rt.frame(0.5);
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("editor"))
+            .unwrap()
+            .rect[2],
+        400.
+    );
+    press(&mut rt, Key::Function(5), true);
+    assert_eq!(rt.state.themes[1], Theme::new(true));
+    assert_eq!(
+        before,
+        (
+            ed(&rt).revision(),
+            ed(&rt).selection(),
+            rt.state.active_dirty()
+        )
+    );
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(ed(&rt).source(), "");
+}
+
+#[test]
+fn theme_files_merge_without_following_links_or_repairing_bad_data() {
+    use std::{fs, os::unix::fs::symlink};
+    let dir = isolated_unique("theme-files");
+    let ws = dir.join(".runic");
+    fs::create_dir(&ws).unwrap();
+    fs::write(dir.join("light.toml"), "version=1\nwidth=700\ngutter=18").unwrap();
+    let local = ws.join("light.toml");
+    fs::write(&local, "version=1\nwidth=600").unwrap();
+    let (mut config, _) = ConfigStore::with_paths(dir.join("config.toml"), dir.join("state.json"));
+    config.load_workspace(&dir);
+    let ([light, dark], warnings) = config.themes();
+    assert!(warnings.is_empty());
+    assert_eq!((light.width, light.gutter), (600., 18.));
+    assert_eq!(dark, Theme::new(true));
+    fs::write(&local, "version=42").unwrap();
+    let ([light, _], warnings) = config.themes();
+    assert_eq!(light.width, 700.);
+    assert!(warnings[0].contains("light.toml"));
+    assert_eq!(fs::read_to_string(&local).unwrap(), "version=42");
+    symlink(dir.join("light.toml"), ws.join("dark.toml")).unwrap();
+    assert_eq!(config.themes().1.len(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dirty_cache_and_session_snapshot_match_stay_exact() {
+    use std::fs;
+    let dir = isolated_unique("dirty-and-snap");
+    let note = dir.join("note.md");
+    fs::write(&note, "hello").unwrap();
+
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_file(note.clone(), Some(tx)));
+    });
+    rt.frame(0.);
+    assert!(!rt.state.active_dirty());
+
+    // Edit -> dirty; undo back to saved bytes -> clean; redo -> dirty.
+    press(&mut rt, Key::Text("!".into()), false);
+    assert!(rt.state.active_dirty());
+    shortcut(&mut rt, 'z', false);
+    assert!(!rt.state.active_dirty());
+    shortcut(&mut rt, 'z', true);
+    assert!(rt.state.active_dirty());
+
+    // Saving bumps saved_gen and clears dirty cache immediately.
+    shortcut(&mut rt, 's', false);
+    assert!(!rt.state.active_dirty());
+
+    // Deleting an open clean/dirty file clears saved baseline via clear_saved().
+    rt.state.active_doc_mut().unwrap().doc.clear_saved();
+    assert!(rt.state.active_dirty());
+
+    // Verify session matches_snapshot skips redundant writes and flushes on every change.
+    let mut app = session_app(&dir);
+    assert!(app.open_file(note.clone(), None));
+    app.start_session(false);
+    app.flush_session();
+    let session_path = dir.join("state/sessions/standalone/session.json");
+    let first_bytes = fs::read(&session_path).unwrap();
+    // Repeating flush_session when unchanged hits the zero-allocation fast path.
+    app.flush_session();
+    assert_eq!(fs::read(&session_path).unwrap(), first_bytes);
+
+    // Changing caret position invalidates matches_snapshot and flushes.
+    app.active_editor_mut().set_caret(3);
+    app.flush_session();
+    let second_bytes = fs::read(&session_path).unwrap();
+    assert_ne!(second_bytes, first_bytes);
+
+    // Changing scroll offset invalidates matches_snapshot and flushes.
+    app.active_doc().unwrap().scroll.set((0., 120.));
+    app.flush_session();
+    let third_bytes = fs::read(&session_path).unwrap();
+    assert_ne!(third_bytes, second_bytes);
+
+    fs::remove_dir_all(dir).unwrap();
 }

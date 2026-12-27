@@ -93,12 +93,19 @@ impl Workspace {
         }
     }
 
-    pub fn relative_path(&self, path: &Path) -> Option<PathBuf> {
+    pub fn relative_path_cow<'a>(&self, path: &'a Path) -> Option<std::borrow::Cow<'a, Path>> {
         if let Ok(rel) = path.strip_prefix(&self.root) {
-            return Some(rel.to_path_buf());
+            return Some(std::borrow::Cow::Borrowed(rel));
         }
         let abs = std::path::absolute(path).ok()?;
-        abs.strip_prefix(&self.root).ok().map(Path::to_path_buf)
+        abs.strip_prefix(&self.root)
+            .ok()
+            .map(|p| std::borrow::Cow::Owned(p.to_path_buf()))
+    }
+
+    pub fn relative_path(&self, path: &Path) -> Option<PathBuf> {
+        self.relative_path_cow(path)
+            .map(std::borrow::Cow::into_owned)
     }
 
     pub fn contains_path(&self, path: &Path) -> bool {
@@ -152,6 +159,24 @@ impl Workspace {
             None
         }
         walk(&self.entries, rel)
+    }
+
+    pub fn visit_visible_rows(&self, mut f: impl FnMut(&Entry, usize, bool)) {
+        fn walk(
+            entries: &[Entry],
+            expanded_set: &BTreeSet<PathBuf>,
+            depth: usize,
+            f: &mut impl FnMut(&Entry, usize, bool),
+        ) {
+            for entry in entries {
+                let expanded = entry.is_dir && expanded_set.contains(&entry.rel);
+                f(entry, depth, expanded);
+                if expanded {
+                    walk(&entry.children, expanded_set, depth + 1, f);
+                }
+            }
+        }
+        walk(&self.entries, &self.expanded, 0, &mut f);
     }
 
     pub fn visible_rows(&self) -> Vec<VisibleRow> {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 · Theme architecture and editing performance · unpublished
+
+- Added layered light and dark [theme files](docs/themes.md), runtime switching, keyboard reload and independent host styling.
+- Pinned Rune `e6de46ca13` in both hosts and supplied ordered concealment ranges for the upstream display-map optimization.
+- Reduced duplicate rich-text processing and marker allocations. Added a Rune-only editing probe to the [performance suite](docs/performance.md).
+
 ## 0.3.0 · Visual identity and design foundations · unpublished
 
 - Updated Rune to `6e57ad774e` in both hosts. Retained the editor API and empty patch lists.

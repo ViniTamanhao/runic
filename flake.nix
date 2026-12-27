@@ -37,6 +37,7 @@
           linuxLibs = with pkgs; [
             wayland
             libxkbcommon
+            fontconfig
             vulkan-loader
             libGL
             dbus

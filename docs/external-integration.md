@@ -1,6 +1,6 @@
 # Runic Edit in another Rune app
 
-The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.0 libraries and Rune `6e57ad774e` without patches.
+The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.1 libraries and Rune `e6de46ca13` without patches.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
@@ -15,7 +15,7 @@ both panes headlessly. `just docs` generates local API documentation.
 
 Use Rust 1.99.1 (edition 2024, resolver 3), Git, a C linker, Wayland,
 xkbcommon and a Vulkan driver. On Ubuntu install build-essential, git,
-libwayland-client0, libxkbcommon0, libvulkan1 and mesa-vulkan-drivers.
+libfontconfig1, libwayland-client0, libxkbcommon0, libvulkan1 and mesa-vulkan-drivers.
 Use a graphical Wayland session for a window. The desktop portal and a file
 chooser are only needed by hosts requesting dialogs.
 
@@ -28,14 +28,14 @@ resolver = "3"
 
 [package]
 name = "external-editor"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
 
 [dependencies]
 runic-edit = { git = "https://github.com/ViniTamanhao/runic.git", rev = "RUNIC_COMMIT" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "e6de46ca13a64b4b0752975fc340ef12ca01b518", default-features = false, features = ["embedded-fonts", "desktop-shell", "png", "devtools", "cpu-boot", "metal-backend", "metal-wgsl-compiler", "wayland-csd-title"] }
 
 [profile.dev]
 debug = 0

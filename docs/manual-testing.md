@@ -1,6 +1,6 @@
 # Desktop smoke test
 
-This is a human checklist. Physical-input checks remain open for v0.3.0 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
+This is a human checklist. Physical-input checks remain open for v0.3.1 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
 In a fresh [development shell](../README.md#develop), run `just build` and prepare two instances with the same private state root:
 
@@ -43,14 +43,19 @@ After `just build`, run `python scripts/navigation.py`. Inspect the finder, cont
 
 Automated local evidence for this revision includes light and dark headless trees and captures, a scripted Wayland finder → content search → second occurrence → replacement and explicit save, and the separate native save, SIGKILL recovery and portal-failure replays. Physical keyboard and IME checks remain manual.
 
-## Native macOS Apple Silicon checklist (v0.3.0)
+## Native macOS Apple Silicon checklist (v0.3.1)
+
+Switch macOS appearance while typing in system mode. Exercise the toolbar,
+Command + Shift + L/K/J and Shift + F5 with a selection and an IME session.
+Check Retina scaling, missing fonts, line wrapping, Find and keyboard traversal.
+
 
 Automated macOS CI (`macos-15`, arm64) validates compilation, unit/Runtime tests, headless CPU-first rendering (`RUNE_CPU_FIRST=only`), external integration, and `Runic.app` bundle structure/codesign/lipo. Physical sign-off is pending. On an Apple Silicon Mac running macOS 13 or later, record the commit, archive digest, OS version, hardware and results for each check. Use a disposable account with XDG overrides unset to test default storage.
 
 ```sh
 # In the directory containing the archive and checksum
-shasum -a 256 -c runic-0.3.0-macos-aarch64.tar.gz.sha256
-tar -xzf runic-0.3.0-macos-aarch64.tar.gz
+shasum -a 256 -c runic-0.3.1-macos-aarch64.tar.gz.sha256
+tar -xzf runic-0.3.1-macos-aarch64.tar.gz
 # Open Runic.app via Finder (right-click -> Open, or System Settings -> Privacy & Security -> Open Anyway)
 ```
 

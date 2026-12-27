@@ -11,11 +11,22 @@ use std::{
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub(crate) struct DocId(pub u64);
 
-#[derive(Default)]
+fn next_saved_gen() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) struct Document {
     pub path: Option<PathBuf>,
     pub saved: String,
     pub(super) stamp: Option<Stamp>,
+    saved_gen: u64,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self::from_parts(None, String::new(), None)
+    }
 }
 
 #[derive(PartialEq, Debug, serde::Serialize, serde::Deserialize)]
@@ -49,6 +60,26 @@ pub(super) fn stamp_for(m: &fs::Metadata) -> io::Result<Stamp> {
 }
 
 impl Document {
+    pub(super) fn from_parts(path: Option<PathBuf>, saved: String, stamp: Option<Stamp>) -> Self {
+        Self {
+            path,
+            saved,
+            stamp,
+            saved_gen: next_saved_gen(),
+        }
+    }
+
+    pub(crate) fn saved_gen(&self) -> u64 {
+        self.saved_gen
+    }
+
+    pub(crate) fn clear_saved(&mut self) {
+        self.path = None;
+        self.stamp = None;
+        self.saved.clear();
+        self.saved_gen = next_saved_gen();
+    }
+
     pub fn open(path: PathBuf) -> io::Result<Self> {
         let stamp = inspect(&path)?;
         let saved = fs::read_to_string(&path).map_err(|e| {
@@ -67,11 +98,7 @@ impl Document {
         if inspect(&path)? != stamp {
             return Err(conflict());
         }
-        Ok(Self {
-            path: Some(path),
-            saved,
-            stamp: Some(stamp),
-        })
+        Ok(Self::from_parts(Some(path), saved, Some(stamp)))
     }
 
     pub fn dirty(&self, text: &str) -> bool {
@@ -177,6 +204,7 @@ impl Document {
         self.path = Some(path);
         self.stamp = Some(stamp);
         text.clone_into(&mut self.saved);
+        self.saved_gen = next_saved_gen();
         Ok(())
     }
 

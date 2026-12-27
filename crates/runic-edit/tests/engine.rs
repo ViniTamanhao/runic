@@ -88,7 +88,7 @@ fn cmd(rt: &mut Runtime<SingleHost>, ch: char, shift: bool) {
     rt.frame(1. / 60.);
 }
 
-fn visible_text(rt: &Runtime<SingleHost>, key: &str) -> String {
+fn visible_text<S: 'static>(rt: &Runtime<S>, key: &str) -> String {
     rt.elements()
         .into_iter()
         .find(|e| e.key.as_deref() == Some(key))
@@ -734,4 +734,108 @@ fn blur_clears_editor_and_search_query_focus() {
     assert!(!rt.state.editor.search().is_query_focused());
     // Search stays open with its query preserved after blur.
     assert!(rt.state.editor.search().is_open());
+}
+
+#[test]
+fn editor_view_memo_reuses_unchanged_and_invalidates_on_state_changes() {
+    struct TickHost {
+        editor: Editor,
+        tick: u64,
+    }
+    let mut rt = Runtime::new(
+        TickHost {
+            editor: Editor::new("See **bold** and **bold**"),
+            tick: 0,
+        },
+        |h, cx| {
+            let t = Theme::new(cx.system_dark());
+            col()
+                .w_full()
+                .h_full()
+                .child(text(format!("tick {}", h.tick)))
+                .child(h.editor.view(|s: &mut TickHost| &mut s.editor, t).build())
+        },
+        (500., 300.),
+        Env::new(false, 1.),
+    );
+    rt.frame(1. / 60.);
+
+    // Unfocused Hybrid conceals both `**` pairs.
+    assert_eq!(visible_text(&rt, "editor"), "See bold and bold");
+
+    // Unrelated host updates trigger view() commits while editor state is unchanged.
+    for next in 1..=5 {
+        rt.update(|s, _| s.tick = next);
+        rt.frame(1. / 60.);
+        assert_eq!(visible_text(&rt, "editor"), "See bold and bold");
+        assert_eq!(rt.state.editor.revision(), 0);
+    }
+
+    // Focus + caret move inside first `**bold**` invalidates memo and reveals its delimiters.
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_caret(6);
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See **bold** and bold");
+
+    // Selection across second `**bold**` reveals both.
+    rt.update(|s, _| s.editor.set_selection(6, 20));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See **bold** and **bold**");
+
+    // Blur and reset caret to byte 0 so inactive syntax re-conceals.
+    rt.update(|s, _| {
+        s.editor.set_caret(0);
+        s.editor.blur();
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See bold and bold");
+
+    // Mode switch to Source reveals all syntax without mutating bytes.
+    rt.update(|s, _| s.editor.set_mode(Mode::Source));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See **bold** and **bold**");
+    rt.update(|s, _| s.editor.set_mode(Mode::Hybrid));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See bold and bold");
+
+    // Search query, stepping, case toggle, and close all invalidate presentation.
+    rt.update(|s, _| s.editor.set_search_query("**"));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See **bold** and **bold**");
+    assert_eq!(rt.state.editor.search().current_index(), Some(0));
+    rt.update(|s, tx| {
+        s.editor.next_match(tx);
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.editor.search().current_index(), Some(1));
+    rt.update(|s, tx| s.editor.close_search(tx));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "See bold and bold");
+
+    // Theme override and system dark change invalidate memo cleanly.
+    let mut custom = Theme::new(true);
+    custom.width = 420.;
+    rt.update(|s, tx| {
+        tx.instant();
+        s.editor.set_theme(Some(custom));
+    });
+    rt.frame(1. / 60.);
+    let ed_w = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("editor"))
+        .unwrap()
+        .rect[2];
+    assert_eq!(ed_w, 420.);
+
+    // Committed text edit invalidates memo and updates visible text.
+    rt.update(|s, _| {
+        s.editor.set_caret(0);
+        s.editor.insert("Hi ");
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), "Hi See bold and bold");
+    assert_eq!(rt.state.editor.revision(), 1);
 }

@@ -4,118 +4,26 @@ use rune::{DisplayMap, LineFill, Span, TextEdit};
 use runic_markdown::{Document, Element, Kind};
 use std::{cell::RefCell, ops::Range};
 
-/// One immutable parsed Markdown snapshot per editor. Reuse depends on exact
-/// committed UTF-8 bytes, including when the host replaces the document.
-#[derive(Default)]
-pub(crate) struct ParseCache(RefCell<Option<Document<'static>>>);
+const NONE_IDX: u32 = u32::MAX;
 
-impl ParseCache {
-    pub(crate) fn with_doc<R>(&self, source: &str, f: impl FnOnce(&Document<'_>) -> R) -> R {
-        if self
-            .0
-            .borrow()
-            .as_ref()
-            .is_none_or(|d| d.source() != source)
-        {
-            let mut entry = self.0.borrow_mut();
-            // Release old vectors before allocating the next full parse.
-            *entry = None;
-            *entry = Some(Document::parse(source).into_owned());
-        }
-        // A public with_document callback can inspect presentation recursively.
-        f(self.0.borrow().as_ref().unwrap())
-    }
+/// Immutable parsed Markdown snapshot plus pure document-only marker metadata.
+pub(crate) struct CachedDoc {
+    pub doc: Document<'static>,
+    pub owner_markers: Vec<(u32, u32)>,
+}
 
-    #[cfg(test)]
-    pub(crate) fn elements_ptr(&self) -> Option<*const Element> {
-        self.0.borrow().as_ref().map(|d| d.elements().as_ptr())
+impl CachedDoc {
+    fn from_source(source: &str) -> Self {
+        let doc = Document::parse(source).into_owned();
+        let owner_markers = index_owner_markers(doc.elements().len(), doc.syntax());
+        Self { doc, owner_markers }
     }
 }
 
-pub(crate) struct Presentation {
-    pub spans: Vec<Span>,
-    pub fills: Vec<LineFill>,
-    pub concealed: Vec<Range<usize>>,
-}
-
-pub(crate) fn build(
-    edit: &TextEdit,
-    mode: Mode,
-    t: Theme,
-    doc: &Document<'_>,
-    search_hits: &[Range<usize>],
-) -> Presentation {
-    let source = doc.source();
-    let content_end =
-        |e: &Element| e.range.start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
-    let hybrid = mode == Mode::Hybrid;
-    let mut spans = Vec::with_capacity(doc.elements().len() + doc.syntax().len());
-    let mut fills = Vec::new();
-    let mut concealed = Vec::new();
-
-    for e in doc.elements() {
-        let start = e.range.start;
-        let end = content_end(e);
-        let span = Span::new(start, end);
-        spans.push(match e.kind {
-            Kind::Heading(level) => span.size(Theme::HEADING[level as usize - 1]).weight(700.),
-            Kind::Strong => span.bold(),
-            Kind::Emphasis => span.italic(),
-            Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
-            Kind::Link => span.color(t.accent),
-            Kind::TaskMarker { .. } | Kind::ThematicBreak => span.bold().color(t.accent),
-            Kind::InlineCode if hybrid => span.mono().color(t.code).bg(t.wash, 1.5),
-            Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode => {
-                if hybrid {
-                    fills.push(
-                        LineFill::new(start, end)
-                            .bg(t.wash)
-                            .radius(Theme::RADIUS)
-                            .outset(10., 3.),
-                    );
-                }
-                span.mono().color(t.code)
-            }
-            Kind::BlockQuote => {
-                if hybrid {
-                    fills.push(
-                        LineFill::new(start, end)
-                            .left_bar(2., t.accent)
-                            .outset_x(10.),
-                    );
-                }
-                span.italic().color(t.secondary)
-            }
-            Kind::Item | Kind::List { .. } | Kind::Paragraph => continue,
-        });
-    }
-
-    let (lo, hi) = edit.range();
-    let elements = doc.elements();
-    let syntax = doc.syntax();
-
-    // Precompute per-owner activation: selection/caret touch OR search match overlapping a concealable marker.
-    let mut active_owners = vec![false; elements.len()];
-    if hybrid {
-        for (idx, e) in elements.iter().enumerate() {
-            let start = e.range.start;
-            let end = content_end(e);
-            let touched = edit.focused
-                && if lo == hi {
-                    (start..=end).contains(&lo)
-                } else {
-                    lo < end && hi > start
-                };
-            if touched {
-                active_owners[idx] = true;
-            }
-        }
-    }
-
+fn index_owner_markers(element_count: usize, syntax: &[runic_markdown::Syntax]) -> Vec<(u32, u32)> {
     // Pre-index first and second syntax marker indices per owner in O(N) so
     // Link and FencedCode concealment checks are O(1) instead of O(N).
-    const NONE_IDX: u32 = u32::MAX;
-    let mut owner_markers: Vec<(u32, u32)> = vec![(NONE_IDX, NONE_IDX); elements.len()];
+    let mut owner_markers = vec![(NONE_IDX, NONE_IDX); element_count];
     for (si, m) in syntax.iter().enumerate() {
         let slot = &mut owner_markers[m.owner];
         if slot.0 == NONE_IDX {
@@ -124,36 +32,212 @@ pub(crate) fn build(
             slot.1 = si as u32;
         }
     }
+    owner_markers
+}
+
+/// One immutable parsed Markdown snapshot per editor. Reuse depends on exact
+/// committed UTF-8 bytes, including when the host replaces the document.
+#[derive(Default)]
+pub(crate) struct ParseCache(RefCell<Option<CachedDoc>>);
+
+impl ParseCache {
+    pub(crate) fn with_cached<R>(&self, source: &str, f: impl FnOnce(&CachedDoc) -> R) -> R {
+        if self
+            .0
+            .borrow()
+            .as_ref()
+            .is_none_or(|c| c.doc.source() != source)
+        {
+            let mut entry = self.0.borrow_mut();
+            // Release old vectors before allocating the next full parse.
+            *entry = None;
+            *entry = Some(CachedDoc::from_source(source));
+        }
+        // A public with_document callback can inspect presentation recursively.
+        f(self.0.borrow().as_ref().unwrap())
+    }
+
+    pub(crate) fn with_doc<R>(&self, source: &str, f: impl FnOnce(&Document<'_>) -> R) -> R {
+        self.with_cached(source, |c| f(&c.doc))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn elements_ptr(&self) -> Option<*const Element> {
+        self.0.borrow().as_ref().map(|c| c.doc.elements().as_ptr())
+    }
+}
+
+pub(crate) struct Presentation {
+    pub families: Vec<(Range<usize>, rune::Family)>,
+    pub spans: Vec<Span>,
+    pub fills: Vec<LineFill>,
+    pub concealed: Vec<Range<usize>>,
+}
+
+pub(crate) fn build_cached(
+    edit: &TextEdit,
+    mode: Mode,
+    t: Theme,
+    cached: &CachedDoc,
+    search_hits: &[Range<usize>],
+) -> Presentation {
+    build_inner(
+        edit,
+        mode,
+        t,
+        &cached.doc,
+        Some(&cached.owner_markers),
+        search_hits,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn build(
+    edit: &TextEdit,
+    mode: Mode,
+    t: Theme,
+    doc: &Document<'_>,
+    search_hits: &[Range<usize>],
+) -> Presentation {
+    build_inner(edit, mode, t, doc, None, search_hits)
+}
+
+fn build_inner(
+    edit: &TextEdit,
+    mode: Mode,
+    t: Theme,
+    doc: &Document<'_>,
+    cached_markers: Option<&[(u32, u32)]>,
+    search_hits: &[Range<usize>],
+) -> Presentation {
+    let source = doc.source();
+    let hybrid = mode == Mode::Hybrid;
+    let mut spans = Vec::with_capacity(if hybrid {
+        doc.elements().len()
+    } else {
+        doc.elements().len() + doc.syntax().len()
+    });
+    let mut families = Vec::new();
+    let mut fills = Vec::new();
+    let mut concealed = Vec::with_capacity(if hybrid { doc.syntax().len() } else { 0 });
+
+    let (lo, hi) = edit.range();
+    let elements = doc.elements();
+    let syntax = doc.syntax();
+    let mut active_owners = vec![false; elements.len()];
+    for (idx, e) in elements.iter().enumerate() {
+        let start = e.range.start;
+        let end = start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
+        active_owners[idx] = hybrid
+            && edit.focused
+            && if lo == hi {
+                (start..=end).contains(&lo)
+            } else {
+                lo < end && hi > start
+            };
+        let span = Span::new(start, end);
+        let code = |mut span: Span| {
+            if let Some(size) = t.mono_size {
+                span = span.size(size);
+            }
+            if t.mono == rune::Family::Mono {
+                span.mono()
+            } else {
+                span
+            }
+        };
+        if t.mono != rune::Family::Mono
+            && matches!(
+                e.kind,
+                Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode
+            )
+        {
+            families.push((start..end, t.mono));
+        }
+        spans.push(match e.kind {
+            Kind::Heading(level) => span
+                .size(Theme::HEADING[level as usize - 1] * (t.body.size / Theme::BODY.size))
+                .weight(700.),
+            Kind::Strong => span.bold(),
+            Kind::Emphasis => span.italic(),
+            Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
+            Kind::Link => span.color(t.accent),
+            Kind::TaskMarker { .. } | Kind::ThematicBreak => span.bold().color(t.accent),
+            Kind::InlineCode if hybrid => code(span).color(t.code).bg(t.wash, Theme::CODE_PAD),
+            Kind::IndentedCode | Kind::InlineCode | Kind::FencedCode => {
+                if hybrid {
+                    fills.push(
+                        LineFill::new(start, end)
+                            .bg(t.wash)
+                            .radius(t.radius)
+                            .outset(Theme::BLOCK_OUTSET, 2. * Theme::CODE_PAD),
+                    );
+                }
+                code(span).color(t.code)
+            }
+            Kind::BlockQuote => {
+                if hybrid {
+                    fills.push(
+                        LineFill::new(start, end)
+                            .left_bar(Theme::QUOTE_RAIL, t.accent)
+                            .outset_x(Theme::BLOCK_OUTSET),
+                    );
+                }
+                span.italic().color(t.secondary)
+            }
+            Kind::Item | Kind::List { .. } | Kind::Paragraph => continue,
+        });
+    }
+
+    if !hybrid {
+        spans.extend(
+            syntax
+                .iter()
+                .map(|m| Span::new(m.range.start, m.range.end).color(t.accent)),
+        );
+        return Presentation {
+            families,
+            spans,
+            fills,
+            concealed,
+        };
+    }
+
+    let owned_markers;
+    let owner_markers: &[(u32, u32)] = match cached_markers {
+        Some(m) => m,
+        None => {
+            owned_markers = index_owner_markers(elements.len(), syntax);
+            &owned_markers
+        }
+    };
 
     // Compute concealable ranges per marker in O(N), and if any search hit overlaps a
     // concealable marker of an owner, mark that owner active so search results stay visible.
-    let mut marker_conceal: Vec<Option<Range<usize>>> = Vec::with_capacity(syntax.len());
-    for marker in syntax {
-        let conceal_range = if hybrid {
-            concealable_range(
-                source,
-                elements,
-                syntax,
-                owner_markers[marker.owner],
-                marker.owner,
-                &marker.range,
-            )
-        } else {
-            None
-        };
-        if let Some(r) = &conceal_range
-            && !search_hits.is_empty()
-            && !active_owners[marker.owner]
-            && search_hits
-                .get(search_hits.partition_point(|hit| hit.end <= r.start))
-                .is_some_and(|hit| hit.start < r.end)
-        {
-            active_owners[marker.owner] = true;
+    let conceal = |marker: &runic_markdown::Syntax| {
+        concealable_range(
+            source,
+            elements,
+            syntax,
+            owner_markers[marker.owner],
+            marker.owner,
+            &marker.range,
+        )
+    };
+    if !search_hits.is_empty() {
+        for marker in syntax {
+            if let Some(r) = conceal(marker)
+                && !active_owners[marker.owner]
+                && search_hits
+                    .get(search_hits.partition_point(|hit| hit.end <= r.start))
+                    .is_some_and(|hit| hit.start < r.end)
+            {
+                active_owners[marker.owner] = true;
+            }
         }
-        marker_conceal.push(conceal_range);
     }
 
-    for (marker, conceal_range) in syntax.iter().zip(marker_conceal) {
+    for marker in syntax {
         let mut owner_idx = marker.owner;
         if matches!(elements[owner_idx].kind, Kind::TaskMarker { .. }) {
             // Loose lists can wrap the task marker in a paragraph.
@@ -165,16 +249,21 @@ pub(crate) fn build(
             }
         }
         let active = active_owners[owner_idx];
-        if !hybrid || active {
+        if active {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
-        } else if let Some(r) = conceal_range {
+        } else if let Some(r) = conceal(marker) {
             concealed.push(r);
         } else {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.syntax));
         }
     }
 
+    // Markers arrive in owner order. Nested owners can put closing
+    // delimiters before their children. Rune can skip its general sort
+    // when we supply model ranges in source order.
+    concealed.sort_unstable_by_key(|r| r.start);
     Presentation {
+        families,
         spans,
         fills,
         concealed,
