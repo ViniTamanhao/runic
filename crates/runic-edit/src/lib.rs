@@ -362,6 +362,20 @@ impl Editor {
         let change = self.cache.with_doc(&self.edit.text, |doc| {
             runic_markdown::format::apply(doc, self.edit.anchor, self.edit.focus, command)
         });
+        self.apply_change(change)
+    }
+
+    fn toggle_checkbox(&mut self, range: Range<usize>) -> bool {
+        if self.mode != Mode::Hybrid || self.is_composing() {
+            return false;
+        }
+        let change = self.cache.with_doc(&self.edit.text, |doc| {
+            runic_markdown::format::toggle_checkbox(doc, range, (self.edit.anchor, self.edit.focus))
+        });
+        self.apply_change(change)
+    }
+
+    fn apply_change(&mut self, change: Option<runic_markdown::format::TextChange>) -> bool {
         let Some(change) = change else {
             return false;
         };
@@ -506,8 +520,16 @@ impl Editor {
 
     /// Source-to-visual [`DisplayMap`] for the current presentation state.
     pub fn display_map(&self) -> DisplayMap {
-        let concealed = self.concealed_ranges();
-        presentation::display_map(&self.edit.text, &concealed)
+        self.cache.with_cached(&self.edit.text, |cached| {
+            presentation::build_cached(
+                &self.edit,
+                self.mode,
+                self.theme(false),
+                cached,
+                self.search.matches(),
+            )
+            .display_map(&self.edit.text)
+        })
     }
 
     /// Map a committed source UTF-8 byte offset to its visual display byte offset.
@@ -763,6 +785,35 @@ impl<'a, S: 'static> EditorView<'a, S> {
             if !pres.concealed.is_empty() {
                 field = field.conceal(pres.concealed);
             }
+            if !pres.replacements.is_empty() {
+                let tasks: Vec<_> = pres
+                    .replacements
+                    .iter()
+                    .filter(|(_, s)| *s != "•")
+                    .map(|(r, _)| r.clone())
+                    .collect();
+                field = field.replace_ranges(pres.replacements);
+                if !tasks.is_empty() {
+                    field = field.on_input_press(move |state: &mut S, press, tx| {
+                        let Some(byte) = press.glyph_offset() else {
+                            return false;
+                        };
+                        if press.clicks() != 1 || press.mods() != Default::default() {
+                            return false;
+                        }
+                        let Some(r) = tasks.iter().find(|r| r.contains(&byte)) else {
+                            return false;
+                        };
+                        if !access(state).toggle_checkbox(r.clone()) {
+                            return false;
+                        }
+                        if let Some(cb) = on_change {
+                            cb(state, tx);
+                        }
+                        true
+                    });
+                }
+            }
             if !pres.fills.is_empty() {
                 field = field.line_fills(pres.fills);
             }
@@ -903,6 +954,31 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["**", "*", "*", "**", "[", "](url)"]
         );
+        assert_eq!(ed.source(), source);
+    }
+
+    #[test]
+    fn task_display_and_edit_preserve_source_coordinates() {
+        let source = "- café\n  + [X] **日**\n  * [ ] b\n";
+        let mut ed = Editor::new(source);
+        let pres = ed.cache.with_cached(source, |c| {
+            presentation::build_cached(&ed.edit, ed.mode, ed.theme(false), c, &[])
+        });
+        assert_eq!(
+            pres.replacements
+                .iter()
+                .map(|(_, s)| *s)
+                .collect::<Vec<_>>(),
+            ["•", "☑", "☐"]
+        );
+        let start = source.find("[X]").unwrap();
+        let end = source.find('日').unwrap();
+        let map = ed.display_map();
+        assert_eq!(map.model_to_display(end), "• café\n  ☑ ".len());
+        assert_eq!(ed.source(), source);
+        assert!(ed.toggle_checkbox(start..start + 3));
+        assert_eq!(ed.source(), source.replace("[X]", "[ ]"));
+        assert!(ed.undo());
         assert_eq!(ed.source(), source);
     }
 

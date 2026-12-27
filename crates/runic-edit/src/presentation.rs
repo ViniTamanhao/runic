@@ -71,6 +71,7 @@ pub(crate) struct Presentation {
     pub families: Vec<(Range<usize>, rune::Family)>,
     pub spans: Vec<Span>,
     pub fills: Vec<LineFill>,
+    pub replacements: Vec<(Range<usize>, &'static str)>,
     pub concealed: Vec<Range<usize>>,
 }
 
@@ -119,6 +120,7 @@ fn build_inner(
     });
     let mut families = Vec::new();
     let mut fills = Vec::new();
+    let mut replacements = Vec::new();
     let mut concealed = Vec::with_capacity(if hybrid { doc.syntax().len() } else { 0 });
 
     let (lo, hi) = edit.range();
@@ -199,6 +201,7 @@ fn build_inner(
             families,
             spans,
             fills,
+            replacements,
             concealed,
         };
     }
@@ -224,33 +227,60 @@ fn build_inner(
             &marker.range,
         )
     };
-    if !search_hits.is_empty() {
-        for marker in syntax {
-            if let Some(r) = conceal(marker)
-                && !active_owners[marker.owner]
-                && search_hits
-                    .get(search_hits.partition_point(|hit| hit.end <= r.start))
-                    .is_some_and(|hit| hit.start < r.end)
-            {
-                active_owners[marker.owner] = true;
-            }
-        }
-    }
-
-    for marker in syntax {
-        let mut owner_idx = marker.owner;
-        if matches!(elements[owner_idx].kind, Kind::TaskMarker { .. }) {
-            // Loose lists can wrap the task marker in a paragraph.
-            while let Some(parent) = elements[owner_idx].parent {
-                owner_idx = parent;
-                if elements[owner_idx].kind == Kind::Item {
+    // Bind tasks to the enclosing item (loose lists include a paragraph).
+    let item_owner = |mut i: usize| {
+        if matches!(elements[i].kind, Kind::TaskMarker { .. }) {
+            while let Some(parent) = elements[i].parent {
+                i = parent;
+                if elements[i].kind == Kind::Item {
                     break;
                 }
             }
         }
+        i
+    };
+    let mut tasks = std::collections::HashMap::new();
+    for marker in syntax {
+        let i = item_owner(marker.owner);
+        if matches!(elements[marker.owner].kind, Kind::TaskMarker { .. }) {
+            tasks.insert(i, marker.range.clone());
+        }
+        if !search_hits.is_empty() && !active_owners[i] {
+            let r = conceal(marker).unwrap_or_else(|| marker.range.clone());
+            if search_hits
+                .get(search_hits.partition_point(|hit| hit.end <= r.start))
+                .is_some_and(|hit| hit.start < r.end)
+            {
+                active_owners[i] = true;
+            }
+        }
+    }
+    for marker in syntax {
+        let owner_idx = item_owner(marker.owner);
         let active = active_owners[owner_idx];
         if active {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
+        } else if elements[marker.owner].kind == Kind::Item && marker.range.len() == 1 {
+            if let Some(task) = tasks.get(&owner_idx) {
+                if source[marker.range.end..task.start]
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t'))
+                {
+                    concealed.push(marker.range.start..task.start);
+                }
+            } else {
+                replacements.push((marker.range.clone(), "•"));
+                spans.push(Span::new(marker.range.start, marker.range.end).color(t.secondary));
+            }
+        } else if let Kind::TaskMarker { checked } = elements[marker.owner].kind {
+            replacements.push((marker.range.clone(), if checked { "☑" } else { "☐" }));
+            spans.push(
+                Span::new(marker.range.start, marker.range.end).color(if checked {
+                    t.accent
+                } else {
+                    t.secondary
+                }),
+            );
         } else if let Some(r) = conceal(marker) {
             concealed.push(r);
         } else {
@@ -266,6 +296,7 @@ fn build_inner(
         families,
         spans,
         fills,
+        replacements,
         concealed,
     }
 }
@@ -403,6 +434,18 @@ fn concealable_range(
     }
 }
 
-pub(crate) fn display_map(source: &str, concealed: &[Range<usize>]) -> DisplayMap {
-    DisplayMap::from_concealed(source, concealed)
+impl Presentation {
+    pub fn display_map(self, source: &str) -> DisplayMap {
+        if self.replacements.is_empty() {
+            return DisplayMap::from_concealed(source, &self.concealed);
+        }
+        let mut ranges: Vec<_> = self
+            .concealed
+            .into_iter()
+            .map(|r| (r, 0))
+            .chain(self.replacements.into_iter().map(|(r, s)| (r, s.len())))
+            .collect();
+        ranges.sort_unstable_by_key(|(r, _)| r.start);
+        DisplayMap::from_replacements(source.len(), &ranges)
+    }
 }

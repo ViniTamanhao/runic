@@ -2,6 +2,23 @@
 use crate::{Document, Element, Kind};
 use std::ops::Range;
 
+/// Toggle a parsed task marker without changing indentation, spacing or selection.
+pub fn toggle_checkbox(
+    doc: &Document<'_>,
+    marker: Range<usize>,
+    selection: (usize, usize),
+) -> Option<TextChange> {
+    let checked = doc.at(marker.start).find_map(|e| match e.kind {
+        Kind::TaskMarker { checked } if e.range == marker => Some(checked),
+        _ => None,
+    })?;
+    Some(TextChange {
+        range: marker.start + 1..marker.start + 2,
+        replacement: if checked { " " } else { "x" }.into(),
+        selection,
+    })
+}
+
 /// Markdown operations accepted by [`apply`]. Heading levels are 1 through 6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormatCommand {
