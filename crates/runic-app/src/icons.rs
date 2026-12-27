@@ -17,7 +17,7 @@ glyph!(
     "M11 6.5A4.5 4.5 0 1 1 2 6.5A4.5 4.5 0 1 1 11 6.5 M10 10L14 14"
 );
 glyph!(PLUS, "M3 8H13 M8 3V13");
-glyph!(CLOSE, "M4 4L12 12 M4 12L12 4");
+glyph!(CLOSE, "M4.5 4.5L11.5 11.5 M11.5 4.5L4.5 11.5");
 glyph!(UP, "M3 10L8 5L13 10");
 glyph!(DOWN, "M3 6L8 11L13 6");
 glyph!(RIGHT, "M6 3L11 8L6 13");

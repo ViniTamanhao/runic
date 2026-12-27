@@ -3107,3 +3107,47 @@ fn settings_window_resolves_layers_and_preserves_user_files() {
     assert!(config::ConfigLayer::parse_toml("version=1\neditor.width=0").is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn checkbox_hit_uses_source_byte_and_one_undo() {
+    let mut rt = runtime("hello\n- [ ] café\n");
+    let (x, y) = point(&mut rt, 0);
+    let position = ed(&rt).selection();
+    let rev = ed(&rt).revision();
+    rt.pointer_down(x + 6., y + 28.);
+    rt.pointer_up(x + 6., y + 28.);
+    rt.frame(0.);
+    assert_eq!(ed(&rt).source(), "hello\n- [x] café\n");
+    assert_eq!(ed(&rt).selection(), position);
+    assert_eq!(ed(&rt).revision(), rev + 1);
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(ed(&rt).source(), "hello\n- [ ] café\n");
+}
+
+#[test]
+fn find_can_reverse_during_entry_and_reduce_motion() {
+    let mut rt = runtime("hello");
+    let opacity = |rt: &Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("find-bar"))
+            .unwrap()
+            .opacity
+    };
+    shortcut(&mut rt, 'f', false);
+    rt.frame(0.035);
+    assert!(ed(&rt).search().is_query_focused());
+    assert!(opacity(&rt) > 0. && opacity(&rt) < 1.);
+    press(&mut rt, Key::Escape, false);
+    assert!(ed(&rt).is_focused());
+    shortcut(&mut rt, 'f', false);
+    press(&mut rt, Key::Text("he".into()), false);
+    settle_chrome(&mut rt);
+    assert_eq!(ed(&rt).search().matches().len(), 1);
+    assert_eq!(opacity(&rt), 1.);
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    rt.set_system_reduced_motion(true);
+    shortcut(&mut rt, 'f', false);
+    assert_eq!(opacity(&rt), 1.);
+}

@@ -74,7 +74,7 @@ Keep the workspace small enough to browse.
                 assert keys["editor"]["focused"]
                 assert keys["editor"]["selection"] == [start, start + len("workspace")]
             else:
-                assert keys["workspace-query"]["focused"] and "editor" not in keys
+                assert keys["workspace-query"]["focused"] and "editor" in keys and not keys["editor"]["focused"]
                 assert "workspace-preview" in keys and "result-1" in keys
                 assert any("**workspace**" in (e.get("text") or "") for e in elements)
             assert note.read_text() == original
