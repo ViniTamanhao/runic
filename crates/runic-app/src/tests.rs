@@ -2497,6 +2497,7 @@ fn chrome_fits_and_preserves_reverse_selection_across_appearance_changes() {
         assert_eq!(ed(&rt).revision(), revision);
         click_key(&mut rt, "sidebar");
         click_key(&mut rt, "find");
+        settle_chrome(&mut rt);
         assert!(ed(&rt).search().is_query_focused());
         let elements = rt.elements();
         let rect = |key| {
@@ -2883,4 +2884,158 @@ fn appearance_switches_merge_independently() {
     assert!(!settings.motion && settings.effects);
     assert!(parse("motion='false'").is_err());
     assert!(parse("effects=1").is_err());
+}
+
+fn settle_chrome(rt: &mut Runtime<App>) {
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+        if !rt.animating() {
+            return;
+        }
+    }
+    panic!("chrome still animating after one second");
+}
+
+#[test]
+fn interrupt_sidebar_and_change_motion_while_editing() {
+    let mut rt = runtime("café");
+    let revision = ed(&rt).revision();
+    let sidebar = |rt: &Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("explorer"))
+            .unwrap()
+            .rect[0]
+    };
+    let toggle = |rt: &mut Runtime<App>| press(rt, Key::Command('b'), true);
+    toggle(&mut rt);
+    rt.frame(0.04);
+    assert!(sidebar(&rt) < 0.);
+    toggle(&mut rt);
+    assert!(!rt.state.explorer.visible);
+    toggle(&mut rt);
+    rt.set_viewport((880., 540.), 1.);
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.016);
+    settle_chrome(&mut rt);
+    assert_eq!(sidebar(&rt), 0.);
+    toggle(&mut rt);
+    toggle(&mut rt);
+    assert_eq!(sidebar(&rt), 0.);
+    assert!(!rt.animating());
+    rt.set_system_reduced_motion(false);
+    rt.frame(0.016);
+    toggle(&mut rt);
+    settle_chrome(&mut rt);
+    toggle(&mut rt);
+    assert!(sidebar(&rt) < 0.);
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).revision(), revision);
+    press(&mut rt, Key::Text("東".into()), false);
+    assert_eq!(ed(&rt).revision(), revision + 1);
+    assert!(ed(&rt).source().contains('東'));
+    settle_chrome(&mut rt);
+}
+
+#[test]
+fn open_menu_reacts_to_blur_policy_and_static_config() {
+    let mut rt = runtime("a");
+    let menu = |rt: &Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("actions"))
+            .unwrap()
+    };
+    click_key(&mut rt, "file-menu");
+    settle_chrome(&mut rt);
+    assert!(menu(&rt).backdrop_blur > 0.);
+    rt.set_blur_policy(rune::BlurPolicy::Disabled);
+    rt.frame(0.016);
+    assert_eq!(menu(&rt).backdrop_blur, 0.);
+    assert_eq!(menu(&rt).fill, Theme::new(false).paper);
+    rt.set_blur_policy(rune::BlurPolicy::Always);
+    rt.set_system_reduced_transparency(true);
+    rt.frame(0.016);
+    assert_eq!(menu(&rt).fill, Theme::new(false).paper);
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    rt.set_system_reduced_transparency(false);
+    rt.update(|s, _| {
+        s.config.global = config::LayerStatus::Loaded(config::ConfigLayer {
+            effects: Some(false),
+            ..Default::default()
+        })
+    });
+    rt.frame(0.);
+    click_key(&mut rt, "file-menu");
+    assert_eq!(menu(&rt).backdrop_blur, 0.);
+    assert_eq!(menu(&rt).opacity, 1.);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("open")));
+}
+
+#[test]
+#[ignore = "release motion frame timings"]
+fn profile_window_motion() {
+    use std::time::Instant;
+    for size in [10240, 1048576] {
+        let mut rt = runtime(&workload::workload(size));
+        rt.set_viewport((860., 640.), 1.);
+        rt.frame(0.);
+        let mut frames = Vec::new();
+        let mut dispatch = Vec::new();
+        for i in 0..8 {
+            let start = Instant::now();
+            press(&mut rt, Key::Command('b'), true);
+            dispatch.push(start.elapsed());
+            for _ in 0..if i < 4 { 4 } else { 60 } {
+                if !rt.animating() {
+                    break;
+                }
+                let start = Instant::now();
+                rt.frame(1. / 60.);
+                frames.push(start.elapsed());
+            }
+        }
+        assert!(!rt.animating());
+        assert!(!frames.is_empty());
+        frames.sort();
+        dispatch.sort();
+        eprintln!(
+            "sidebar {size} key+frame median {:?} max {:?}, {} ticks median {:?} p95 {:?} max {:?}",
+            dispatch[4],
+            dispatch[7],
+            frames.len(),
+            frames[frames.len() / 2],
+            frames[frames.len() * 95 / 100],
+            frames.last().unwrap()
+        );
+    }
+}
+
+#[test]
+fn memoized_tab_press_follows_live_motion_policy() {
+    let mut rt = runtime("original");
+    for (motion, reduced) in [(true, false), (false, false), (true, true), (true, false)] {
+        rt.set_system_reduced_motion(reduced);
+        rt.update(|s, _| {
+            s.config.global = config::LayerStatus::Loaded(config::ConfigLayer {
+                motion: Some(motion),
+                ..Default::default()
+            })
+        });
+        rt.frame(0.);
+        let (x, y) = rt.find("tab-1").unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(0.04);
+        let tab = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("tab-1"))
+            .unwrap();
+        assert_eq!(tab.scale < 1., motion && !reduced);
+        rt.pointer_up(x, y);
+        settle_chrome(&mut rt);
+        assert!(ed(&rt).is_focused());
+        assert_eq!(ed(&rt).source(), "original");
+    }
 }
