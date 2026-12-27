@@ -2811,3 +2811,59 @@ fn theme_files_merge_without_following_links_or_repairing_bad_data() {
     assert_eq!(config.themes().1.len(), 2);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn dirty_cache_and_session_snapshot_match_stay_exact() {
+    use std::fs;
+    let dir = isolated_unique("dirty-and-snap");
+    let note = dir.join("note.md");
+    fs::write(&note, "hello").unwrap();
+
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_file(note.clone(), Some(tx)));
+    });
+    rt.frame(0.);
+    assert!(!rt.state.active_dirty());
+
+    // Edit -> dirty; undo back to saved bytes -> clean; redo -> dirty.
+    press(&mut rt, Key::Text("!".into()), false);
+    assert!(rt.state.active_dirty());
+    shortcut(&mut rt, 'z', false);
+    assert!(!rt.state.active_dirty());
+    shortcut(&mut rt, 'z', true);
+    assert!(rt.state.active_dirty());
+
+    // Saving bumps saved_gen and clears dirty cache immediately.
+    shortcut(&mut rt, 's', false);
+    assert!(!rt.state.active_dirty());
+
+    // Deleting an open clean/dirty file clears saved baseline via clear_saved().
+    rt.state.active_doc_mut().unwrap().doc.clear_saved();
+    assert!(rt.state.active_dirty());
+
+    // Verify session matches_snapshot skips redundant writes and flushes on every change.
+    let mut app = session_app(&dir);
+    assert!(app.open_file(note.clone(), None));
+    app.start_session(false);
+    app.flush_session();
+    let session_path = dir.join("state/sessions/standalone/session.json");
+    let first_bytes = fs::read(&session_path).unwrap();
+    // Repeating flush_session when unchanged hits the zero-allocation fast path.
+    app.flush_session();
+    assert_eq!(fs::read(&session_path).unwrap(), first_bytes);
+
+    // Changing caret position invalidates matches_snapshot and flushes.
+    app.active_editor_mut().set_caret(3);
+    app.flush_session();
+    let second_bytes = fs::read(&session_path).unwrap();
+    assert_ne!(second_bytes, first_bytes);
+
+    // Changing scroll offset invalidates matches_snapshot and flushes.
+    app.active_doc().unwrap().scroll.set((0., 120.));
+    app.flush_session();
+    let third_bytes = fs::read(&session_path).unwrap();
+    assert_ne!(third_bytes, second_bytes);
+
+    fs::remove_dir_all(dir).unwrap();
+}

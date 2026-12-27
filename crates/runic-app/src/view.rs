@@ -1,6 +1,65 @@
 use super::{Action, App, InlineOp, icons};
-use rune::{Curve, Cx, El, ScrollPos, Tx, col, icon, row, text, text_input};
+use rune::{Curve, Cx, El, ScrollPos, Tx, col, icon, memo, row, text, text_input};
 use runic_edit::{Mode, Theme};
+use std::{
+    fmt::Write as _,
+    hash::{Hash, Hasher},
+};
+
+struct StackKey {
+    buf: [u8; 32],
+    len: usize,
+}
+
+impl StackKey {
+    fn new(prefix: &str, num: u64) -> Self {
+        let mut out = Self {
+            buf: [0; 32],
+            len: 0,
+        };
+        let _ = write!(&mut out, "{prefix}{num}");
+        out
+    }
+
+    fn as_str(&self) -> &str {
+        // SAFETY: only ASCII prefix and base-10 digits are written into `buf`.
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+}
+
+impl std::fmt::Write for StackKey {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        let avail = self.buf.len() - self.len;
+        let n = bytes.len().min(avail);
+        self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
+fn theme_hash(t: Theme) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    t.body.hash(&mut h);
+    t.label.hash(&mut h);
+    t.mono.hash(&mut h);
+    t.mono_size.map(f32::to_bits).hash(&mut h);
+    t.width.to_bits().hash(&mut h);
+    t.gutter.to_bits().hash(&mut h);
+    t.radius.to_bits().hash(&mut h);
+    t.border.to_bits().hash(&mut h);
+    t.gap.to_bits().hash(&mut h);
+    t.paper.hash(&mut h);
+    t.ink.hash(&mut h);
+    t.secondary.hash(&mut h);
+    t.accent.hash(&mut h);
+    t.syntax.hash(&mut h);
+    t.code.hash(&mut h);
+    t.wash.hash(&mut h);
+    t.caret.hash(&mut h);
+    t.selection.hash(&mut h);
+    h.finish()
+}
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const HEADER_HEIGHT: f32 = 46.;
@@ -497,7 +556,8 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
 
 fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
     let tab_limit = if narrow { 120. } else { 240. };
-    let titles = state.tab_titles();
+    let theme_key = theme_hash(t);
+    let titles = state.tab_titles_cow();
     let mut strip = row()
         .key("tab-strip")
         .role("tablist")
@@ -516,94 +576,110 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
         let id = open.id;
         let is_active = state.active == Some(id);
         let is_dirty = open.dirty();
+        let tab_key = StackKey::new("tab-item-", id.0);
+        let title_str = title.as_ref();
+        let tab = memo(
+            tab_key.as_str(),
+            (
+                is_active,
+                is_dirty,
+                open.external,
+                title_str,
+                narrow,
+                theme_key,
+            ),
+            || {
+                let title = title_str.to_owned();
+                let mut select = row()
+                    .key(format!("tab-{}", id.0))
+                    // Rune sizes children of the horizontal scroller by intrinsic width. Reserve the close target.
+                    .max_w(tab_limit - 28.)
+                    .min_w(0.)
+                    .role("tab")
+                    .focusable(true)
+                    .label(title.clone())
+                    .checked(is_active)
+                    .preserve_focus_on_press(true)
+                    .center_y()
+                    .gap(t.space(1.25))
+                    .pl(16.)
+                    .pr(6.)
+                    .h(TAB_HEIGHT - TAB_BASE)
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
 
-        let mut select = row()
-            .key(format!("tab-{}", id.0))
-            // Rune sizes children of the horizontal scroller by intrinsic width. Reserve the close target.
-            .max_w(tab_limit - 28.)
-            .min_w(0.)
-            .role("tab")
-            .focusable(true)
-            .label(title.clone())
-            .checked(is_active)
-            .preserve_focus_on_press(true)
-            .center_y()
-            .gap(t.space(1.25))
-            .pl(16.)
-            .pr(6.)
-            .h(TAB_HEIGHT - TAB_BASE)
-            .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
+                if open.external {
+                    select =
+                        select.child(text("!").font(t.interface(Theme::CAPTION)).color(t.code));
+                }
+                if is_dirty {
+                    // The dot occupies the leading inset so edits never move adjacent tabs.
+                    select = select.child(
+                        row()
+                            .w(6.)
+                            .h(6.)
+                            .radius(3.)
+                            .fill(t.accent)
+                            .absolute(5., (TAB_HEIGHT - TAB_BASE - 6.) / 2.),
+                    );
+                }
+                select = select.child(
+                    text(title.clone())
+                        .help_when_truncated(title.clone())
+                        .font(t.label)
+                        .color(if is_active { t.ink } else { t.secondary })
+                        .single_line()
+                        .truncate_fade()
+                        .min_w(0.),
+                );
 
-        if open.external {
-            select = select.child(text("!").font(t.interface(Theme::CAPTION)).color(t.code));
-        }
-        if is_dirty {
-            // The dot occupies the leading inset so edits never move adjacent tabs.
-            select = select.child(
-                row()
-                    .w(6.)
-                    .h(6.)
-                    .radius(3.)
-                    .fill(t.accent)
-                    .absolute(5., (TAB_HEIGHT - TAB_BASE - 6.) / 2.),
-            );
-        }
-        select = select.child(
-            text(title.clone())
-                .help_when_truncated(title.clone())
-                .font(t.label)
-                .color(if is_active { t.ink } else { t.secondary })
-                .single_line()
-                .truncate_fade()
-                .min_w(0.),
+                let close_btn = row()
+                    .key(format!("tab-close-{}", id.0))
+                    .role("button")
+                    .focusable(true)
+                    .label(format!("Close {title}"))
+                    .preserve_focus_on_press(true)
+                    .center_y()
+                    .px(5.)
+                    .py(2.)
+                    .mr(4.)
+                    .radius(t.radius)
+                    .hover_fill(t.hover())
+                    .hover_motion(motion, motion)
+                    .child(icon(&icons::CLOSE, 14.).color(t.secondary))
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.request_close_tab(id, tx));
+
+                let mut tab = row()
+                    .center_y()
+                    .h(TAB_HEIGHT)
+                    .pb(TAB_BASE)
+                    .shrink_by(0.)
+                    .corners([TAB_RADIUS, TAB_RADIUS, 0., 0.])
+                    .max_w(tab_limit)
+                    .child(select)
+                    .child(close_btn);
+
+                if is_active {
+                    // Paint outside the hit area so selection never changes tab widths.
+                    tab = tab
+                        .fill(t.paper)
+                        .child(icon(&icons::TAB_LEFT, TAB_RADIUS).color(t.paper).pin(
+                            Some(-TAB_RADIUS),
+                            None,
+                            None,
+                            Some(0.),
+                        ))
+                        .child(icon(&icons::TAB_RIGHT, TAB_RADIUS).color(t.paper).pin(
+                            None,
+                            None,
+                            Some(-TAB_RADIUS),
+                            Some(0.),
+                        ));
+                } else {
+                    tab = tab.hover_fill(t.hover()).hover_motion(motion, motion);
+                }
+                tab
+            },
         );
-
-        let close_btn = row()
-            .key(format!("tab-close-{}", id.0))
-            .role("button")
-            .focusable(true)
-            .label(format!("Close {title}"))
-            .preserve_focus_on_press(true)
-            .center_y()
-            .px(5.)
-            .py(2.)
-            .mr(4.)
-            .radius(t.radius)
-            .hover_fill(t.hover())
-            .hover_motion(motion, motion)
-            .child(icon(&icons::CLOSE, 14.).color(t.secondary))
-            .on_press(move |s: &mut App, tx: &mut Tx| s.request_close_tab(id, tx));
-
-        let mut tab = row()
-            .key(format!("tab-item-{}", id.0))
-            .center_y()
-            .h(TAB_HEIGHT)
-            .pb(TAB_BASE)
-            .shrink_by(0.)
-            .corners([TAB_RADIUS, TAB_RADIUS, 0., 0.])
-            .max_w(tab_limit)
-            .child(select)
-            .child(close_btn);
-
-        if is_active {
-            // Paint outside the hit area so selection never changes tab widths.
-            tab = tab
-                .fill(t.paper)
-                .child(icon(&icons::TAB_LEFT, TAB_RADIUS).color(t.paper).pin(
-                    Some(-TAB_RADIUS),
-                    None,
-                    None,
-                    Some(0.),
-                ))
-                .child(icon(&icons::TAB_RIGHT, TAB_RADIUS).color(t.paper).pin(
-                    None,
-                    None,
-                    Some(-TAB_RADIUS),
-                    Some(0.),
-                ));
-        } else {
-            tab = tab.hover_fill(t.hover()).hover_motion(motion, motion);
-        }
         strip = strip.child(tab);
     }
 
@@ -926,11 +1002,12 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
     }
 
     // Workspace tree.
+    let theme_key = theme_hash(t);
     let active_rel = state
         .active_doc()
         .and_then(|d| d.doc.path.as_ref())
-        .and_then(|p| ws.relative_path(p));
-    let rows = ws.visible_rows();
+        .and_then(|p| ws.relative_path_cow(p));
+    let selected_rel = state.explorer.selected.as_deref();
 
     let mut list = col()
         .key("explorer-scroll")
@@ -941,58 +1018,57 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
         .py(6.)
         .scroll(Default::default());
 
-    if rows.is_empty() {
-        list = list.child(
-            col()
-                .w_full()
-                .px(8.)
-                .py(12.)
-                .gap(t.gap)
-                .child(text("No Markdown files").font(t.label).color(t.secondary))
-                .child(
-                    text("Create a file or folder above.")
-                        .font(t.interface(Theme::CAPTION))
-                        .color(t.secondary),
-                ),
-        );
-    } else {
-        for (idx, item) in rows.into_iter().enumerate() {
-            let is_active = !item.is_dir && active_rel.as_ref() == Some(&item.rel);
-            let is_selected = state.explorer.selected.as_ref() == Some(&item.rel);
-            let symbol = if !item.is_dir {
-                &icons::NOTE
-            } else if item.expanded {
-                &icons::DOWN
-            } else {
-                &icons::RIGHT
-            };
-            let display = if item.unreadable {
-                format!("{} (unreadable)", item.name)
-            } else {
-                item.name.clone()
-            };
-            let fill = if is_active {
-                t.selection
-            } else if is_selected {
-                t.active_fill()
-            } else {
-                t.wash
-            };
-            let fg = if item.unreadable {
-                t.code
-            } else if is_active {
-                t.accent
-            } else {
-                t.ink
-            };
-            let rel = item.rel.clone();
-            let target = rel.clone();
-            let indent = 8. + (item.depth as f32) * 14.;
-            list = list.child(
+    let mut row_els = Vec::new();
+    ws.visit_visible_rows(|entry, depth, expanded| {
+        let is_active = !entry.is_dir && active_rel.as_deref() == Some(entry.rel.as_path());
+        let is_selected = selected_rel == Some(entry.rel.as_path());
+        let row_key = StackKey::new("tree-row-", row_els.len() as u64);
+        let item_el = memo(
+            row_key.as_str(),
+            (
+                &entry.rel,
+                &entry.name,
+                depth,
+                entry.is_dir,
+                expanded,
+                entry.unreadable,
+                is_active,
+                is_selected,
+                theme_key,
+            ),
+            || {
+                let symbol = if !entry.is_dir {
+                    &icons::NOTE
+                } else if expanded {
+                    &icons::DOWN
+                } else {
+                    &icons::RIGHT
+                };
+                let display = if entry.unreadable {
+                    format!("{} (unreadable)", entry.name)
+                } else {
+                    entry.name.clone()
+                };
+                let fill = if is_active {
+                    t.selection
+                } else if is_selected {
+                    t.active_fill()
+                } else {
+                    t.wash
+                };
+                let fg = if entry.unreadable {
+                    t.code
+                } else if is_active {
+                    t.accent
+                } else {
+                    t.ink
+                };
+                let rel = entry.rel.clone();
+                let target = rel.clone();
+                let indent = 8. + (depth as f32) * 14.;
                 row()
-                    .key(format!("tree-row-{idx}"))
                     .role("treeitem")
-                    .label(item.name)
+                    .label(entry.name.clone())
                     .checked(is_active || is_selected)
                     .preserve_focus_on_press(true)
                     .w_full()
@@ -1018,9 +1094,28 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
                     .on_secondary_press(move |s: &mut App, point, tx| {
                         Menu::Entry(target.clone(), point.x, point.y).open(s, tx);
                     })
-                    .on_press(move |s: &mut App, tx: &mut Tx| s.activate_row(rel.clone(), tx)),
-            );
-        }
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.activate_row(rel.clone(), tx))
+            },
+        );
+        row_els.push(item_el);
+    });
+
+    if row_els.is_empty() {
+        list = list.child(
+            col()
+                .w_full()
+                .px(8.)
+                .py(12.)
+                .gap(t.gap)
+                .child(text("No Markdown files").font(t.label).color(t.secondary))
+                .child(
+                    text("Create a file or folder above.")
+                        .font(t.interface(Theme::CAPTION))
+                        .color(t.secondary),
+                ),
+        );
+    } else {
+        list = list.children(row_els);
     }
 
     let tree = col()

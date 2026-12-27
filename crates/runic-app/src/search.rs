@@ -130,11 +130,7 @@ impl Hit {
         if Version::read(&open(&path, OFlags::empty())?)? != version {
             return Err(io::Error::other("File changed"));
         }
-        Ok(Document {
-            path: Some(path),
-            saved,
-            stamp: Some(stamp),
-        })
+        Ok(Document::from_parts(Some(path), saved, Some(stamp)))
     }
     pub fn valid(&self, source: &str) -> bool {
         self.range.as_ref().is_none_or(|r| {

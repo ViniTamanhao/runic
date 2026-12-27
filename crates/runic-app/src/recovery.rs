@@ -55,7 +55,7 @@ fn decode(bytes: &[u8]) -> io::Result<(Document, String)> {
     {
         return Err(invalid());
     }
-    Ok((Document { path, stamp, saved }, text))
+    Ok((Document::from_parts(path, saved, stamp), text))
 }
 
 impl Slot {

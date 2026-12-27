@@ -102,11 +102,7 @@ impl Document {
         {
             return Err(Error::other("Invalid or changing document"));
         }
-        Ok(Self {
-            path: Some(path),
-            saved,
-            stamp: Some(stamp),
-        })
+        Ok(Self::from_parts(Some(path), saved, Some(stamp)))
     }
 }
 
@@ -253,8 +249,60 @@ impl App {
             ));
         }
     }
+    fn matches_snapshot(&self, prev: &Snapshot) -> bool {
+        if prev.version != 1 || prev.selected != self.explorer.selected {
+            return false;
+        }
+        let root_bytes = self
+            .workspace
+            .as_ref()
+            .map(|w| w.root().as_os_str().as_bytes());
+        if root_bytes != prev.root.as_deref() {
+            return false;
+        }
+        let expanded_eq = match &self.workspace {
+            None => prev.expanded.is_empty(),
+            Some(w) => {
+                w.expanded.len() == prev.expanded.len() && w.expanded.iter().eq(&prev.expanded)
+            }
+        };
+        if !expanded_eq {
+            return false;
+        }
+        let mut idx = 0;
+        let mut active = None;
+        for d in &self.docs {
+            let Some(path) = d.doc.path.as_ref() else {
+                continue;
+            };
+            let Some(pt) = prev.tabs.get(idx) else {
+                return false;
+            };
+            if Some(d.id) == self.active {
+                active = Some(idx);
+            }
+            let sel = d.editor.selection();
+            if pt.path.as_slice() != path.as_os_str().as_bytes()
+                || pt.anchor != sel.anchor
+                || pt.focus != sel.focus
+                || pt.scroll != d.scroll.get()
+            {
+                return false;
+            }
+            idx += 1;
+        }
+        idx == prev.tabs.len() && active == prev.active
+    }
     pub(super) fn flush_session(&mut self) {
         if self.session.is_none() {
+            return;
+        }
+        if self
+            .session
+            .as_ref()
+            .and_then(|s| s.previous.as_ref())
+            .is_some_and(|prev| self.matches_snapshot(prev))
+        {
             return;
         }
         let snapshot = self.snapshot();

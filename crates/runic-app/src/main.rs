@@ -57,6 +57,7 @@ pub(crate) struct OpenDocument {
     pub scroll: Rc<Cell<(f64, f64)>>,
     pub external: bool,
     pub pristine_initial: bool,
+    dirty_cache: Cell<Option<(u64, u64, bool)>>,
 }
 
 impl OpenDocument {
@@ -76,20 +77,35 @@ impl OpenDocument {
             scroll: Rc::new(Cell::new((0., 0.))),
             external: false,
             pristine_initial: pristine,
+            dirty_cache: Cell::new(None),
         }
     }
 
     pub(crate) fn dirty(&self) -> bool {
-        self.doc.dirty(self.editor.source())
+        let rev = self.editor.revision();
+        let saved_gen = self.doc.saved_gen();
+        if let Some((cached_rev, cached_gen, dirty)) = self.dirty_cache.get()
+            && cached_rev == rev
+            && cached_gen == saved_gen
+        {
+            return dirty;
+        }
+        let dirty = self.doc.dirty(self.editor.source());
+        self.dirty_cache.set(Some((rev, saved_gen, dirty)));
+        dirty
     }
 
-    pub(crate) fn base_name(&self) -> String {
+    pub(crate) fn base_name_cow(&self) -> std::borrow::Cow<'_, str> {
         self.doc
             .path
             .as_ref()
             .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Untitled".into())
+            .map(|n| n.to_string_lossy())
+            .unwrap_or(std::borrow::Cow::Borrowed("Untitled"))
+    }
+
+    pub(crate) fn base_name(&self) -> String {
+        self.base_name_cow().into_owned()
     }
 }
 
@@ -243,19 +259,32 @@ impl App {
             .count()
     }
 
-    pub(crate) fn tab_titles(&self) -> Vec<(DocId, String)> {
-        let mut counts: HashMap<String, usize> = HashMap::new();
+    pub(crate) fn tab_titles_cow(&self) -> Vec<(DocId, std::borrow::Cow<'_, str>)> {
+        use std::{borrow::Cow, ffi::OsStr};
+        let mut counts: HashMap<&OsStr, usize> = HashMap::with_capacity(self.docs.len());
+        let mut has_duplicates = false;
         for d in &self.docs {
-            if d.doc.path.is_some() {
-                *counts.entry(d.base_name()).or_insert(0) += 1;
+            if let Some(name) = d.doc.path.as_deref().and_then(Path::file_name) {
+                let count = counts.entry(name).or_insert(0);
+                *count += 1;
+                if *count > 1 {
+                    has_duplicates = true;
+                }
             }
+        }
+        if !has_duplicates {
+            return self
+                .docs
+                .iter()
+                .map(|d| (d.id, d.base_name_cow()))
+                .collect();
         }
         let parent_segments = |path: &Path| -> Vec<String> {
             let rel_or_abs = self
                 .workspace
                 .as_ref()
-                .and_then(|ws| ws.relative_path(path))
-                .unwrap_or_else(|| path.to_path_buf());
+                .and_then(|ws| ws.relative_path_cow(path))
+                .unwrap_or(Cow::Borrowed(path));
             let Some(parent) = rel_or_abs.parent() else {
                 return Vec::new();
             };
@@ -271,18 +300,24 @@ impl App {
         self.docs
             .iter()
             .map(|d| {
-                let base = d.base_name();
                 let Some(path) = &d.doc.path else {
-                    return (d.id, base);
+                    return (d.id, d.base_name_cow());
                 };
-                if counts.get(&base).copied().unwrap_or(0) <= 1 {
-                    return (d.id, base);
+                let Some(os_name) = path.file_name() else {
+                    return (d.id, d.base_name_cow());
+                };
+                if counts.get(os_name).copied().unwrap_or(0) <= 1 {
+                    return (d.id, d.base_name_cow());
                 }
+                let base = d.base_name_cow();
                 let mine = parent_segments(path);
                 let others: Vec<Vec<String>> = self
                     .docs
                     .iter()
-                    .filter(|o| o.id != d.id && o.doc.path.is_some() && o.base_name() == base)
+                    .filter(|o| {
+                        o.id != d.id
+                            && o.doc.path.as_deref().and_then(Path::file_name) == Some(os_name)
+                    })
                     .filter_map(|o| o.doc.path.as_deref().map(parent_segments))
                     .collect();
                 let suffix = if mine.is_empty() {
@@ -304,9 +339,17 @@ impl App {
                 if suffix.is_empty() {
                     (d.id, base)
                 } else {
-                    (d.id, format!("{base} · {suffix}"))
+                    (d.id, Cow::Owned(format!("{base} · {suffix}")))
                 }
             })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tab_titles(&self) -> Vec<(DocId, String)> {
+        self.tab_titles_cow()
+            .into_iter()
+            .map(|(id, title)| (id, title.into_owned()))
             .collect()
     }
 
@@ -402,9 +445,7 @@ impl App {
         let mut warning = None;
         if let Some(p) = doc.path.clone() {
             if self.find_other_by_path(id, &p).is_some() {
-                doc.path = None;
-                doc.stamp = None;
-                doc.saved.clear();
+                doc.clear_saved();
                 warning = Some(
                     "Recovered draft was already open in another tab. Opened as Untitled.".into(),
                 );
@@ -975,9 +1016,7 @@ impl App {
             if is_dirty {
                 if let Some(d) = self.doc_by_id_mut(id) {
                     d.external = false;
-                    d.doc.path = None;
-                    d.doc.stamp = None;
-                    d.doc.saved.clear();
+                    d.doc.clear_saved();
                 }
                 if let Some(due) = self.recovery.schedule(id, tx.clock()) {
                     tx.wake_at_key(rune::WakeKey::new(1), due);
