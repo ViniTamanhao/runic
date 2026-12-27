@@ -36,8 +36,6 @@ enum Action {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum InlineOp {
-    CreateFile { parent: PathBuf },
-    CreateDir { parent: PathBuf },
     Rename { target: PathBuf, is_dir: bool },
     Move { target: PathBuf, is_dir: bool },
 }
@@ -1203,19 +1201,35 @@ impl App {
     }
 
     fn start_create_file(&mut self, tx: &mut Tx) {
-        let Some(ws) = &self.workspace else {
-            return;
-        };
-        let parent = self.selected_parent_dir(ws);
-        self.start_inline(InlineOp::CreateFile { parent }, "", tx);
+        self.create_entry(false, tx);
     }
 
     fn start_create_dir(&mut self, tx: &mut Tx) {
-        let Some(ws) = &self.workspace else {
+        self.create_entry(true, tx);
+    }
+
+    fn create_entry(&mut self, folder: bool, tx: &mut Tx) {
+        if self.pending.is_some() || self.picking {
             return;
-        };
+        }
+        let Some(ws) = &self.workspace else { return };
         let parent = self.selected_parent_dir(ws);
-        self.start_inline(InlineOp::CreateDir { parent }, "", tx);
+        let ws = self.workspace.as_mut().unwrap();
+        match ws.create_untitled(&parent, folder) {
+            Ok((rel, warning)) => {
+                let path = ws.abs_path(&rel);
+                self.explorer.selected = Some(rel);
+                if folder {
+                    self.start_rename_selected(tx);
+                } else {
+                    self.open_file(path, Some(tx));
+                }
+                if let Some(w) = warning {
+                    self.push_error(w);
+                }
+            }
+            Err(e) => self.error = Some(e),
+        }
     }
 
     fn start_rename_selected(&mut self, tx: &mut Tx) {
@@ -1230,6 +1244,7 @@ impl App {
         };
         let name = entry.name.clone();
         let is_dir = entry.is_dir;
+        self.workspace.as_mut().unwrap().expand_ancestors(&sel);
         self.start_inline(
             InlineOp::Rename {
                 target: sel,
@@ -1287,9 +1302,14 @@ impl App {
         self.pending = None;
         self.error = None;
         self.explorer.visible = true;
+        let end = if matches!(op, InlineOp::Rename { is_dir: false, .. }) {
+            initial.rfind('.').unwrap_or(initial.len())
+        } else {
+            initial.len()
+        };
         self.explorer.inline = Some(op);
         self.explorer.input.replace_text(initial);
-        self.explorer.input.set_selection(0, initial.len());
+        self.explorer.input.set_selection(0, end);
         tx.focus_when_shown("explorer-input", false);
     }
 
@@ -1309,24 +1329,7 @@ impl App {
             return;
         };
         match op {
-            InlineOp::CreateFile { parent } => match ws.create_file(&parent, &raw) {
-                Ok((rel, warning)) => {
-                    let abs = ws.abs_path(&rel);
-                    self.explorer.selected = Some(rel);
-                    self.error = warning;
-                    self.open_file(abs, Some(tx));
-                    return;
-                }
-                Err(e) => self.error = Some(e),
-            },
-            InlineOp::CreateDir { parent } => match ws.create_dir(&parent, &raw) {
-                Ok((rel, warning)) => {
-                    ws.expand(&rel);
-                    self.explorer.selected = Some(rel);
-                    self.error = warning;
-                }
-                Err(e) => self.error = Some(e),
-            },
+            InlineOp::Rename { ref target, .. } if target.file_name() == Some(raw.as_ref()) => (),
             InlineOp::Rename { target, .. } => match ws.rename_entry(&target, &raw) {
                 Ok((old_abs, new_abs, new_rel, warning)) => {
                     self.remap_open_documents(&old_abs, &new_abs, tx);
@@ -1533,6 +1536,10 @@ impl App {
             }
             Key::Command('d') if shift && self.recovery.has_offers() && self.error.is_none() => {
                 self.forget(tx)
+            }
+            Key::Command('n') if !shift && self.workspace.is_some() => self.start_create_file(tx),
+            Key::Function(2) if self.workspace.is_some() && self.explorer.selected.is_some() => {
+                self.start_rename_selected(tx)
             }
             Key::Command('t') | Key::Command('n') if !shift => {
                 self.new_tab(tx);

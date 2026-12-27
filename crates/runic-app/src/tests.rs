@@ -3044,3 +3044,30 @@ fn memoized_tab_press_follows_live_motion_policy() {
         assert_eq!(ed(&rt).source(), "original");
     }
 }
+
+#[test]
+fn create_and_rename_at_selected_row() {
+    let dir = isolated_unique("instant-create");
+    std::fs::write(dir.join("Untitled.md"), "keep").unwrap();
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_workspace_now(dir.clone(), false, false));
+        s.start_create_file(tx);
+    });
+    rt.frame(0.);
+    assert!(dir.join("Untitled 2.md").exists());
+    assert!(ed(&rt).is_focused());
+    press(&mut rt, Key::Function(2), false);
+    assert_eq!(rt.state.explorer.input.range(), (0, 10));
+    press(&mut rt, Key::Text("café".into()), false);
+    press(&mut rt, Key::Enter, false);
+    assert!(dir.join("café.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Untitled.md")).unwrap(),
+        "keep"
+    );
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.explorer.inline.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

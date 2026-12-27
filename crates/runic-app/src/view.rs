@@ -708,7 +708,11 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
         .hover_motion(motion, motion)
         .child(icon(&icons::PLUS, 16.).color(t.secondary))
         .on_press(|s: &mut App, tx: &mut Tx| {
-            s.new_tab(tx);
+            if s.workspace.is_some() {
+                s.start_create_file(tx)
+            } else {
+                s.new_tab(tx);
+            }
         });
 
     // A single child of a Rune scroll row stretches to the viewport.
@@ -945,31 +949,9 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 App::start_create_dir,
             )),
     );
-    // Inline prompt for create / rename / move.
-    if let Some(op) = &state.explorer.inline {
-        let (prompt, placeholder) = match op {
-            InlineOp::CreateFile { parent } => (
-                if parent.as_os_str().is_empty() {
-                    "New Markdown file".to_owned()
-                } else {
-                    format!("New file in {}", parent.display())
-                },
-                "note.md",
-            ),
-            InlineOp::CreateDir { parent } => (
-                if parent.as_os_str().is_empty() {
-                    "New folder".to_owned()
-                } else {
-                    format!("New folder in {}", parent.display())
-                },
-                "folder",
-            ),
-            InlineOp::Rename { target, .. } => (format!("Rename {}", target.display()), "new-name"),
-            InlineOp::Move { target, .. } => (
-                format!("Move {} to folder", target.display()),
-                "subfolder (empty = root)",
-            ),
-        };
+    if let Some(InlineOp::Move { target, .. }) = &state.explorer.inline {
+        let prompt = format!("Move {} to folder", target.display());
+        let placeholder = "subfolder (empty = root)";
         panel = panel.child(
             col()
                 .w_full()
@@ -1031,6 +1013,46 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         let is_active = !entry.is_dir && active_rel.as_deref() == Some(entry.rel.as_path());
         let is_selected = selected_rel == Some(entry.rel.as_path());
         let row_key = StackKey::new("tree-row-", row_els.len() as u64);
+        if matches!(&state.explorer.inline,Some(InlineOp::Rename{target,..}) if *target==entry.rel)
+        {
+            row_els.push(
+                row()
+                    .w_full()
+                    .h(SIDEBAR_ROW)
+                    .pl(8. + depth as f32 * 14.)
+                    .center_y()
+                    .gap(t.space(1.5))
+                    .child(
+                        icon(
+                            if entry.is_dir {
+                                &icons::FOLDER
+                            } else {
+                                &icons::NOTE
+                            },
+                            16.,
+                        )
+                        .color(t.secondary),
+                    )
+                    .child(
+                        text_input(&state.explorer.input, t.label)
+                            .key("explorer-input")
+                            .label("Rename entry")
+                            .single_line()
+                            .grow(1.)
+                            .min_w(0.)
+                            .px(4.)
+                            .py(2.)
+                            .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
+                            .focus_ring_always()
+                            .fill(t.paper)
+                            .radius(t.radius)
+                            .color(t.ink)
+                            .caret(t.caret, t.selection)
+                            .on_edit(|s: &mut App| &mut s.explorer.input),
+                    ),
+            );
+            return;
+        }
         let item_el = memo(
             row_key.as_str(),
             (
@@ -1073,6 +1095,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 };
                 let rel = entry.rel.clone();
                 let target = rel.clone();
+                let label_target = rel.clone();
                 let indent = 8. + (depth as f32) * 14.;
                 row()
                     .role("treeitem")
@@ -1091,13 +1114,26 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                     .hover_fill(t.hover())
                     .hover_motion(motion, motion)
                     .child(
-                        text(display)
-                            .font(t.label)
-                            .color(fg)
-                            .single_line()
-                            .truncate_fade()
+                        row()
                             .min_w(0.)
-                            .grow(1.),
+                            .grow(1.)
+                            .preserve_focus_on_press(true)
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                if is_selected {
+                                    s.start_rename_selected(tx)
+                                } else {
+                                    s.activate_row(label_target.clone(), tx)
+                                }
+                            })
+                            .child(
+                                text(display)
+                                    .font(t.label)
+                                    .color(fg)
+                                    .single_line()
+                                    .truncate_fade()
+                                    .min_w(0.)
+                                    .grow(1.),
+                            ),
                     )
                     .on_secondary_press(move |s: &mut App, point, tx| {
                         Menu::Entry(target.clone(), point.x, point.y).open(s, tx);

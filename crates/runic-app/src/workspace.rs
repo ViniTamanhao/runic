@@ -228,6 +228,41 @@ impl Workspace {
         })
     }
 
+    pub fn create_untitled(
+        &mut self,
+        parent: &Path,
+        folder: bool,
+    ) -> Result<(PathBuf, Option<String>), String> {
+        let dir = self.resolve_parent_dir(parent)?;
+        let (base, extension) = if folder {
+            ("Untitled Folder", "")
+        } else {
+            ("Untitled", ".md")
+        };
+        for n in 1..=10000 {
+            let suffix = if n == 1 {
+                String::new()
+            } else {
+                format!(" {n}")
+            };
+            let name = format!("{base}{suffix}{extension}");
+            let path = dir.join(&name);
+            if path.symlink_metadata().is_ok() {
+                continue;
+            }
+            // Exclusive creation remains authoritative if a writer wins the race.
+            let result = if folder {
+                self.create_dir(parent, &name)
+            } else {
+                self.create_file(parent, &name)
+            };
+            if result.is_ok() || path.symlink_metadata().is_err() {
+                return result;
+            }
+        }
+        Err("No available Untitled name".into())
+    }
+
     pub fn create_file(
         &mut self,
         parent_rel: &Path,
