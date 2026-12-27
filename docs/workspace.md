@@ -117,6 +117,7 @@ Runic uses typed, versioned TOML configuration files alongside private XDG state
 | --- | --- | --- | --- |
 | Built-in defaults | Compiled into `runic-app` | Safe fallback values | Always available |
 | Global config | `$XDG_CONFIG_HOME/runic/config.toml` (default `~/.config/runic/config.toml`) | User-wide preferences | Machine/user portable |
+| Theme slots | `light.toml` and `dark.toml` beside each config | [Appearance overrides](themes.md) | Portable |
 | Workspace config | `<workspace>/.runic/config.toml` | Per-workspace overrides | Portable; safe to commit |
 | Private XDG state | `$XDG_STATE_HOME/runic/state.json` (default `~/.local/state/runic/state.json`, `0o600` in `0o700` dir) | Machine-local state (`last_workspace`) | Machine-local, never in workspace |
 | Recovery drafts | `$XDG_STATE_HOME/runic/recovery/*.draft` | Interrupted-session checkpoints | Machine-local, never in workspace |
@@ -156,5 +157,5 @@ restore = true # false skips automatic restoration
 
 ## Known limitations and deferred functionality
 
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.0.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, custom themes/animations, and mobile support are out of scope for v0.3.0.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.1.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, animations, and mobile support are out of scope for v0.3.1.

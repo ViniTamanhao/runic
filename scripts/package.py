@@ -29,6 +29,7 @@ archive = out / f"{name}.tar.gz"
 
 resources = {
     "example.md": Path("scripts/carriage.md"),
+    "examples/light.toml": Path("examples/light.toml"),
     "licenses/Rune": Path("references/rune/LICENSE"),
     "Cargo.lock": Path("Cargo.lock"),
     "README.md": Path("README.md"),

@@ -1,6 +1,6 @@
 # Runic Edit in another Rune app
 
-The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.0 libraries and Rune `6e57ad774e` without patches.
+The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.1 libraries and Rune `6e57ad774e` without patches.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
@@ -28,7 +28,7 @@ resolver = "3"
 
 [package]
 name = "external-editor"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
