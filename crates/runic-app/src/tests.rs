@@ -2414,6 +2414,7 @@ fn profile_session() {
             .unwrap();
     }
     eprintln!("checkpoint mean {:?}", start.elapsed() / 20);
+    measure_sidebar(&mut rt, "100 tabs");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -2976,40 +2977,44 @@ fn open_menu_reacts_to_blur_policy_and_static_config() {
 #[test]
 #[ignore = "release motion frame timings"]
 fn profile_window_motion() {
-    use std::time::Instant;
     for size in [10240, 1048576] {
         let mut rt = runtime(&workload::workload(size));
         rt.set_viewport((860., 640.), 1.);
         rt.frame(0.);
-        let mut frames = Vec::new();
-        let mut dispatch = Vec::new();
-        for i in 0..8 {
-            let start = Instant::now();
-            press(&mut rt, Key::Command('b'), true);
-            dispatch.push(start.elapsed());
-            for _ in 0..if i < 4 { 4 } else { 60 } {
-                if !rt.animating() {
-                    break;
-                }
-                let start = Instant::now();
-                rt.frame(1. / 60.);
-                frames.push(start.elapsed());
-            }
-        }
-        assert!(!rt.animating());
-        assert!(!frames.is_empty());
-        frames.sort();
-        dispatch.sort();
-        eprintln!(
-            "sidebar {size} key+frame median {:?} max {:?}, {} ticks median {:?} p95 {:?} max {:?}",
-            dispatch[4],
-            dispatch[7],
-            frames.len(),
-            frames[frames.len() / 2],
-            frames[frames.len() * 95 / 100],
-            frames.last().unwrap()
-        );
+        measure_sidebar(&mut rt, &format!("{size}"));
     }
+}
+
+fn measure_sidebar(rt: &mut Runtime<App>, fixture: &str) {
+    use std::time::Instant;
+    let mut frames = Vec::new();
+    let mut dispatch = Vec::new();
+    for i in 0..8 {
+        let start = Instant::now();
+        press(rt, Key::Command('b'), true);
+        dispatch.push(start.elapsed());
+        for _ in 0..if i < 4 { 4 } else { 60 } {
+            if !rt.animating() {
+                break;
+            }
+            let start = Instant::now();
+            rt.frame(1. / 60.);
+            frames.push(start.elapsed());
+        }
+    }
+    assert!(!rt.animating());
+    assert!(!frames.is_empty());
+    frames.sort();
+    dispatch.sort();
+    eprintln!(
+        "sidebar {fixture} key+frame median {:?} max {:?}, {} ticks median {:?} p95 {:?} max {:?}",
+        dispatch[4],
+        dispatch[7],
+        frames.len(),
+        frames[frames.len() / 2],
+        frames[frames.len() * 95 / 100],
+        frames.last().unwrap()
+    );
 }
 
 #[test]
