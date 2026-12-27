@@ -41,7 +41,7 @@ Formatting commands operate on the underlying Markdown source in both **Markdown
 
 ## Visual tokens
 
-[Theme](../crates/runic-edit/src/theme.rs) pairs warm paper (#fbf9f4) and near-black (#151515) with neutral secondary surfaces. Orange marks active syntax, links, caret and selected controls. Hover uses neutral ink. The centered writing field caps at 756 points with 32-point gutters. Body type is 17 on 28, headings descend from 32 to 18, controls use 13 and secondary labels use 12. Default text colors are tested at 4.5:1 on paper, wash and selection. Hover feedback lasts 80 ms and respects reduced motion.
+[Theme](../crates/runic-edit/src/theme.rs) pairs warm paper (#fbf9f4) and near-black (#151515) with neutral secondary surfaces. Orange marks active syntax, links, caret and selected controls. Hover uses neutral ink. The centered writing field caps at 756 points with 32-point gutters. Body type is 17 on 28, headings descend from 32 to 18, controls use 13 and secondary labels use 12. Default text colors are tested at 4.5:1 on paper, wash and selection. Hover feedback uses a short, critically damped spring and respects reduced motion.
 
 ## Chrome and orientation
 
@@ -91,3 +91,23 @@ Run `just smoke` for the 860 × 780 captures. Both built-ins use the same
 660 points. All three trees report editor focus. The
 [independent panes](external-integration.md) use a custom light override
 alongside the default dark palette.
+
+## Motion and depth
+
+The file pane travels 14 points from the left and fades in. Its column
+takes its final width immediately so the document wraps once. Menus, Find,
+workspace navigation and in-app prompts move four points from above.
+Their entrance starts at 88% opacity to keep labels legible over writing.
+The menu uses a fine border and soft shadow in both themes. Its fill takes
+93% of the current paper color over an eight-point backdrop blur where
+available. The editor and window stay opaque.
+
+Spring parameters use zero bounce and responses of 130 ms for hover and
+tab press feedback, 220 ms for entry and 160 ms for exit. The response
+parameter describes the spring, not a deadline. A tab compresses to 98.5%
+on press. Selection, focus and document changes commit immediately.
+Native choosers keep their platform behavior.
+
+| Sidebar entering | Menu over light paper | Menu over dark paper |
+| --- | --- | --- |
+| ![Sidebar in progress](images/motion-sidebar.png) | ![Light menu](images/motion-light.png) | ![Dark menu](images/motion-dark.png) |

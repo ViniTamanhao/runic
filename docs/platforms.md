@@ -1,4 +1,4 @@
-# Platform Architecture, Support Matrix & Guarantees (v0.3.1)
+# Platform Architecture, Support Matrix & Guarantees (v0.3.2)
 
 Runic keeps `runic-markdown` pure and platform-independent, keeps `runic-edit` independently embeddable across desktop OSes, and isolates OS-specific filesystem, watcher, storage, and shortcut policies behind `crates/runic-app/src/platform.rs` and `crates/runic-app/src/watcher.rs`.
 
@@ -50,6 +50,18 @@ CI entries describe the configured jobs. NixOS 26.11 x86_64 Wayland scripted win
 
 ## Known Platform Limitations & Residual Debt
 - Native macOS physical desktop behavior (Metal rendering, Retina HiDPI, trackpad inertia, macOS IME, `NSOpenPanel`/`NSSavePanel`, Gatekeeper launch) requires human verification on Apple Silicon hardware; CI runs headless CPU-first validation (`RUNE_CPU_FIRST=only`).
-- `runic-app` does not target Windows in v0.3.1; only `runic-markdown`, `runic-edit`, and `examples/external` are validated on Windows.
+- `runic-app` does not target Windows in v0.3.2; only `runic-markdown`, `runic-edit`, and `examples/external` are validated on Windows.
 - Case-insensitive / Unicode-normalizing APFS volumes: Runic preserves exact filesystem bytes in session/recovery metadata and relies on kernel `RENAME_EXCL` / `RENAME_SWAP` collision checks rather than lossy string normalization.
 - Large-document initial layout (~1.6s for 1 MiB in Hybrid, ~838ms in bare Rune) remains dominated by upstream Rune text layout (see [performance.md](performance.md)).
+
+## Surface effects in 0.3.2
+
+Rune's `BlurPolicy::Auto` permits in-app backdrop sampling on supported
+hardware and excludes CPU rendering, software tiers, GL and reduced
+transparency. Runic uses opaque paper on those paths. The test Niri
+session advertised `ext_background_effect_manager_v1` version 1 and
+60.003 Hz. That protocol concerns the desktop behind a window. Runic keeps
+the window opaque and requests no compositor blur. The menu samples only
+Runic content. Physical macOS changes to Reduce Motion and Reduce
+Transparency, Metal output and native dialogs still need device testing.
+Windows coverage remains engine and independent host only.

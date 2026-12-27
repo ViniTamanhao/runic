@@ -90,3 +90,34 @@ for slot in ("light", "dark", "custom"):
         field, = [e for e in json.loads(tree.read_text())["elements"] if e.get("key") == "editor"]
         assert field["focused"] and field["rect"][2] == (660 if slot == "custom" else 756), field
         assert png.read_bytes().startswith(b"\x89PNG")
+
+# In-flight controls must already have their final focus and document geometry.
+for name, at in [("sidebar", ".32"), ("menu", ".73"), ("rest", "2.6"), ("static", "2.6")]:
+    with tempfile.TemporaryDirectory() as home:
+        if name == "static":
+            config = Path(home, "runic")
+            config.mkdir()
+            (config / "config.toml").write_text("version=1\n[appearance]\neffects=false\n")
+        tree = out / f"motion-{name}.json"
+        subprocess.run([
+            "target/debug/runic", source, "--size", "860x640", "--scale", "1",
+            "--theme", "light", "--script", "scripts/motion.json", "--at", at,
+            "--tree", tree, "--snap", tree.with_suffix(".png"),
+        ], check=True, env=dict(os.environ, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home))
+        frame = json.loads(tree.read_text())
+        keyed = {e["key"]: e for e in frame["elements"] if e.get("key")}
+        if name == "sidebar":
+            assert keyed["editor"]["focused"] and keyed["editor"]["rect"][0] == 240
+            if not frame["reduced_motion"]:
+                assert 0 < keyed["explorer"]["opacity"] < 1
+        elif name == "menu":
+            assert keyed["open"]["focused"] and keyed["actions"]["opacity"] >= .85
+        else:
+            assert not frame["animating"] and keyed["editor"]["focused"]
+            assert "actions" not in keyed and "explorer" not in keyed
+            if name == "rest":
+                settled = keyed
+            else:
+                for key in ("shell", "page", "editor", "tab-1"):
+                    for field in ("rect", "fill", "opacity", "focused"):
+                        assert keyed[key][field] == settled[key][field], (key, field)

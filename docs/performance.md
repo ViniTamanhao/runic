@@ -1,3 +1,89 @@
+# v0.3.2 motion and resource measurements
+
+Linux x86_64 on the same Ryzen 7 5700U, Nix development shell, Rune
+`e6de46ca13`. The baseline is tagged v0.3.1 (`f303c52`). Medians of three
+`just profile` runs per build, in milliseconds. Each cell gives mount,
+midpoint insertion and Left. Key timings include one Runtime frame.
+
+| Source bytes | v0.3.1 | v0.3.2 |
+| ---: | ---: | ---: |
+| 10,870 | 15.84 / 1.72 / 0.82 | 13.84 / 1.65 / 0.85 |
+| 104,352 | 63.50 / 4.60 / 3.59 | 63.55 / 4.61 / 3.56 |
+| 1,050,042 | 613.65 / 45.04 / 34.42 | 605.92 / 44.32 / 31.41 |
+
+The 100-tab session first frame and mean switch went from 11.46 and
+2.15 ms to 12.02 and 2.43 ms. To check that difference, 12 more
+alternating fresh-process runs of `profile_session` alone gave median
+first frames of 18.51 and 18.28 ms and switches of 2.28 and 2.30 ms.
+Switch ranges overlapped at 2.19–2.64 and 2.25–2.40 ms. This isolated
+test starts with cold text caches. Wall times varied considerably with
+machine load. One additional five-pair run saw 1 MB mounts from 605 ms
+to 1.23 s across the two builds. These timings cannot establish exact parity.
+
+## Interruption and latency
+
+The release probe toggles Files eight times. It reverses after four
+frames for the first four toggles, then allows each transition to finish.
+Each fixture produced 102 animated ticks per run and reached rest. Values
+are medians across three runs in milliseconds.
+
+| Fixture | Shortcut through first frame | Subsequent CPU tick | Tick p95 |
+| --- | ---: | ---: | ---: |
+| 10 KiB target | 0.88 | 0.11 | 0.15 |
+| 100 open tabs and files | 5.69 | 0.76 | 1.28 |
+| 1 MiB target | 23.15 | 3.27 | 4.33 |
+
+A width change still incurs a synchronous rewrap. The large document's
+first frame, edits and navigation exceed the 16.67 ms budget. Moving the
+sidebar in paint avoids paying for a different wrap width on every tick.
+These CPU measurements exclude hardware input and display latency.
+
+## Wayland and GPU
+
+Niri at 60.003 Hz, AMD RADV Renoir. Rune's ordinary release omits
+script tooling. Build a separate optimized probe, then restore the
+ordinary release before packaging.
+
+```sh
+cargo build --locked --release -p runic-app --features rune/tooling
+cp target/release/runic target/runic-probe
+just release
+RUNIC_BINARY=target/runic-probe python scripts/native_motion.py
+python scripts/native_profile.py
+```
+
+The native probe repeats the motion replay three times. It samples
+process CPU and Linux DRM graphics engine time for 8.5 seconds with
+Wayland tracing enabled. It measures successive buffer attaches on the
+busiest surface and excludes gaps of 100 ms or more between bursts.
+This also excludes long stalls. Buffer submission does not measure
+scanout. Some runs yielded no short intervals and were unusable for
+cadence. Keep the window visible.
+
+| Optimized run | Intervals | Median / p95 ms | CPU, one core | DRM gfx |
+| --- | ---: | ---: | ---: | ---: |
+| Effects on, first | 319 | 16.67 / 18.24 | 8.2% | 2.7% |
+| Effects on, repeat | 321 | 16.72 / 17.89 | 7.6% | 2.9% |
+| Effects off, repeat | 39 | 16.80 / 83.08 | 1.8% | 0.9% |
+
+Static submissions are sparse and include pauses between actions. The
+animated median approaches 60 Hz but the tail misses the target. In a
+separate unoptimized debug comparison, v0.3.1 and v0.3.2 drew 64 and 237
+short intervals with medians of 19.79 and 21.29 ms. CPU rose from 25.3%
+to 60.5% of a core and graphics time from 1.7% to 5.6% during interaction.
+
+The optimized GPU headless replay at 860 × 640, scale 1, reported 104
+animating frames with CPU p50/p95 of 0.13/0.71 ms. Startup took 29.73 ms
+for the first frame. None of the following 156 CPU frames exceeded budget.
+See [visual and static checks](rune.md#032-motion-validation).
+
+Three untraced release launches per build gave median settled CPU of 0%
+for both over two-second samples. Median RSS/PSS moved from 91,612/60,165
+to 92,744/60,635 KiB. The separately extracted build showed 0–2.5% CPU
+in short settled samples. Sampling resolution is about 0.5 percentage
+points. Existing file watches, session work and caret wakes remain.
+The shell adds no polling loop. RSS excludes dedicated GPU allocations.
+
 # v0.3.1 editing and resource measurements
 
 Linux x86_64, AMD Ryzen 7 5700U, Rust 1.99.1, Nix shell with Fontconfig.

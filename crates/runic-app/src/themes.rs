@@ -8,6 +8,77 @@ use std::{
     path::Path,
 };
 
+/// App-only surface policy. Keep animation tracks in Rune, outside editor state.
+#[derive(Clone, Copy)]
+pub(super) struct Effects {
+    pub animate: bool,
+    pub glass: bool,
+}
+
+impl Effects {
+    pub fn resolve(
+        config: crate::config::EffectiveConfig,
+        reduced: bool,
+        blur_allowed: bool,
+    ) -> Self {
+        Self {
+            animate: config.effects && config.motion && !reduced,
+            glass: config.effects && blur_allowed,
+        }
+    }
+
+    pub fn feedback(self) -> rune::Anim {
+        if self.animate {
+            rune::Spring::new(0.13, 0.).into()
+        } else {
+            rune::Anim::INSTANT
+        }
+    }
+
+    fn surface(self, el: rune::El, transition: rune::Transition) -> rune::El {
+        use rune::{Spring, Transition};
+        if !self.animate {
+            return el.transition(Transition::none()).instant_changes();
+        }
+        el.animated_changes()
+            .transition(transition)
+            .transition_motion(Spring::new(0.22, 0.), Spring::new(0.16, 0.))
+            .enter_in_instant()
+    }
+
+    pub fn sidebar(self, panel: rune::El) -> rune::El {
+        self.surface(
+            panel,
+            rune::Transition::offset(-14., 0.).combined(rune::Transition::opacity()),
+        )
+    }
+
+    pub fn overlay(self, panel: rune::El) -> rune::El {
+        // Keep labels readable over the document from the first interactive frame.
+        let mut transition = rune::Transition::offset(0., -4.);
+        transition.insertion.opacity = 0.88;
+        self.surface(panel, transition)
+    }
+
+    pub fn menu(self, panel: rune::El, t: Theme) -> rune::El {
+        let panel = if self.glass {
+            panel.backdrop_blur(8.).fill(t.paper.alpha(0.93))
+        } else {
+            panel.fill(t.paper)
+        };
+        self.overlay(panel.shadow(4., 16., t.menu_shadow()))
+    }
+
+    pub fn tab(self, tab: rune::El) -> rune::El {
+        if self.animate {
+            tab.press_scale(0.985)
+                .press_motion(self.feedback(), self.feedback())
+        } else {
+            tab
+        }
+    }
+}
+
 pub fn defaults() -> [Theme; 2] {
     [Theme::new(false), Theme::new(true)]
 }

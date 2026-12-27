@@ -579,7 +579,7 @@ impl App {
     }
 
     fn toggle_sidebar(&mut self, tx: &mut Tx) {
-        tx.instant();
+        tx.animated();
         self.explorer.visible = !self.explorer.visible;
         if !self.explorer.visible {
             self.explorer.inline = None;
@@ -1190,7 +1190,7 @@ impl App {
     }
 
     fn search(&mut self, tx: &mut Tx) {
-        tx.instant();
+        tx.animated();
         if self.active.is_none() {
             return;
         }
@@ -1475,7 +1475,7 @@ impl App {
             } else if let Some(doc) = self.active_doc_mut()
                 && doc.editor.search().is_open()
             {
-                tx.instant();
+                tx.animated();
                 doc.editor.close_search(tx);
                 return;
             }
@@ -1676,6 +1676,7 @@ fn main() {
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
         .on_key_capture(App::unfocused_shortcut)
+        .blur_policy(rune::BlurPolicy::Auto)
         .on_open_files(|s, paths, tx| {
             for path in paths {
                 if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {

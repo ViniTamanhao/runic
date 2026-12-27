@@ -1,5 +1,5 @@
-use super::{Action, App, InlineOp, icons};
-use rune::{Curve, Cx, El, ScrollPos, Tx, col, icon, memo, row, text, text_input};
+use super::{Action, App, InlineOp, icons, themes::Effects};
+use rune::{Anim, Cx, El, ScrollPos, Tx, col, icon, memo, row, text, text_input};
 use runic_edit::{Mode, Theme};
 use std::{
     fmt::Write as _,
@@ -78,19 +78,24 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     cx.press_on_return();
     let root = col()
         .key("shell")
+        .motion(rune::Spring::NONE)
+        .instant_changes()
         .w_full()
         .h_full()
         .fill(t.paper)
         .on_mount(|s: &mut App, tx: &mut Tx| s.focus_active(tx))
         .on_key_preview(App::key);
+    let effects = Effects::resolve(
+        state.config.effective(),
+        cx.is_reduced_motion(),
+        cx.blur_allowed() && !cx.system_reduced_transparency(),
+    );
+    let motion = effects.feedback();
     if let Some(panel) = &state.nav.panel {
-        return root.child(navigation_view(panel, t, cx.window_size()));
+        return root.child(
+            effects.overlay(navigation_view(panel, t, motion, cx.window_size()).instant_changes()),
+        );
     }
-    let motion = Curve::linear(if cx.is_reduced_motion() {
-        0.
-    } else {
-        Theme::HOVER_SECONDS
-    });
     let width = cx.window_size().0;
     let sidebar = state.explorer.visible;
     // Reserve space for a full tab and its close button before adding mode labels.
@@ -155,7 +160,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             };
             control.child(text(caption).font(t.label).color(fg))
         };
-    let bar = || row().w_full().px(12.).py(8.).center_y().gap(t.gap);
+    let bar = || effects.overlay(row().w_full().px(12.).py(8.).center_y().gap(t.gap));
     let active_doc = state.active_doc();
     let mut files = row()
         .key("file-controls")
@@ -186,6 +191,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .focusable(true)
                 .preserve_focus_on_press(true)
                 .hover_fill(t.hover())
+                .hover_motion(motion, motion)
                 .radius(t.radius)
                 .grow(1.)
                 .min_w(0.)
@@ -230,11 +236,11 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     if let Some(open) = active_doc {
         let mode = open.editor.mode();
         header = header
-            .child(tab_bar_view(state, t, motion, narrow).mr(2.))
+            .child(tab_bar_view(state, t, effects, narrow).mr(2.))
             .child(
                 button("find", "Find", open.editor.search().is_open(), |s, tx| {
                     if s.active_doc().is_some_and(|d| d.editor.search().is_open()) {
-                        tx.instant();
+                        tx.animated();
                         s.active_editor_mut().close_search(tx);
                     } else {
                         s.search(tx);
@@ -545,18 +551,19 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         .grow(1.)
         .min_h(0.);
     if state.explorer.visible {
-        body = body.child(sidebar_view(state, t, motion));
+        body = body.child(effects.sidebar(sidebar_view(state, t, effects)));
     }
     root = root.child(body.child(editor_pane));
     if let Some(menu) = &state.menu {
-        root = root.child(menu.render(state, t));
+        root = root.child(menu.render(state, t, effects));
     }
     root
 }
 
-fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
+fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
+    let motion = effects.feedback();
     let tab_limit = if narrow { 120. } else { 240. };
-    let theme_key = theme_hash(t);
+    let theme_key = (theme_hash(t), effects.animate);
     let titles = state.tab_titles_cow();
     let mut strip = row()
         .key("tab-strip")
@@ -655,7 +662,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
                     .shrink_by(0.)
                     .corners([TAB_RADIUS, TAB_RADIUS, 0., 0.])
                     .max_w(tab_limit)
-                    .child(select)
+                    .child(effects.tab(select))
                     .child(close_btn);
 
                 if is_active {
@@ -716,7 +723,7 @@ fn tab_bar_view(state: &App, t: Theme, motion: Curve, narrow: bool) -> El {
         .child(add_btn)
 }
 
-fn empty_state_view(state: &App, t: Theme, motion: Curve) -> El {
+fn empty_state_view(state: &App, t: Theme, motion: Anim) -> El {
     let action = |key: &'static str,
                   label: &'static str,
                   glyph: &'static rune::Icon,
@@ -786,7 +793,8 @@ fn empty_state_view(state: &App, t: Theme, motion: Curve) -> El {
         .child(actions)
 }
 
-fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
+fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
+    let motion = effects.feedback();
     let tool_btn = |key: &'static str, name: &'static str, action: fn(&mut App, &mut Tx)| {
         row()
             .key(key)
@@ -1002,7 +1010,7 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
     }
 
     // Workspace tree.
-    let theme_key = theme_hash(t);
+    let theme_key = (theme_hash(t), effects.animate);
     let active_rel = state
         .active_doc()
         .and_then(|d| d.doc.path.as_ref())
@@ -1132,7 +1140,12 @@ fn sidebar_view(state: &App, t: Theme, motion: Curve) -> El {
     panel.child(tree)
 }
 
-fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32, f32)) -> El {
+fn navigation_view(
+    p: &crate::navigator::Panel,
+    t: Theme,
+    motion: Anim,
+    (width, height): (f32, f32),
+) -> El {
     use crate::search::Kind;
     let files = p.kind == Kind::Files;
     let title = if files {
@@ -1151,6 +1164,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
             .radius(t.radius)
             .fill(if on { t.selection } else { t.paper })
             .hover_fill(t.hover())
+            .hover_motion(motion, motion)
             .preserve_focus_on_press(true)
             .on_press(action)
             .child(text(label.to_owned()).font(t.label).color(if on {
@@ -1283,6 +1297,7 @@ fn navigation_view(p: &crate::navigator::Panel, t: Theme, (width, height): (f32,
             .radius(t.radius)
             .fill(if selected { t.selection } else { t.paper })
             .hover_fill(t.hover())
+            .hover_motion(motion, motion)
             .preserve_focus_on_press(true)
             .on_press(move |s: &mut App, tx: &mut Tx| s.open_result(i, tx))
             .child(name);
@@ -1389,7 +1404,7 @@ pub(super) enum Menu {
 
 impl Menu {
     fn open(self, state: &mut App, tx: &mut Tx) {
-        tx.instant();
+        tx.animated();
         tx.focus_when_shown(
             match self {
                 Self::File => "open",
@@ -1402,11 +1417,12 @@ impl Menu {
     }
 
     fn dismiss(state: &mut App, tx: &mut Tx) {
-        tx.instant();
+        tx.animated();
         state.menu = None;
     }
 
-    fn render(&self, state: &App, t: Theme) -> El {
+    fn render(&self, state: &App, t: Theme, effects: Effects) -> El {
+        let motion = effects.feedback();
         use rune::{Align, Side};
         let menu = col()
             .key("actions")
@@ -1418,9 +1434,8 @@ impl Menu {
             .px(5.)
             .py(5.)
             .radius(t.radius + 2.)
-            .fill(t.paper)
-            .border_sides([t.border; 4], t.divider())
-            .shadow(4., 16., t.menu_shadow());
+            .border_sides([t.border; 4], t.divider());
+        let menu = effects.menu(menu, t);
         let item =
             |key: &'static str, label: &'static str, hint: &str, action: fn(&mut App, &mut Tx)| {
                 row()
@@ -1435,6 +1450,7 @@ impl Menu {
                     .h(30.)
                     .radius((t.radius - 2.).max(0.))
                     .hover_fill(t.hover())
+                    .hover_motion(motion, motion)
                     .child(text(label).font(t.label).color(t.ink).grow(1.))
                     .child(
                         text(hint.to_owned())
