@@ -782,9 +782,7 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 .color(t.ink)
                 .caret(t.caret, t.selection);
 
-            if !pres.concealed.is_empty() {
-                field = field.conceal(pres.concealed);
-            }
+            // Both setters rebuild the display map. Install the smaller set first.
             if !pres.replacements.is_empty() {
                 let tasks: Vec<_> = pres
                     .replacements
@@ -801,7 +799,10 @@ impl<'a, S: 'static> EditorView<'a, S> {
                         if press.clicks() != 1 || press.mods() != Default::default() {
                             return false;
                         }
-                        let Some(r) = tasks.iter().find(|r| r.contains(&byte)) else {
+                        let Some(r) = tasks
+                            .get(tasks.partition_point(|r| r.end <= byte))
+                            .filter(|r| r.contains(&byte))
+                        else {
                             return false;
                         };
                         if !access(state).toggle_checkbox(r.clone()) {
@@ -813,6 +814,9 @@ impl<'a, S: 'static> EditorView<'a, S> {
                         true
                     });
                 }
+            }
+            if !pres.concealed.is_empty() {
+                field = field.conceal(pres.concealed);
             }
             if !pres.fills.is_empty() {
                 field = field.line_fills(pres.fills);

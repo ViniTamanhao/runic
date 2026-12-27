@@ -15,17 +15,31 @@ pub(crate) struct CachedDoc {
 impl CachedDoc {
     fn from_source(source: &str) -> Self {
         let doc = Document::parse(source).into_owned();
-        let owner_markers = index_owner_markers(doc.elements().len(), doc.syntax());
+        let owner_markers = index_owner_markers(doc.elements(), doc.syntax());
         Self { doc, owner_markers }
     }
 }
 
-fn index_owner_markers(element_count: usize, syntax: &[runic_markdown::Syntax]) -> Vec<(u32, u32)> {
+// A loose list can wrap a task in a paragraph. Reveal it with the whole item.
+fn item_owner(elements: &[Element], mut i: usize) -> usize {
+    if matches!(elements[i].kind, Kind::TaskMarker { .. }) {
+        while let Some(parent) = elements[i].parent {
+            i = parent;
+            if elements[i].kind == Kind::Item {
+                break;
+            }
+        }
+    }
+    i
+}
+
+fn index_owner_markers(elements: &[Element], syntax: &[runic_markdown::Syntax]) -> Vec<(u32, u32)> {
     // Pre-index first and second syntax marker indices per owner in O(N) so
     // Link and FencedCode concealment checks are O(1) instead of O(N).
-    let mut owner_markers = vec![(NONE_IDX, NONE_IDX); element_count];
+    let mut owner_markers = vec![(NONE_IDX, NONE_IDX); elements.len()];
     for (si, m) in syntax.iter().enumerate() {
-        let slot = &mut owner_markers[m.owner];
+        // Item syntax consists of its prefix and the optional task marker.
+        let slot = &mut owner_markers[item_owner(elements, m.owner)];
         if slot.0 == NONE_IDX {
             slot.0 = si as u32;
         } else if slot.1 == NONE_IDX {
@@ -210,7 +224,7 @@ fn build_inner(
     let owner_markers: &[(u32, u32)] = match cached_markers {
         Some(m) => m,
         None => {
-            owned_markers = index_owner_markers(elements.len(), syntax);
+            owned_markers = index_owner_markers(elements, syntax);
             &owned_markers
         }
     };
@@ -227,26 +241,19 @@ fn build_inner(
             &marker.range,
         )
     };
-    // Bind tasks to the enclosing item (loose lists include a paragraph).
-    let item_owner = |mut i: usize| {
-        if matches!(elements[i].kind, Kind::TaskMarker { .. }) {
-            while let Some(parent) = elements[i].parent {
-                i = parent;
-                if elements[i].kind == Kind::Item {
-                    break;
-                }
+    let task_for = |i: usize| syntax.get(owner_markers[i].1 as usize);
+    if !search_hits.is_empty() {
+        for marker in syntax {
+            let i = item_owner(elements, marker.owner);
+            if active_owners[i] {
+                continue;
             }
-        }
-        i
-    };
-    let mut tasks = std::collections::HashMap::new();
-    for marker in syntax {
-        let i = item_owner(marker.owner);
-        if matches!(elements[marker.owner].kind, Kind::TaskMarker { .. }) {
-            tasks.insert(i, marker.range.clone());
-        }
-        if !search_hits.is_empty() && !active_owners[i] {
-            let r = conceal(marker).unwrap_or_else(|| marker.range.clone());
+            let mut r = conceal(marker).unwrap_or_else(|| marker.range.clone());
+            if elements[marker.owner].kind == Kind::Item
+                && let Some(task) = task_for(i)
+            {
+                r.end = task.range.end;
+            }
             if search_hits
                 .get(search_hits.partition_point(|hit| hit.end <= r.start))
                 .is_some_and(|hit| hit.start < r.end)
@@ -256,17 +263,17 @@ fn build_inner(
         }
     }
     for marker in syntax {
-        let owner_idx = item_owner(marker.owner);
+        let owner_idx = item_owner(elements, marker.owner);
         let active = active_owners[owner_idx];
         if active {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
         } else if elements[marker.owner].kind == Kind::Item && marker.range.len() == 1 {
-            if let Some(task) = tasks.get(&owner_idx) {
-                if source[marker.range.end..task.start]
+            if let Some(task) = task_for(owner_idx) {
+                if source[marker.range.end..task.range.start]
                     .bytes()
                     .all(|b| matches!(b, b' ' | b'\t'))
                 {
-                    concealed.push(marker.range.start..task.start);
+                    concealed.push(marker.range.start..task.range.start);
                 }
             } else {
                 replacements.push((marker.range.clone(), "•"));

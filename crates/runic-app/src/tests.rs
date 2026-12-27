@@ -144,7 +144,7 @@ fn wheel_scrolls_the_document() {
 
 #[test]
 fn shortcuts_round_trip_raw_multiline_source() {
-    let source = "  **café**  \r\n\t東京\n[[raw]] ";
+    let source = "  **café**  \r\n\t東京\n[[raw]] \n- [X] 保持\n+ café";
     let mut rt = runtime(source);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
