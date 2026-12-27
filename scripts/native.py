@@ -35,7 +35,9 @@ with tempfile.TemporaryDirectory() as folder:
             output, _ = app.communicate(timeout=5)
     if b"rune-script-done" not in output or path.read_bytes() != "# Café".encode():
         raise SystemExit(f"Native save replay failed {path.read_bytes()!r} {output[-500:]!r}")
-    print("Native script completed and saved the expected UTF-8 bytes")
+    assert 'theme = "light"' in (config / "config.toml").read_text()
+    assert (config / "light.toml").read_bytes() == Path("examples/light.toml").read_bytes()
+    print("Native theme switch persisted and save preserved expected UTF-8 bytes")
 
 # Kill our own dirty process after the idle write. Inspect startup separately
 # with headless Rune, then recover and explicitly save in a second window.

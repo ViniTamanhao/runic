@@ -10,10 +10,21 @@ binary = Path(sys.argv[1] if len(sys.argv) > 1 else "target/release/runic").reso
 with tempfile.TemporaryDirectory() as folder:
     env = dict(os.environ, WAYLAND_DEBUG="client", XDG_STATE_HOME=folder, XDG_CONFIG_HOME=folder)
     env.pop("DISPLAY", None)
+    args = [binary]
+    if len(sys.argv) > 2:
+        # Mirror runic-edit/src/workload.rs. Never open a user-supplied document.
+        size = int(sys.argv[2])
+        if size not in (10240, 102400, 1048576):
+            raise SystemExit("Expected 10240, 102400 or 1048576 bytes")
+        block = ("> - **hit *東京*** [hit](url) `café`\n\n" * 12 + "hit é " * 240 + "\n\n").encode()
+        note = Path(folder, "profile.md")
+        note.write_bytes(block * ((size + len(block) - 1) // len(block)))
+        print("bytes", note.stat().st_size)
+        args.append(note)
     for _ in range(3):
         with tempfile.TemporaryFile() as log:
             start = time.monotonic()
-            with subprocess.Popen([binary], env=env, cwd=folder, stderr=log) as child:
+            with subprocess.Popen(args, env=env, cwd=folder, stderr=log) as child:
                 try:
                     while time.monotonic() - start < 12:
                         trace = os.pread(log.fileno(), 2000000, 0)
@@ -30,11 +41,14 @@ with tempfile.TemporaryDirectory() as folder:
                         fields = Path(f"/proc/{child.pid}/stat").read_text().rsplit(")", 1)[1].split()
                         return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
-                    before = cpu_seconds()
-                    idle_start = time.monotonic()
-                    time.sleep(2)
-                    print("idle CPU % of one core", round(
-                        100 * (cpu_seconds() - before) / (time.monotonic() - idle_start), 2))
+                    for phase in ("initial", "settled"):
+                        before = cpu_seconds()
+                        idle_start = time.monotonic()
+                        time.sleep(2)
+                        print(phase, "idle CPU % of one core", round(
+                            100 * (cpu_seconds() - before) / (time.monotonic() - idle_start), 2))
+                        if phase == "initial":
+                            time.sleep(1)
                     for line in Path(f"/proc/{child.pid}/smaps_rollup").read_text().splitlines():
                         if line.startswith(("Rss:", "Pss:")):
                             print(line)
