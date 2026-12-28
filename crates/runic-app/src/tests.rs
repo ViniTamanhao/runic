@@ -3252,3 +3252,53 @@ fn settings_step_from_rendered_line_height() {
     assert_eq!(ed(&rt).revision(), revision);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+#[ignore = "release interaction timings with durable preferences"]
+fn profile_interactions() {
+    use std::time::Instant;
+    fn sample(name: &str, mut action: impl FnMut()) {
+        let mut times = Vec::new();
+        for _ in 0..20 {
+            let start = Instant::now();
+            action();
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!(
+            "{name} median {:?} p95 {:?} max {:?}",
+            (times[9] + times[10]) / 2,
+            times[18],
+            times[19]
+        );
+    }
+    let source = workload::workload(102400);
+    let mut rt = runtime(&source);
+    let root = isolated_unique("profile-interactions");
+    rt.state.config = ConfigStore::with_paths(root.join("config.toml"), root.join("state")).0;
+    sample("scroll", || {
+        rt.wheel(150., 120., -100.);
+        rt.frame(1. / 60.);
+    });
+    assert!(rt.scroll_offset_f64("page").unwrap().1 > 0.);
+    sample("theme", || click_key(&mut rt, "theme"));
+    assert_eq!(ed(&rt).source(), source);
+    let mut prefs = Runtime::new(rt.state, settings::view, (760., 560.), Env::new(false, 1.));
+    prefs.frame(0.);
+    click_key(&mut prefs, "Editor");
+    let mut more = false;
+    sample("settings", || {
+        more = !more;
+        click_key(
+            &mut prefs,
+            if more {
+                "writing_size-true"
+            } else {
+                "writing_size-false"
+            },
+        );
+    });
+    assert_eq!(prefs.state.config.effective().writing_size, Some(17));
+    assert_eq!(ed(&prefs).source(), source);
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -16,7 +16,9 @@ if len(binaries) < 2 or len(set(binaries)) != len(binaries):
 
 results = {binary: [] for binary in binaries}
 units = {"s": 1000, "ms": 1, "µs": 0.001, "ns": 0.000001}
-rounds = 5 if session_mode else 3
+rounds = int(os.environ.get("RUNIC_ROUNDS", 5 if session_mode else 3))
+if rounds < 1:
+    raise SystemExit("Expected at least one round")
 test_name = "tests::profile_session" if session_mode else "tests::profile_workloads"
 
 for index in range(rounds):
@@ -60,3 +62,8 @@ else:
     print("Medians in ms, mount / insert / left for each size")
     for binary, samples in results.items():
         print(binary.name, *(f"{statistics.median(col):.3f}" for col in zip(*samples)))
+
+for label, statistic in [("Minimum", min), ("Maximum", max)]:
+    print(label, "in the same column order")
+    for binary, samples in results.items():
+        print(binary.name, *(f"{statistic(col):.3f}" for col in zip(*samples)))
