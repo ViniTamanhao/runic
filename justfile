@@ -65,6 +65,7 @@ integration:
     cargo clippy --locked --manifest-path examples/external/Cargo.toml --all-targets -- -D warnings
     cargo test --locked --manifest-path examples/external/Cargo.toml
     python scripts/external.py
+    python scripts/test_encoding.py
 
 docs:
     env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps -p runic-edit -p runic-markdown
