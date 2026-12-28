@@ -121,3 +121,25 @@ and [Tern](https://stencil.so/tern). An opaque sidebar separates category
 selection from scope. Rows reserve a common value column and space for Reset.
 The preview uses the selected scope. Orange identifies the chosen category
 and scope. The [Editor capture](images/settings-editor.png) shows a workspace override.
+
+## Stabilization in 0.3.4
+
+The writing surface stays a single editable field. Live Preview adds a
+hanging offset to soft wraps of ordinary unordered, ordered and task list
+lines. Explicit line breaks keep their authored spacing. Quote rails retain
+their own alignment. The offset estimates marker widths from type size and
+caps at 96 points. Unusual fonts, tabs and extra separator spaces can differ
+from the estimate. Checkbox outlines remain font glyphs.
+
+| Theme | v0.3.3 | Candidate |
+| --- | --- | --- |
+| Light | [Before](images/list-before-light.png) | [After](images/list-light.png) |
+| Dark | [Before](images/list-before-dark.png) | [After](images/list-dark.png) |
+| Custom | [Before](images/list-before-custom.png) | [After](images/list-custom.png) |
+
+The file tree caps visual indentation at seven levels, keeps the rename
+field aligned and shows the relative path for truncated titles. Keyboard
+focus uses the full accent. Accessible descriptions distinguish an open
+file from the tree selection and report dirty or externally changed tabs.
+The main toolbar reserves pressed states for actual toggles. Result rows
+expose selection while keyboard focus remains on the query.

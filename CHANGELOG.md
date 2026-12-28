@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.4 · Stabilization candidate · unpublished
+
+- Live Preview indents soft wraps on ordinary list lines, coalesces touching markers and reuses inherited quote styling. See [benchmarks and remaining latency](docs/performance.md).
+- The explorer keeps long paths and inline rename usable at depth. AccessKit distinguishes toggles from actions, announces unsaved tabs and exposes folder expansion and selected results.
+- Settings steps from the actual line height and protects configuration writes against comment-only changes, creation races and conflicting replacements. Newly created workspace config files are private.
+- Added [desktop validation steps](docs/manual-testing.md). Physical accessibility, macOS and candidate CI remain release gates.
+
 ## 0.3.3 · Native settings and interaction refinement · unpublished
 
 - Added a shared native Settings window with global and workspace scopes, live typography, appearance and per-category resets.

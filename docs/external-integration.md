@@ -1,6 +1,6 @@
 # Runic Edit in another Rune app
 
-The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.3 libraries and Rune `e6de46ca13` without patches.
+The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.4 libraries and Rune `e6de46ca13` without patches.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
@@ -29,7 +29,7 @@ resolver = "3"
 
 [package]
 name = "external-editor"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
@@ -91,3 +91,16 @@ Add `x11` for X11. Keep host features in the application manifest.
 
 The graphical engine is Rune-native. The API is experimental. Registry
 installation, other GUI frameworks and workspace management are unsupported.
+
+For a local Git check, copy the fixture source and both Cargo files outside
+the repository, replace the path dependency with the local Git URL and full
+commit above, then run `cargo check`, `cargo test --locked` and
+`cargo tree --locked -i rune`. Verify that the consumer lock records the
+candidate commit for both libraries. Keep this temporary lock separate from
+the committed path fixture. The host needs no new features for list wrapping.
+
+The Linux check at `a404faa` used a fresh directory under /tmp. Both
+consumer tests passed. The inverse dependency tree showed one Rune at
+`e6de46ca13`, with the host and Git-sourced runic-edit as direct consumers.
+Neither runic-app nor rfd appeared in the independent lock. The path fixture
+separately rendered both Find inputs and retained distinct query histories.

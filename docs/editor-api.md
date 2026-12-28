@@ -105,3 +105,10 @@ zero-width ranges only. A visible replacement such as • can occupy more
 UTF-8 bytes than its source marker. A checkbox press is an interactive
 edit and triggers the view callback once. Markdown mode and active item
 syntax retain ordinary text selection and editing.
+
+### List layout in 0.3.4
+
+Soft wraps on standalone list prefixes use Rune line layouts in Live Preview.
+The mapping API still addresses committed source bytes. A host must use Rune
+geometry for pointer coordinates and scrolling. Column counts alone cannot
+predict the pixel position of a wrapped line or a replacement glyph.

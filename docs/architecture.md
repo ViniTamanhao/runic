@@ -10,6 +10,12 @@ The local dependency direction is `runic-app → runic-edit → runic-markdown`.
 
 Each `Editor` maintains one private `ParseCache`. Each render or formatting call compares its cached source key byte for byte with Rune's committed text. On mismatch it drops old vectors before a full reparse and builds a pure document-only per-owner marker index. Matching bytes imply the same Markdown structure even with a different history; spans, line fills, concealed ranges and highlights are recomputed from current focus, selection, theme, mode and search state whenever any presentation input changes, while `EditorView::build` memoizes the decorated field subtree behind a lightweight wrapper with `rune::memo` so unchanged editor frames skip presentation rebuilds. Hybrid concealment ranges are sorted by starting byte before handoff to Rune. This costs at most $O(N \log N)$ and lets Rune skip its general sort.
 
+The presentation pass skips redundant italic spans inside quotes and secondary
+bullet colors already supplied by a quote. It merges adjacent concealed ranges
+only at field handoff. Public marker inspection retains individual boundaries.
+The public display map merges the two ordered streams in linear time. Per-line
+wrap offsets are derived anew from the marker, reveal state and body size.
+
 ## Visual boundaries
 
 `runic-edit::Theme` supplies semantic colors, type scales, spacing and shared geometry to the writing field and Find. Hosts can override it per editor. Only the app chooses system appearance or persisted overrides, resolves compact toolbar layouts and supplies static Rune icons. Buttons preserve pointer focus and use Rune keyboard traversal. Search and confirmation surfaces reuse these tokens without sharing navigation state. No appearance data enters the parser or revision counter.
@@ -108,8 +114,19 @@ The primary app requests a Rune `SharedWindowSpec` through `Tx::open_shared_wind
 The settings view has its own focus and layout. The shared app holds the selected
 category, scope, error and open flag. Repeated requests focus the existing window.
 The close callback clears the flag. The app reuses ConfigStore for writes,
-checks the loaded layer against disk first and applies the merged result only
-after successful persistence. This check detects changed values and malformed
-files, but does not serialize concurrent writers. Appearance slots for the
+keeps a separate Document baseline for each loaded TOML file and applies the
+merged result only after successful persistence. The parser reads that exact
+snapshot. Missing layers use exclusive creation. Existing layers use the same
+conflict checks and recoverable exchange as documents. Machine-local state
+retains its separate atomic replacement policy. Appearance slots for the
 global preview are resolved outside rendering while the window is open.
 Session restoration and recovery remain independent.
+
+### Search allocation in 0.3.4
+
+A Unicode fold that preserves one scalar of equal UTF-8 width preserves
+byte offsets. In that case the literal matcher can scan the folded text
+directly. At the first width change or multi-scalar expansion the matcher
+materializes an offset table and rejects partial expansions. Before this
+point the identity mapping is read only at UTF-8 boundaries. A query for
+one s cannot select half of ß even though ss has the same byte length.

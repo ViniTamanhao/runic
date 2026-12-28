@@ -1,6 +1,6 @@
 # Desktop smoke test
 
-This is a human checklist. Physical-input checks remain open for v0.3.3 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
+This is a human checklist. Physical-input checks remain open for v0.3.4 (automated headless and scripted Wayland results are recorded separately in [Rune findings](rune.md)). Record the commit, distro, desktop, Wayland or X11, portal backend, fonts, keyboard layout, IME, scaling and theme. Use disposable files only.
 
 In a fresh [development shell](../README.md#develop), run `just build` and prepare two instances with the same private state root:
 
@@ -43,7 +43,7 @@ After `just build`, run `python scripts/navigation.py`. Inspect the finder, cont
 
 Automated local evidence for this revision includes light and dark headless trees and captures, a scripted Wayland finder → content search → second occurrence → replacement and explicit save, and the separate native save, SIGKILL recovery and portal-failure replays. Physical keyboard and IME checks remain manual.
 
-## Native macOS Apple Silicon checklist (v0.3.3)
+## Native macOS Apple Silicon checklist (v0.3.4)
 
 Switch macOS appearance while typing in system mode. Exercise the toolbar,
 Command + Shift + L/K/J and Shift + F5 with a selection and an IME session.
@@ -54,8 +54,8 @@ Automated macOS CI (`macos-15`, arm64) validates compilation, unit/Runtime tests
 
 ```sh
 # In the directory containing the archive and checksum
-shasum -a 256 -c runic-0.3.3-macos-aarch64.tar.gz.sha256
-tar -xzf runic-0.3.3-macos-aarch64.tar.gz
+shasum -a 256 -c runic-0.3.4-macos-aarch64.tar.gz.sha256
+tar -xzf runic-0.3.4-macos-aarch64.tar.gz
 # Open Runic.app via Finder (right-click -> Open, or System Settings -> Privacy & Security -> Open Anyway)
 ```
 
@@ -107,3 +107,26 @@ Automated Wayland replay and Runtime evidence leave all physical-input items ope
 - [ ] Create two notes and a folder. Rename by label, context menu and F2. Press Escape during editing, then try an existing target. Confirm dirty descendant paths after a folder rename.
 - [ ] Inspect long filenames and click both edges of the close target at 1×, fractional and 2× scale. Reverse Find and quick-open during entry. Check focus and selection on dismissal.
 - [ ] Click checked and unchecked tasks beside non-ASCII text. Undo, redo, copy and paste in both modes. Check glyph fallback with a custom font.
+
+## 0.3.4 sign-off
+
+1. Run `python scripts/visual_matrix.py` after a debug build. Compare
+   `target/smoke/matrix` at 580, 700 and 1280 points and 1×, 1.5× and 2×.
+   Repeat on both physical desktops with 32-point writing and code.
+   Check wrapped tasks, right-to-left selections, a deep folder rename,
+   a dirty tab and the close target. Change appearance during composition.
+2. Enable full keyboard access and VoiceOver on macOS or Orca on Linux.
+   Traverse forward and backward from the editor through the header, Files,
+   Find, settings scopes and resets. Verify selected tab, dirty notice, folder
+   expansion, current result, checked switches and confirmation actions.
+   Press Escape during each transition. Confirm the destination receives the
+   next keystroke. Check the raw task with the caret and Shift + primary + X.
+3. On Apple Silicon, record Metal rendering and Retina scale. Open Settings
+   twice with Command + comma, resize, change workspace, close with Command + W
+   and reopen. Toggle Reduce Motion and Reduce Transparency while a menu is
+   visible. Check opaque fallback and compare foreground and background CPU,
+   GPU and memory in Activity Monitor after 30 seconds. Repeat on battery.
+4. Follow the Apple Silicon checklist above on APFS with the extracted bundle,
+   including Finder, menus, Gatekeeper and a forced exit with two dirty tabs.
+   Repeat with an external write before recovery. Verify both originals before
+   explicitly saving. Record the bundle hash and failures with screenshots.

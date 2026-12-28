@@ -173,9 +173,9 @@ reopen_workspace = true # global startup choice, defaults to restore
 - Settings writes to the selected scope. Toolbar and mode shortcuts write to the workspace when one is open and otherwise to the global file. Reset removes keys in that scope. Writes serialize the typed layer, so comments and whitespace in config.toml may change. Theme files remain untouched.
 - Startup checks the global `reopen_workspace` before reading a workspace. Turning it off while leaving `restore` on reopens the standalone session. An explicit CLI path still wins.
 - **Failure safety**: Missing config files fall back cleanly to defaults. Malformed TOML, invalid values, unknown keys, or unsupported `version` numbers are rejected with a clear non-fatal diagnostic, fall back to the next valid layer, and are **never silently overwritten** by Runic.
-- **Durable writes**: Config and state files are written atomically via temporary sibling file, `sync_all`, atomic `rename`, and parent directory sync.
+- **Durable writes**: Both paths sync the new sibling and its parent directory. State uses atomic rename. Config uses exclusive creation (0600) or checked exchange preserving existing permissions. A changed identity or even a comment-only edit since load blocks replacement. Reopen the workspace or restart for global changes. If a writer wins during exchange, inspect the retained sibling named in the error. Successful preference writes serialize typed values and do not preserve prior comments.
 
 ## Known limitations and deferred functionality
 
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.3.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, and mobile support are out of scope for v0.3.3.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.4.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, and mobile support are out of scope for v0.3.4.

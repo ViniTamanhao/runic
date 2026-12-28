@@ -1,14 +1,14 @@
-# Platform Architecture, Support Matrix & Guarantees (v0.3.3)
+# Platform Architecture, Support Matrix & Guarantees (v0.3.4)
 
 Runic keeps `runic-markdown` pure and platform-independent, keeps `runic-edit` independently embeddable across desktop OSes, and isolates OS-specific filesystem, watcher, storage, and shortcut policies behind `crates/runic-app/src/platform.rs` and `crates/runic-app/src/watcher.rs`.
 
 ## Support Matrix
 
-CI entries describe the configured jobs. NixOS 26.11 x86_64 Wayland scripted windows verified UTF-8 save, recovery after SIGKILL, unavailable portal handling, restart, external reload and navigation. Separate headless runs checked editor and Find snapshots. Physical input, X11 and the [Apple Silicon checklist](manual-testing.md#native-macos-apple-silicon-checklist-v025) remain open.
+CI entries describe the configured jobs. NixOS 26.11 x86_64 Wayland scripted windows verified UTF-8 save, recovery after SIGKILL, unavailable portal handling, restart, external reload and navigation. Separate headless runs checked editor and Find snapshots. Physical input, a dedicated Xorg session and the [Apple Silicon checklist](manual-testing.md#native-macos-apple-silicon-checklist-v034) remain open.
 
 | Target | Scope | Automated Validation | Desktop Validation | Status |
 | --- | --- | --- | --- | --- |
-| Linux `x86_64` | Full desktop app (`runic-app`) + engine | CI (`ubuntu-24.04`), unit/Runtime/headless/package | Scripted Wayland on NixOS | **Supported (reference)** |
+| Linux `x86_64` | Full desktop app (`runic-app`) + engine | CI (`ubuntu-24.04`), unit/Runtime/headless/package | Scripted Wayland and X11 clients on NixOS | **Supported (reference)** |
 | macOS Apple Silicon (`aarch64-apple-darwin`, macOS 13.0+) | Full desktop app (`runic-app`) + engine + `Runic.app` | Local cross-target `clippy --all-targets -D warnings`; CI (`macos-15` full test/headless/package) | Pending human verification on Apple Silicon hardware (see [manual-testing.md](manual-testing.md)) | **Implemented; pending native macOS desktop sign-off** |
 | Windows `x86_64` | Engine only (`runic-markdown`, `runic-edit`, `examples/external`) | Local cross-target `clippy --all-targets -D warnings`; CI (`windows-2025` tests + external replay) | N/A (`runic-app` out of scope) | **Engine validated (not a Windows desktop app)** |
 | macOS Intel (`x86_64-apple-darwin`) | Full desktop app compilation target | Scheduled/dispatch CI (`macos-15-intel` `cargo check`) | Not validated | **Compilation-only until exercised** |
@@ -50,9 +50,9 @@ CI entries describe the configured jobs. NixOS 26.11 x86_64 Wayland scripted win
 
 ## Known Platform Limitations & Residual Debt
 - Native macOS physical desktop behavior (Metal rendering, Retina HiDPI, trackpad inertia, macOS IME, `NSOpenPanel`/`NSSavePanel`, Gatekeeper launch) requires human verification on Apple Silicon hardware; CI runs headless CPU-first validation (`RUNE_CPU_FIRST=only`).
-- `runic-app` does not target Windows in v0.3.3; only `runic-markdown`, `runic-edit`, and `examples/external` are validated on Windows.
+- `runic-app` does not target Windows in v0.3.4; only `runic-markdown`, `runic-edit`, and `examples/external` are validated on Windows.
 - Case-insensitive / Unicode-normalizing APFS volumes: Runic preserves exact filesystem bytes in session/recovery metadata and relies on kernel `RENAME_EXCL` / `RENAME_SWAP` collision checks rather than lossy string normalization.
-- Large-document initial layout (~1.6s for 1 MiB in Hybrid, ~838ms in bare Rune) remains dominated by upstream Rune text layout (see [performance.md](performance.md)).
+- Large-document initial layout (~557 ms for 1 MiB in Hybrid, ~309 ms in bare Rune) remains dominated by upstream Rune text layout (see [performance.md](performance.md)).
 
 ## Surface effects in 0.3.2
 
@@ -65,3 +65,20 @@ the window opaque and requests no compositor blur. The menu samples only
 Runic content. Physical macOS changes to Reduce Motion and Reduce
 Transparency, Metal output and native dialogs still need device testing.
 Windows coverage remains engine and independent host only.
+
+## 0.3.4 validation boundary
+
+The candidate ran on NixOS 26.11 x86_64. Native debug replays exercised
+Wayland with DISPLAY unset and the X11 client path with WAYLAND_DISPLAY
+and WAYLAND_SOCKET unset. The latter uses the available display in this
+session and does not establish a separate physical Xorg desktop test.
+Both exercised save, failure dialogs and real process termination, including
+two dirty tabs. Recovery inspection used a separate headless process.
+Only the Wayland replay exercised restart, external reload and workspace search.
+The 27 headless configurations per build and AccessKit assertions measure
+layout and semantics independently of physical input and assistive technology.
+
+The local topic branch has no hosted CI result. Linux, Apple Silicon and
+Windows engine jobs remain required. Extended targets retain their scheduled
+and manual jobs. Physical Apple Silicon, VoiceOver and Orca remain open.
+See [manual sign-off](manual-testing.md#034-sign-off).
