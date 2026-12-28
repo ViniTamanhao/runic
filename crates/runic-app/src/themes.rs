@@ -70,7 +70,14 @@ impl Effects {
     }
 
     pub fn search(self, panel: rune::El, t: Theme) -> rune::El {
-        self.overlay(self.material(panel, t))
+        self.overlay(self.material(
+            panel.border_sides([t.border; 4], Self::surface_border(t)),
+            t,
+        ))
+    }
+
+    pub fn surface_border(t: Theme) -> rune::Color {
+        t.ink.alpha(0.16)
     }
 
     fn material(self, panel: rune::El, t: Theme) -> rune::El {

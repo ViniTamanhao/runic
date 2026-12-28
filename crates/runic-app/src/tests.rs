@@ -3416,6 +3416,78 @@ fn inline_rename_cancels_on_outside_click_with_single_click_action_and_flat_rows
 }
 
 #[test]
+fn search_palettes_have_perimeter_borders_and_tab_close_geometry_across_themes_and_scales() {
+    let root = isolated_unique("palette-border-and-close");
+    std::fs::write(root.join("note.md"), "# Note\n\nSearchable body text.").unwrap();
+    for (dark, custom, effects_on, scale) in [
+        (false, false, true, 1.0_f32),
+        (true, false, true, 1.5_f32),
+        (false, true, false, 2.0_f32),
+    ] {
+        let mut app = App::default();
+        if !effects_on {
+            app.config.global = config::LayerStatus::Loaded(config::ConfigLayer {
+                effects: Some(false),
+                ..Default::default()
+            });
+        }
+        assert!(app.open_workspace_now(root.clone(), false, false));
+        if custom {
+            app.themes[0].paper = rune::Color::srgb(0xf4f7fb);
+            app.themes[0].ink = rune::Color::srgb(0x1f2836);
+        }
+        let expected_theme = app.themes[dark as usize];
+        let mut rt = Runtime::new(app, view, (900., 600.), Env::new(dark, scale));
+        rt.frame(0.);
+        click_key(&mut rt, "tree-row-0");
+        let id = rt.state.active.unwrap();
+        let elements = rt.elements();
+        let close = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("tab-close-{}", id.0)))
+            .unwrap();
+        assert_eq!(close.rect[2], 26.);
+        assert_eq!(close.rect[3], 26.);
+
+        for (key, shift) in [('p', false), ('f', true)] {
+            shortcut(&mut rt, key, shift);
+            settle_chrome(&mut rt);
+            let nav = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("navigator"))
+                .unwrap();
+            assert_eq!(
+                nav.border_color,
+                Some(themes::Effects::surface_border(expected_theme))
+            );
+            assert!(nav.radius > 0.);
+            rt.update(|_, tx| assert_eq!(tx.focused(), Some("workspace-query")));
+            press(&mut rt, Key::Escape, false);
+            settle_chrome(&mut rt);
+            assert!(rt.state.nav.panel.is_none());
+            assert!(ed(&rt).is_focused());
+        }
+
+        // Local Find bar also carries the subtle perimeter border.
+        shortcut(&mut rt, 'f', false);
+        settle_chrome(&mut rt);
+        let find_bar = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("find-bar"))
+            .unwrap();
+        assert_eq!(
+            find_bar.border_color,
+            Some(themes::Effects::surface_border(expected_theme))
+        );
+        press(&mut rt, Key::Escape, false);
+        assert!(ed(&rt).is_focused());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "release timings for unquoted lists with hanging offsets"]
 fn profile_list_wrap() {
     use std::time::Instant;

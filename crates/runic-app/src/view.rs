@@ -686,10 +686,9 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, tab_width: u16) -> El {
                     .focusable(true)
                     .label(format!("Close {title}"))
                     .preserve_focus_on_press(true)
-                    .center_y()
+                    .center()
                     .w(TAB_CLOSE)
                     .h(TAB_CLOSE)
-                    .px((TAB_CLOSE - ICON_SIZE) / 2.)
                     .shrink_by(0.)
                     .mr(4.)
                     .radius(t.radius)
@@ -1481,6 +1480,7 @@ fn navigation_view(
                     .color(t.secondary),
                 ),
         )
+        .child(row().w_full().h(1.).fill(t.divider()))
         .child(
             panes
                 .w_full()
