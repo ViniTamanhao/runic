@@ -82,6 +82,7 @@ impl ParseCache {
 }
 
 pub(crate) struct Presentation {
+    pub layouts: Vec<rune::LineLayout>,
     pub families: Vec<(Range<usize>, rune::Family)>,
     pub spans: Vec<Span>,
     pub fills: Vec<LineFill>,
@@ -132,6 +133,7 @@ fn build_inner(
     } else {
         doc.elements().len() + doc.syntax().len()
     });
+    let mut layouts = Vec::new();
     let mut families = Vec::new();
     let mut fills = Vec::new();
     let mut replacements = Vec::new();
@@ -141,6 +143,7 @@ fn build_inner(
     let elements = doc.elements();
     let syntax = doc.syntax();
     let mut active_owners = vec![false; elements.len()];
+    let mut quote_end = 0;
     for (idx, e) in elements.iter().enumerate() {
         if matches!(e.kind, Kind::Paragraph | Kind::List { .. }) {
             continue;
@@ -178,6 +181,9 @@ fn build_inner(
                 .size(Theme::HEADING[level as usize - 1] * (t.body.size / Theme::BODY.size))
                 .weight(700.),
             Kind::Strong => span.bold(),
+            // Elements are in document order. Italic inherits through
+            // nested strong/link spans, including revealed delimiters.
+            Kind::Emphasis if end <= quote_end => continue,
             Kind::Emphasis => span.italic(),
             Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
             Kind::Link => span.color(t.accent),
@@ -195,6 +201,7 @@ fn build_inner(
                 code(span).color(t.code)
             }
             Kind::BlockQuote => {
+                quote_end = quote_end.max(end);
                 if hybrid {
                     fills.push(
                         LineFill::new(start, end)
@@ -215,6 +222,7 @@ fn build_inner(
                 .map(|m| Span::new(m.range.start, m.range.end).color(t.accent)),
         );
         return Presentation {
+            layouts,
             families,
             spans,
             fills,
@@ -265,12 +273,46 @@ fn build_inner(
             }
         }
     }
+    let mut line = 0;
+    let mut line_start = 0;
+    let mut scanned = 0;
     for marker in syntax {
         let owner_idx = item_owner(elements, marker.owner);
         let active = active_owners[owner_idx];
+        let item = elements[marker.owner].kind == Kind::Item;
+        let quoted = item
+            && elements[owner_idx]
+                .parent
+                .and_then(|list| elements[list].parent)
+                .is_some_and(|parent| elements[parent].kind == Kind::BlockQuote);
+        // Quote prefixes change width on reveal. Avoid a second competing
+        // indent on lines that already have a container rail.
+        if item && !quoted {
+            let start = marker.range.start;
+            for (offset, _) in source[scanned..start].match_indices('\n') {
+                line += 1;
+                line_start = scanned + offset + 1;
+            }
+            scanned = start;
+            let prefix = &source[line_start..start];
+            if prefix.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+                let ordered = marker.range.len() > 1;
+                let mut em = prefix.len() as f32 * 0.3;
+                if ordered {
+                    em += marker.range.len() as f32 * 0.55;
+                }
+                if task_for(owner_idx).is_some() {
+                    em += if active { 1.8 } else { 1.1 };
+                } else if !ordered {
+                    em += 0.8;
+                }
+                layouts.resize(line + 1, rune::LineLayout::default());
+                layouts[line].wrap_x = (em * t.body.size).min(96.);
+            }
+        }
         if active {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
-        } else if elements[marker.owner].kind == Kind::Item && marker.range.len() == 1 {
+        } else if item && marker.range.len() == 1 {
             if let Some(task) = task_for(owner_idx) {
                 if source[marker.range.end..task.range.start]
                     .bytes()
@@ -282,10 +324,6 @@ fn build_inner(
                 replacements.push((marker.range.clone(), "•"));
                 // A quoted list already inherits secondary ink. An identical
                 // overlay splits the quote into extra runs in Rune's span sweep.
-                let quoted = elements[owner_idx]
-                    .parent
-                    .and_then(|list| elements[list].parent)
-                    .is_some_and(|parent| elements[parent].kind == Kind::BlockQuote);
                 if !quoted {
                     spans.push(Span::new(marker.range.start, marker.range.end).color(t.secondary));
                 }
@@ -311,6 +349,7 @@ fn build_inner(
     // when we supply model ranges in source order.
     concealed.sort_unstable_by_key(|r| r.start);
     Presentation {
+        layouts,
         families,
         spans,
         fills,
@@ -331,14 +370,11 @@ fn concealable_range(
     marker: &Range<usize>,
 ) -> Option<Range<usize>> {
     let owner = &elements[owner_idx];
-    if matches!(owner.kind, Kind::Strong | Kind::Emphasis | Kind::InlineCode) {
-        return Some(marker.clone());
-    }
     let owner_raw = source[owner.range.clone()].trim_end_matches(['\r', '\n']);
     let owner_end = owner.range.start + owner_raw.len();
 
     match owner.kind {
-        Kind::Strong | Kind::Emphasis | Kind::InlineCode => unreachable!(),
+        Kind::Strong | Kind::Emphasis | Kind::InlineCode => Some(marker.clone()),
         Kind::Heading(_) => {
             let text = &source[marker.clone()];
             if text.starts_with('#') {

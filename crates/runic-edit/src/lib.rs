@@ -827,6 +827,9 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 });
                 field = field.conceal(pres.concealed);
             }
+            if !pres.layouts.is_empty() {
+                field = field.line_layouts(pres.layouts);
+            }
             if !pres.fills.is_empty() {
                 field = field.line_fills(pres.fills);
             }
@@ -977,7 +980,7 @@ mod tests {
         let pres = ed.cache.with_cached(source, |c| {
             presentation::build_cached(&ed.edit, ed.mode, ed.theme(false), c, &[])
         });
-        assert_eq!(pres.spans.len(), 3);
+        assert_eq!(pres.spans.len(), 2);
         assert_eq!(pres.replacements.len(), 2);
         let map = ed.display_map();
         let byte = source.find('é').unwrap();
@@ -985,6 +988,26 @@ mod tests {
         assert_eq!(map.model_to_display(byte), displayed);
         assert_eq!(map.model_to_display(source.len()), "• אב\r\n• é\r\n".len());
         assert_eq!(ed.revision(), 0);
+    }
+
+    #[test]
+    fn list_wrap_offsets_are_local_and_do_not_change_source() {
+        let source = "plain\r\n\r\n- top\r\n  + [X] café\r\n\r\n12. next\r\n";
+        let ed = Editor::new(source);
+        let build = |mode| {
+            ed.cache.with_cached(source, |c| {
+                presentation::build_cached(&ed.edit, mode, ed.theme(false), c, &[])
+            })
+        };
+        let lines = build(Mode::Hybrid).layouts;
+        assert_eq!(lines.len(), 6);
+        assert!(lines[0].is_default() && lines[4].is_default());
+        assert!(lines[2].wrap_x > 0.);
+        assert!(lines[3].wrap_x > lines[2].wrap_x);
+        assert!(lines[5].wrap_x > lines[2].wrap_x);
+        assert!(build(Mode::Source).layouts.is_empty());
+        assert_eq!(ed.revision(), 0);
+        assert_eq!(ed.source(), source);
     }
 
     #[test]
