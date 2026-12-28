@@ -76,8 +76,38 @@ impl Effects {
         ))
     }
 
+    pub fn dialog(self, panel: rune::El, t: Theme) -> rune::El {
+        self.overlay(self.material(
+            panel.border_sides([t.border; 4], Self::surface_border(t)),
+            t,
+        ))
+    }
+
+    pub fn backdrop(self, el: rune::El) -> rune::El {
+        self.surface(el, rune::Transition::opacity())
+    }
+
+    pub fn scrim(self, dark: bool) -> rune::Color {
+        let alpha = match (dark, self.glass) {
+            (true, true) => 0.46,
+            (true, false) => 0.36,
+            (false, true) => 0.22,
+            (false, false) => 0.16,
+        };
+        rune::Color::BLACK.alpha(alpha)
+    }
+
     pub fn surface_border(t: Theme) -> rune::Color {
         t.ink.alpha(0.16)
+    }
+
+    pub fn destructive(t: Theme) -> rune::Color {
+        let luma = 0.2126 * t.paper.r + 0.7152 * t.paper.g + 0.0722 * t.paper.b;
+        if luma < 0.25 {
+            rune::Color::srgb(0xf08074)
+        } else {
+            rune::Color::srgb(0xa63228)
+        }
     }
 
     fn material(self, panel: rune::El, t: Theme) -> rune::El {

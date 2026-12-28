@@ -3488,6 +3488,111 @@ fn search_palettes_have_perimeter_borders_and_tab_close_geometry_across_themes_a
 }
 
 #[test]
+fn confirmation_dialog_is_modal_keeps_document_stationary_and_defaults_safely() {
+    let root = isolated_unique("modal-confirm");
+    std::fs::write(root.join("alpha.md"), "alpha").unwrap();
+    let mut app = App::default();
+    assert!(app.open_workspace_now(root.clone(), false, false));
+    let mut rt = Runtime::new(app, view, (900., 600.), Env::new(true, 1.));
+    rt.frame(0.);
+    click_key(&mut rt, "tree-row-0");
+    press(&mut rt, Key::Text("!".into()), false);
+    assert!(rt.state.active_dirty());
+
+    let page_before = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("page"))
+        .unwrap()
+        .rect;
+
+    // 1. Dirty CloseTab opens alertdialog over mounted stationary document and defaults to Save.
+    shortcut(&mut rt, 'w', false);
+    settle_chrome(&mut rt);
+    let elements = rt.elements();
+    let page_during = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("page"))
+        .unwrap()
+        .rect;
+    assert_eq!(page_before, page_during);
+    let dialog = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("confirm-dialog"))
+        .unwrap();
+    assert_eq!(dialog.role, "alertdialog");
+    assert!(dialog.border_color.is_some());
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("save-close")));
+
+    // Clicking outside the dialog card on the backdrop must NOT discard or dismiss.
+    rt.pointer_down(10., 10.);
+    rt.pointer_up(10., 10.);
+    rt.frame(1. / 60.);
+    assert!(rt.state.pending.is_some());
+    assert_eq!(ed(&rt).source(), "!alpha");
+
+    // Background shortcuts must not execute behind the modal.
+    shortcut(&mut rt, 't', false);
+    assert_eq!(rt.state.docs.len(), 1);
+    assert!(rt.state.pending.is_some());
+
+    // Tab traversal stays trapped inside the modal dialog buttons.
+    for _ in 0..5 {
+        press(&mut rt, Key::Tab, false);
+        rt.update(|_, tx| {
+            assert!(
+                matches!(tx.focused(), Some("save-close" | "discard" | "cancel")),
+                "focus escaped modal: {:?}",
+                tx.focused()
+            );
+        });
+    }
+
+    // Escape cancels and restores editor focus without losing edits.
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    assert!(rt.state.pending.is_none());
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).source(), "!alpha");
+
+    // 2. Quit dialog defaults to Cancel (never destructive); pressing Enter cancels safely.
+    shortcut(&mut rt, 'q', false);
+    settle_chrome(&mut rt);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("cancel")));
+    press(&mut rt, Key::Enter, false);
+    settle_chrome(&mut rt);
+    assert!(rt.state.pending.is_none());
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).source(), "!alpha");
+
+    // 3. Delete dialog opened from explorer-tree restores focus to explorer-tree on Escape.
+    press(&mut rt, Key::Function(6), false);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("explorer-tree")));
+    press(&mut rt, Key::Delete, false);
+    settle_chrome(&mut rt);
+    assert!(matches!(rt.state.pending, Some(Action::DeleteEntry(_))));
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("cancel")));
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    assert!(rt.state.pending.is_none());
+    assert!(root.join("alpha.md").exists());
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("explorer-tree")));
+
+    // 4. Reduced motion lands dialog immediately at opacity 1.
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, Key::Delete, false);
+    let dialog = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("confirm-dialog"))
+        .unwrap();
+    assert_eq!(dialog.opacity, 1.);
+    press(&mut rt, Key::Escape, false);
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "release timings for unquoted lists with hanging offsets"]
 fn profile_list_wrap() {
     use std::time::Instant;

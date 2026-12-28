@@ -299,129 +299,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         ),
     );
 
-    if let Some(action) = &state.pending {
-        match action {
-            Action::CloseTab(id) => {
-                let name = state
-                    .docs
-                    .iter()
-                    .find(|d| d.id == *id)
-                    .map(|d| d.base_name())
-                    .unwrap_or_else(|| "Untitled".into());
-                let message = format!("Save changes to {name} before closing?");
-                root = root.child(
-                    bar()
-                        .key("pending-bar")
-                        .fill(t.wash)
-                        .child(
-                            text(message)
-                                .wrap_anywhere()
-                                .font(t.label)
-                                .color(t.ink)
-                                .grow(1.)
-                                .min_w(0.),
-                        )
-                        .child(button(
-                            "save-close",
-                            "Save",
-                            true,
-                            App::save_and_close_pending,
-                        ))
-                        .child(button("discard", "Discard", false, App::confirm_pending))
-                        .child(button("cancel", "Cancel", false, App::escape)),
-                );
-            }
-            _ => {
-                let (message, confirm_label) = match action {
-                    Action::CloseTab(_) => unreachable!(),
-                    Action::OpenWorkspace(_) => {
-                        let n = state.dirty_count();
-                        let msg = if n == 1 {
-                            "Discard unsaved edits and switch workspace?".to_owned()
-                        } else {
-                            format!("Discard unsaved edits in {n} documents and switch workspace?")
-                        };
-                        (msg, "Discard")
-                    }
-                    Action::CloseWorkspace => {
-                        let n = state.dirty_workspace_count();
-                        let msg = if n == 1 {
-                            "Discard unsaved workspace edits and close the workspace?".to_owned()
-                        } else {
-                            format!(
-                                "Discard unsaved edits in {n} workspace documents and close the workspace?"
-                            )
-                        };
-                        (msg, "Discard")
-                    }
-                    Action::DeleteEntry(rel) => {
-                        let affected_dirty = state
-                            .workspace
-                            .as_ref()
-                            .map(|ws| {
-                                let target = ws.abs_path(rel);
-                                state
-                                    .docs
-                                    .iter()
-                                    .filter(|d| {
-                                        d.dirty()
-                                            && d.doc.path.as_deref().is_some_and(|p| {
-                                                crate::workspace::path_affected_by_delete(
-                                                    p, &target,
-                                                )
-                                            })
-                                    })
-                                    .count()
-                            })
-                            .unwrap_or(0);
-                        let msg = if affected_dirty == 1 {
-                            format!(
-                                "Delete {} from disk? 1 unsaved document will stay open as Untitled.",
-                                rel.display()
-                            )
-                        } else if affected_dirty > 1 {
-                            format!(
-                                "Delete {} from disk? {affected_dirty} unsaved documents will stay open as Untitled.",
-                                rel.display()
-                            )
-                        } else {
-                            format!("Delete {} from disk? This cannot be undone.", rel.display())
-                        };
-                        (msg, "Delete")
-                    }
-                    Action::Quit => {
-                        let n = state.dirty_count();
-                        let msg = if n <= 1 {
-                            "Discard unsaved edits and quit?".to_owned()
-                        } else {
-                            format!("Discard unsaved edits in {n} documents and quit?")
-                        };
-                        (msg, "Discard")
-                    }
-                };
-                root = root.child(
-                    bar()
-                        .key("pending-bar")
-                        .fill(t.wash)
-                        .child(
-                            text(message)
-                                .wrap_anywhere()
-                                .font(t.label)
-                                .color(t.ink)
-                                .grow(1.)
-                                .min_w(0.),
-                        )
-                        .child(button("cancel", "Cancel", true, App::escape))
-                        .child(button(
-                            "discard",
-                            confirm_label,
-                            false,
-                            App::confirm_pending,
-                        )),
-                );
-            }
-        }
-    } else if let Some(error) = &state.error {
+    if let Some(error) = &state.error {
         root = root.child(
             bar()
                 .key("error-bar")
@@ -591,7 +469,316 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     if let Some(menu) = &state.menu {
         root = root.child(menu.render(state, t, effects));
     }
+    if let Some(action) = &state.pending {
+        root = root.child(confirm_dialog_view(
+            state,
+            action,
+            t,
+            dark,
+            effects,
+            cx.window_size(),
+        ));
+    }
     root
+}
+
+fn confirm_dialog_view(
+    state: &App,
+    action: &Action,
+    t: Theme,
+    dark: bool,
+    effects: Effects,
+    (window_w, _): (f32, f32),
+) -> El {
+    let motion = effects.feedback();
+    let danger = Effects::destructive(t);
+    #[derive(Clone, Copy)]
+    enum Kind {
+        Primary,
+        Secondary,
+        Destructive,
+    }
+    let dialog_btn = |key: &'static str,
+                      label: &'static str,
+                      kind: Kind,
+                      is_default: bool,
+                      run: fn(&mut App, &mut Tx)| {
+        let (fg, bg, hover) = match kind {
+            Kind::Primary => (t.accent, t.selection, t.accent.alpha(0.16)),
+            Kind::Secondary => (t.ink, t.wash, t.hover()),
+            Kind::Destructive => (danger, danger.alpha(0.10), danger.alpha(0.18)),
+        };
+        let mut el = row()
+            .key(key)
+            .role("button")
+            .focusable(true)
+            .label(label)
+            .center()
+            .px(14.)
+            .h(32.)
+            .radius(t.radius)
+            .fill(bg)
+            .hover_fill(hover)
+            .hover_motion(motion, motion)
+            .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
+            .child(text(label).font(t.label).color(fg))
+            .on_press(run);
+        if is_default {
+            el = el.default_button();
+        }
+        el
+    };
+
+    let (title, detail, actions): (String, String, El) = match action {
+        Action::CloseTab(id) => {
+            let name = state
+                .docs
+                .iter()
+                .find(|d| d.id == *id)
+                .map(|d| d.base_name())
+                .unwrap_or_else(|| "Untitled".into());
+            let title = format!("Save changes to {name}?");
+            let detail =
+                format!("Your changes to {name} will be lost if you close without saving.");
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Secondary,
+                    false,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "save-close",
+                    "Save",
+                    Kind::Primary,
+                    true,
+                    App::save_and_close_pending,
+                ));
+            (title, detail, actions)
+        }
+        Action::OpenWorkspace(_) => {
+            let n = state.dirty_count();
+            let detail = if n == 1 {
+                let name = state
+                    .docs
+                    .iter()
+                    .find(|d| d.dirty())
+                    .map(|d| d.base_name())
+                    .unwrap_or_else(|| "1 document".into());
+                format!("Unsaved changes in {name} will be discarded if you switch workspaces.")
+            } else {
+                format!(
+                    "Unsaved changes in {n} documents will be discarded if you switch workspaces."
+                )
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            ("Switch workspace?".into(), detail, actions)
+        }
+        Action::CloseWorkspace => {
+            let n = state.dirty_workspace_count();
+            let detail = if n == 1 {
+                let name = state
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| {
+                        state.docs.iter().find(|d| {
+                            d.dirty() && d.doc.path.as_deref().is_some_and(|p| ws.contains_path(p))
+                        })
+                    })
+                    .map(|d| d.base_name())
+                    .unwrap_or_else(|| "1 workspace document".into());
+                format!("Unsaved changes in {name} will be discarded if you close this workspace.")
+            } else {
+                format!(
+                    "Unsaved changes in {n} workspace documents will be discarded if you close this workspace."
+                )
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            ("Close workspace?".into(), detail, actions)
+        }
+        Action::DeleteEntry(rel) => {
+            let affected_dirty = state
+                .workspace
+                .as_ref()
+                .map(|ws| {
+                    let target = ws.abs_path(rel);
+                    state
+                        .docs
+                        .iter()
+                        .filter(|d| {
+                            d.dirty()
+                                && d.doc.path.as_deref().is_some_and(|p| {
+                                    crate::workspace::path_affected_by_delete(p, &target)
+                                })
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            let name = rel
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| rel.display().to_string());
+            let detail = if affected_dirty == 1 {
+                format!(
+                    "{} will be permanently deleted from disk. 1 unsaved document will stay open as Untitled.",
+                    rel.display()
+                )
+            } else if affected_dirty > 1 {
+                format!(
+                    "{} will be permanently deleted from disk. {affected_dirty} unsaved documents will stay open as Untitled.",
+                    rel.display()
+                )
+            } else {
+                format!(
+                    "{} will be permanently deleted from disk. This cannot be undone.",
+                    rel.display()
+                )
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Delete",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            (format!("Delete {name}?"), detail, actions)
+        }
+        Action::Quit => {
+            let n = state.dirty_count();
+            let detail = if n <= 1 {
+                let name = state
+                    .docs
+                    .iter()
+                    .find(|d| d.dirty())
+                    .map(|d| d.base_name())
+                    .unwrap_or_else(|| "1 document".into());
+                format!("Unsaved changes in {name} will be discarded if you quit.")
+            } else {
+                format!("Unsaved changes in {n} documents will be discarded if you quit.")
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            ("Quit Runic?".into(), detail, actions)
+        }
+    };
+
+    let card_w = (window_w - 32.).clamp(280., 420.);
+    let card = col()
+        .key("confirm-dialog")
+        .role("alertdialog")
+        .label(title.clone())
+        .on_key_preview(App::pending_key)
+        .modal_tx(false, App::escape)
+        .w(card_w)
+        .padding(20.)
+        .gap(t.space(2.5))
+        .radius(t.radius + 5.)
+        .child(
+            text(title)
+                .font(t.interface(Theme::PANEL))
+                .color(t.ink)
+                .wrap_anywhere(),
+        )
+        .child(
+            text(detail)
+                .font(t.label)
+                .color(t.secondary)
+                .wrap_anywhere(),
+        )
+        .child(actions);
+
+    effects.backdrop(
+        col()
+            .key("confirm-backdrop")
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .center()
+            .fill(effects.scrim(dark))
+            .child(effects.dialog(card, t)),
+    )
 }
 
 fn tab_bar_view(state: &App, t: Theme, effects: Effects, tab_width: u16) -> El {

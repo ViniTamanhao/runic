@@ -118,6 +118,7 @@ struct App {
     dark: Option<bool>,
     menu: Option<view::Menu>,
     pending: Option<Action>,
+    pending_focus: Option<String>,
     close_after_save: Option<DocId>,
     error: Option<String>,
     picking: bool,
@@ -145,6 +146,7 @@ impl Default for App {
             dark: None,
             menu: None,
             pending: None,
+            pending_focus: None,
             close_after_save: None,
             error: None,
             picking: false,
@@ -769,6 +771,35 @@ impl App {
         }
     }
 
+    fn open_pending(&mut self, action: Action, tx: &mut Tx) {
+        if self.pending.is_none() {
+            self.pending_focus = tx
+                .focused()
+                .filter(|k| *k != "explorer-input")
+                .map(str::to_owned);
+        }
+        let default_key = match &action {
+            Action::CloseTab(_) => "save-close",
+            _ => "cancel",
+        };
+        self.pending = Some(action);
+        self.error = None;
+        tx.animated();
+        tx.focus_when_shown(default_key, false);
+    }
+
+    fn restore_pending_focus(&mut self, tx: &mut Tx) {
+        if let Some(key) = self.pending_focus.take()
+            && key == "explorer-tree"
+            && self.explorer.visible
+            && self.workspace.is_some()
+        {
+            tx.focus(key, false);
+            return;
+        }
+        self.focus_active(tx);
+    }
+
     fn request_close_tab(&mut self, id: DocId, tx: &mut Tx) {
         self.clear_inline();
         let Some(doc) = self.doc_by_id(id) else {
@@ -776,8 +807,7 @@ impl App {
         };
         if doc.dirty() {
             self.activate_doc(id, tx);
-            self.pending = Some(Action::CloseTab(id));
-            self.error = None;
+            self.open_pending(Action::CloseTab(id), tx);
         } else {
             self.force_close_tab(id, tx);
         }
@@ -813,6 +843,7 @@ impl App {
     }
 
     fn save_and_close_pending(&mut self, tx: &mut Tx) {
+        self.pending_focus = None;
         let Some(Action::CloseTab(id)) = self.pending.take() else {
             return;
         };
@@ -964,8 +995,7 @@ impl App {
         self.menu = None;
         self.nav.close();
         self.recovery.dismiss_offers();
-        self.explorer.inline = None;
-        self.explorer.input.focused = false;
+        self.clear_inline();
         self.error = None;
         let needs_confirm = match &action {
             Action::CloseTab(id) => self.doc_by_id(*id).is_some_and(OpenDocument::dirty),
@@ -974,13 +1004,16 @@ impl App {
             Action::DeleteEntry(_) => true,
             Action::Quit => self.any_dirty(),
         };
-        self.pending = Some(action);
-        if !needs_confirm {
+        if needs_confirm {
+            self.open_pending(action, tx);
+        } else {
+            self.pending = Some(action);
             self.confirm_pending(tx);
         }
     }
 
     fn confirm_pending(&mut self, tx: &mut Tx) {
+        self.pending_focus = None;
         let Some(action) = self.pending.take() else {
             return;
         };
@@ -1512,7 +1545,10 @@ impl App {
             return;
         }
         if self.pending.take().is_some() {
+            tx.animated();
             tx.cancel_quit();
+            self.restore_pending_focus(tx);
+            return;
         } else if self.error.take().is_none() {
             if self.recovery.has_offers() {
                 self.recovery.dismiss_offers();
@@ -1540,6 +1576,26 @@ impl App {
             && self.key(event, tx)
     }
 
+    fn pending_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.pending.is_none() {
+            return false;
+        }
+        match &event.key {
+            Key::Escape => {
+                self.escape(tx);
+                true
+            }
+            Key::Command('d') if event.mods.shift => {
+                self.confirm_pending(tx);
+                true
+            }
+            Key::Tab | Key::Enter | Key::Left | Key::Right => false,
+            Key::Text(s) if s == " " => false,
+            Key::Command(_) | Key::Function(_) => true,
+            _ => false,
+        }
+    }
+
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         if self.menu.is_some() {
             return false;
@@ -1562,6 +1618,9 @@ impl App {
                 }
                 _ => false,
             };
+        }
+        if self.pending.is_some() {
+            return self.pending_key(event, tx);
         }
         if event.key == Key::Command(',') && !event.mods.shift {
             self.open_settings(tx);
