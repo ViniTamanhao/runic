@@ -8,7 +8,7 @@ import tempfile
 build = subprocess.check_output([
     "cargo", "test", "--release", "--workspace", "--locked", "--no-run",
     "--message-format=json",
-], text=True)
+], encoding="utf-8")
 binaries = {}
 for line in build.splitlines():
     item = json.loads(line)

@@ -12,12 +12,12 @@ import time
 
 def sample(pid):
     proc = Path(f"/proc/{pid}")
-    stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+    stat = (proc / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
     cpu = (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
     clients = {}
     for fd in (proc / "fdinfo").iterdir():
         try:
-            fields = dict(line.split(":", 1) for line in fd.read_text().splitlines() if ":" in line)
+            fields = dict(line.split(":", 1) for line in fd.read_text(encoding="utf-8").splitlines() if ":" in line)
         except FileNotFoundError:
             continue
         if "drm-engine-gfx" in fields:
@@ -32,11 +32,11 @@ def replay(binary, enabled):
         config = Path(home, "runic")
         config.mkdir()
         if not enabled:
-            (config / "config.toml").write_text("version=1\n[appearance]\neffects=false\n")
-        events = json.loads(Path("scripts/motion.json").read_text())
+            (config / "config.toml").write_text("version=1\n[appearance]\neffects=false\n", encoding="utf-8")
+        events = json.loads(Path("scripts/motion.json").read_text(encoding="utf-8"))
         script = Path(home, "events.json")
         script.write_text(json.dumps([dict(e, t=2 + i * 2.6 + e["t"])
-                                      for i in range(3) for e in events]))
+                                      for i in range(3) for e in events]), encoding="utf-8")
         args = [binary, "scripts/carriage.md", "--window-script", script]
         with subprocess.Popen(args, env=env, stdout=log, stderr=log) as app:
             try:

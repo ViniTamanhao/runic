@@ -15,18 +15,18 @@ TARGETS = {
     "x86_64-apple-darwin": ("macos-x86_64", "x86_64"),
 }
 
-host = subprocess.check_output(["rustc", "-vV"], text=True).split("host: ")[1].splitlines()[0]
+host = subprocess.check_output(["rustc", "-vV"], encoding="utf-8").split("host: ")[1].splitlines()[0]
 if host not in TARGETS:
     raise SystemExit(f"Unsupported verification target {host}")
 platform_slug, mac_arch = TARGETS[host]
 
-version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
 name = f"runic-{version}-{platform_slug}"
 archive = Path("target/dist", f"{name}.tar.gz")
 
 with archive.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
-if Path(f"{archive}.sha256").read_text() != f"{digest}  {archive.name}\n":
+if Path(f"{archive}.sha256").read_text(encoding="utf-8") != f"{digest}  {archive.name}\n":
     raise SystemExit("Archive checksum mismatch")
 
 with tempfile.TemporaryDirectory() as folder:
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert os.access(binary, os.X_OK)
     assert (res_root / "Cargo.lock").read_bytes() == Path("Cargo.lock").read_bytes()
     assert (res_root / "LICENSE").read_bytes() == Path("LICENSE").read_bytes()
-    inventory = json.loads((res_root / "licenses/dependencies.json").read_text())
+    inventory = json.loads((res_root / "licenses/dependencies.json").read_text(encoding="utf-8"))
     assert inventory and all(
         p["notices"] and all((res_root / n).stat().st_size for n in p["notices"])
         for p in inventory

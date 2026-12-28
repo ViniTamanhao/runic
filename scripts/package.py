@@ -16,12 +16,12 @@ TARGETS = {
     "x86_64-apple-darwin": ("macos-x86_64", True),
 }
 
-host = subprocess.check_output(["rustc", "-vV"], text=True).split("host: ")[1].splitlines()[0]
+host = subprocess.check_output(["rustc", "-vV"], encoding="utf-8").split("host: ")[1].splitlines()[0]
 if host not in TARGETS:
     raise SystemExit(f"Unvalidated packaging target {host}")
 platform_slug, is_macos = TARGETS[host]
 
-version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
 name = f"runic-{version}-{platform_slug}"
 out = Path("target/dist")
 out.mkdir(parents=True, exist_ok=True)
@@ -83,7 +83,7 @@ for package in sorted(metadata["packages"], key=lambda p: p["id"]):
     })
 
 index = out / "dependencies.json"
-index.write_text(json.dumps(inventory, indent=2) + "\n")
+index.write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
 resources["licenses/dependencies.json"] = index
 
 binary = Path("target/release/runic")
@@ -164,5 +164,5 @@ else:
 with archive.open("rb") as source:
     digest = hashlib.file_digest(source, "sha256").hexdigest()
 checksum = f"{digest}  {archive.name}\n"
-(out / f"{archive.name}.sha256").write_text(checksum)
+(out / f"{archive.name}.sha256").write_text(checksum, encoding="utf-8")
 print(checksum, end="")

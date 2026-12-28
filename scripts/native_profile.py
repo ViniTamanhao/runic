@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as folder:
         args.append(note)
 
     def cpu_seconds(pid):
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
         return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
     for _ in range(3):
@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as folder:
                         100 * (cpu_seconds(child.pid) - before) / (time.monotonic() - idle_start), 2))
                     if phase == "initial":
                         time.sleep(1)
-                for line in Path(f"/proc/{child.pid}/smaps_rollup").read_text().splitlines():
+                for line in Path(f"/proc/{child.pid}/smaps_rollup").read_text(encoding="utf-8").splitlines():
                     if line.startswith(("Rss:", "Pss:")):
                         print(line)
             finally:

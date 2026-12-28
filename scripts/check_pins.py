@@ -13,7 +13,7 @@ if rune["git"] != "https://github.com/anomalyco/rune":
 if not (root / ".git").exists():
     sys.exit("Run git submodule update --init references/rune")
 for args in (["rev-parse", ":references/rune"], ["-C", root, "rev-parse", "HEAD"]):
-    if subprocess.check_output(["git", *args], text=True).strip() != rune["rev"]:
+    if subprocess.check_output(["git", *args], encoding="utf-8").strip() != rune["rev"]:
         sys.exit("Rune's gitlink, checkout and full Cargo revision must agree")
 subprocess.run([
     sys.executable, root / "scripts/check_rune_pins.py",
@@ -33,10 +33,10 @@ subprocess.run([
 
 # Rune no longer pulls rfd. Guard the feature itself on the independent host.
 for manifest in (Path("Cargo.toml"), external / "Cargo.toml"):
-    lock = tomllib.loads(manifest.with_suffix(".lock").read_text())
+    lock = tomllib.loads(manifest.with_suffix(".lock").read_text(encoding="utf-8"))
     if sum(p["name"] == "rune" for p in lock["package"]) != 1:
         sys.exit(f"Expected one Rune identity for {manifest}")
 for manifest in (external / "Cargo.toml", Path("crates/runic-edit/Cargo.toml")):
-    spec = tomllib.loads(manifest.read_text())["dependencies"]["rune"]
+    spec = tomllib.loads(manifest.read_text(encoding="utf-8"))["dependencies"]["rune"]
     if "native-file-dialog" in spec.get("features", []):
         sys.exit(f"Native dialogs belong to the application, found in {manifest}")
