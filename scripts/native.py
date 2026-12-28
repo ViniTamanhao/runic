@@ -97,3 +97,38 @@ with tempfile.TemporaryDirectory() as folder:
     if b"rune-script-done" not in log or list(Path(folder).rglob("*.draft")):
         raise SystemExit(f"Expected two portal errors and a confirmed discard: {log[-500:]!r}")
     print("Handled unavailable portal, cancelled dirty quit, then discarded")
+
+# Terminate with both a named and an inactive draft. Restore in a new
+# process, checking both dirty indicators before any explicit save.
+with tempfile.TemporaryDirectory() as folder:
+    base = Path(folder)
+    env = dict(os.environ, XDG_STATE_HOME=folder, XDG_CONFIG_HOME=str(base / "config"))
+    original = base / "original.md"
+    original.write_bytes(b"baseline\r\n")
+    events = base / "two.json"
+    events.write_text(json.dumps([
+        dict(t=1, type="type", text="first", every=.04),
+        dict(t=1.5, type="key", name="t", cmd=True),
+        dict(t=2, type="type", text="second", every=.04),
+    ]), encoding="utf-8")
+    drafts = base / "runic/recovery"
+    with subprocess.Popen(["target/debug/runic", original, "--window-script", events],
+                          env=env) as child:
+        try:
+            deadline = time.monotonic() + 12
+            while len(list(drafts.glob("*.draft"))) != 2:
+                assert child.poll() is None and time.monotonic() < deadline
+                time.sleep(.1)
+        finally:
+            child.kill()
+            child.wait(timeout=5)
+    assert child.returncode == -9
+    events.write_text(json.dumps([dict(t=.3, type="click", key="recover-all")]), encoding="utf-8")
+    tree = base / "tree.json"
+    subprocess.run(["target/debug/runic", "--script", events, "--at", "1.5", "--tree", tree],
+                   env=env, check=True, timeout=20)
+    elements = json.loads(tree.read_text(encoding="utf-8"))["elements"]
+    tabs = [e for e in elements if e["role"] == "tab"]
+    assert len(tabs) == 2 and all(t.get("description") == "Unsaved edits" for t in tabs), tabs
+    assert original.read_bytes() == b"baseline\r\n"
+    print("Recovered both dirty tabs after SIGKILL without saving the original")

@@ -3302,3 +3302,29 @@ fn profile_interactions() {
     assert_eq!(ed(&prefs).source(), source);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+#[ignore = "release timings for unquoted lists with hanging offsets"]
+fn profile_list_wrap() {
+    use std::time::Instant;
+    for size in [10240, 102400, 1048576] {
+        let source = workload::workload(size).replace("> - ", "  - ");
+        let mut rt = runtime(&source);
+        let mid = source.floor_char_boundary(source.len() / 2);
+        rt.update(|s, _| s.active_editor_mut().set_caret(mid));
+        rt.frame(0.);
+        let start = Instant::now();
+        press(&mut rt, Key::Text("!".into()), false);
+        let edit = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..3 {
+            press(&mut rt, Key::Left, false);
+        }
+        eprintln!(
+            "list {} edit {edit:?} nav {:?}",
+            source.len(),
+            start.elapsed() / 3
+        );
+        assert_eq!(ed(&rt).source().len(), source.len() + 1);
+    }
+}
