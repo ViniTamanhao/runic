@@ -3172,3 +3172,27 @@ fn explorer_selected_label_edits_folder_without_replacing_a_collision() {
     assert!(dir.join("Untitled Folder 2").is_dir());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn preferences_refuse_equivalent_external_rewrites_and_creation_races() {
+    let root = isolated_unique("preference-races");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("config.toml");
+    let (mut store, _) = config::ConfigStore::with_paths(path.clone(), root.join("state"));
+    for bytes in ["version = 1\n", "version = 1\n# user note\n"] {
+        std::fs::write(&path, bytes).unwrap();
+        assert!(
+            store
+                .update_preference(false, |l| l.motion = Some(false))
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+        assert!(store.effective().motion);
+        assert!(store.reload_global().is_none());
+    }
+    store
+        .update_preference(false, |l| l.motion = Some(false))
+        .unwrap();
+    assert!(!store.effective().motion);
+    std::fs::remove_dir_all(root).unwrap();
+}
