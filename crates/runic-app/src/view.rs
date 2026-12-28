@@ -1341,7 +1341,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                     .pr(8.)
                     .center_y()
                     .gap(t.space(1.5))
-                    .fill(fill)
+                    .fill(t.ink.alpha(0.06))
                     .child(icon(symbol, 16.).color(fg))
                     .child(
                         text_input(&state.explorer.input, t.label)
@@ -1351,8 +1351,8 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                             .grow(1.)
                             .min_w(0.)
                             .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
-                            .color(fg)
-                            .caret(t.caret, t.selection)
+                            .color(t.ink)
+                            .caret(t.caret, t.accent.alpha(0.24))
                             .on_focus_change(|s: &mut App, focused, _tx| {
                                 if !focused {
                                     s.dismiss_inline_rename();
