@@ -29,6 +29,15 @@ pub struct VisibleRow {
     pub unreadable: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovePlan {
+    pub src_rel: PathBuf,
+    pub dest_dir_rel: PathBuf,
+    pub dst_rel: PathBuf,
+    pub is_dir: bool,
+    pub non_empty_dir: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Workspace {
     root: PathBuf,
@@ -364,6 +373,75 @@ impl Workspace {
         self.remap_expanded(rel, &dst_rel);
         let _ = self.refresh();
         Ok((src_abs, dst_abs, dst_rel, warning))
+    }
+
+    /// Fast in-memory check for drag-over feedback without touching the filesystem.
+    pub fn can_accept_drop(&self, src_rel: &Path, src_is_dir: bool, dest_dir_rel: &Path) -> bool {
+        if src_rel.as_os_str().is_empty() || self.find_entry(src_rel).is_none() {
+            return false;
+        }
+        if !dest_dir_rel.as_os_str().is_empty()
+            && !self.find_entry(dest_dir_rel).is_some_and(|e| e.is_dir)
+        {
+            return false;
+        }
+        if src_is_dir && (dest_dir_rel == src_rel || dest_dir_rel.starts_with(src_rel)) {
+            return false;
+        }
+        let current_parent = src_rel.parent().unwrap_or(Path::new(""));
+        if current_parent == dest_dir_rel {
+            return false;
+        }
+        let Some(file_name) = src_rel.file_name() else {
+            return false;
+        };
+        let dst_rel = if dest_dir_rel.as_os_str().is_empty() {
+            PathBuf::from(file_name)
+        } else {
+            dest_dir_rel.join(file_name)
+        };
+        self.find_entry(&dst_rel).is_none()
+    }
+
+    /// Authoritatively validate a move against the filesystem without mutating disk,
+    /// including checking whether a directory contains any entry (hidden or non-Markdown).
+    pub fn inspect_move(&self, rel: &Path, raw_dest_dir: &str) -> Result<MovePlan, String> {
+        let (src_abs, is_dir) = self.resolve_existing(rel)?;
+        let dest_dir_rel = validate_rel_dir(raw_dest_dir)?;
+        if is_dir && (dest_dir_rel == rel || dest_dir_rel.starts_with(rel)) {
+            return Err("Cannot move a folder into itself".into());
+        }
+        let dest_dir_abs = self.resolve_parent_dir(&dest_dir_rel)?;
+        let file_name = rel
+            .file_name()
+            .ok_or_else(|| "Invalid source path".to_owned())?;
+        let dst_rel = if dest_dir_rel.as_os_str().is_empty() {
+            PathBuf::from(file_name)
+        } else {
+            dest_dir_rel.join(file_name)
+        };
+        if dst_rel == rel {
+            return Err("Item is already in that folder".into());
+        }
+        let dst_abs = dest_dir_abs.join(file_name);
+        if dst_abs.symlink_metadata().is_ok() {
+            return Err("Target already exists. Choose another name".into());
+        }
+        let non_empty_dir = if is_dir {
+            match fs::read_dir(&src_abs) {
+                Ok(mut entries) => entries.next().is_some(),
+                Err(_) => true,
+            }
+        } else {
+            false
+        };
+        Ok(MovePlan {
+            src_rel: rel.to_path_buf(),
+            dest_dir_rel,
+            dst_rel,
+            is_dir,
+            non_empty_dir,
+        })
     }
 
     pub fn move_entry(

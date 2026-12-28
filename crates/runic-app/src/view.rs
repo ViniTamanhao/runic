@@ -1,5 +1,5 @@
-use super::{Action, App, InlineOp, icons, themes::Effects};
-use rune::{Anim, Cx, El, ScrollPos, Tx, col, icon, memo, row, text, text_input};
+use super::{Action, App, DragEntry, InlineOp, icons, themes::Effects};
+use rune::{Anim, Cx, DragAutoScroll, El, ScrollPos, Tx, col, icon, memo, row, text, text_input};
 use runic_edit::{Mode, Theme};
 use std::{
     fmt::Write as _,
@@ -707,6 +707,42 @@ fn confirm_dialog_view(
                 ));
             (format!("Delete {name}?"), detail, actions)
         }
+        Action::MoveEntry { source, dest_dir } => {
+            let name = source
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| source.display().to_string());
+            let dest_label = if dest_dir.as_os_str().is_empty() {
+                "the workspace root".to_owned()
+            } else {
+                dest_dir.display().to_string()
+            };
+            let detail = format!(
+                "Move {} and all of its contents into {dest_label}?",
+                source.display()
+            );
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "confirm-move",
+                    "Move",
+                    Kind::Secondary,
+                    false,
+                    App::confirm_pending,
+                ));
+            (format!("Move {name}?"), detail, actions)
+        }
         Action::Quit => {
             let n = state.dirty_count();
             let detail = if n <= 1 {
@@ -1152,16 +1188,39 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
     }
     panel = panel.child(row().mx(14.).my(6.).h(1.).fill(t.divider()));
 
+    let root_drop_active = state
+        .explorer
+        .drop_target
+        .as_deref()
+        .is_some_and(|p| p.as_os_str().is_empty());
+
     panel = panel.child(
         row()
+            .key("ws-files-header")
             .w_full()
             .px(8.)
             .pl(14.)
             .center_y()
+            .fill(if root_drop_active {
+                t.selection
+            } else {
+                t.wash
+            })
+            .accepts_payload(|s: &App, p| s.can_drop_entry(p, std::path::Path::new("")))
+            .on_payload_hover(|s: &mut App, hover, tx| {
+                s.on_drag_hover(std::path::PathBuf::new(), hover, tx)
+            })
+            .on_payload_drop(|s: &mut App, payload, _, tx| {
+                s.on_drag_drop(payload, std::path::PathBuf::new(), tx)
+            })
             .child(
                 text("Files")
                     .font(t.interface(Theme::BADGE))
-                    .color(t.secondary)
+                    .color(if root_drop_active {
+                        t.accent
+                    } else {
+                        t.secondary
+                    })
                     .grow(1.),
             )
             .child(small_button(
@@ -1233,12 +1292,24 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         .grow(1.)
         .min_h(0.)
         .py(4.)
-        .scroll(Default::default());
+        .scroll(Default::default())
+        .scroll_drag_auto_scroll(DragAutoScroll::new(36., 420.))
+        .accepts_payload(|s: &App, p| s.can_drop_entry(p, std::path::Path::new("")))
+        .on_payload_hover(|s: &mut App, hover, tx| {
+            s.on_drag_hover(std::path::PathBuf::new(), hover, tx)
+        })
+        .on_payload_drop(|s: &mut App, payload, _, tx| {
+            s.on_drag_drop(payload, std::path::PathBuf::new(), tx)
+        });
 
+    let drag_source = state.explorer.dragging.as_deref();
+    let drop_target = state.explorer.drop_target.as_deref();
     let mut row_els = Vec::new();
     ws.visit_visible_rows(|entry, depth, expanded| {
         let is_active = !entry.is_dir && active_rel.as_deref() == Some(entry.rel.as_path());
         let is_selected = selected_rel == Some(entry.rel.as_path());
+        let is_drag_source = drag_source == Some(entry.rel.as_path());
+        let is_drop_target = entry.is_dir && drop_target == Some(entry.rel.as_path());
         // Keep a usable label and rename field even for very deep folders.
         let indent = 14. + depth.min(7) as f32 * 14.;
         let row_key = StackKey::new("tree-row-", row_els.len() as u64);
@@ -1249,7 +1320,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         } else {
             &icons::RIGHT
         };
-        let fill = if is_active {
+        let fill = if is_drop_target || is_active {
             t.selection
         } else if is_selected {
             t.ink.alpha(0.08)
@@ -1258,7 +1329,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         };
         let fg = if entry.unreadable {
             t.code
-        } else if is_active {
+        } else if is_drop_target || is_active {
             t.accent
         } else {
             t.ink
@@ -1307,6 +1378,8 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 entry.unreadable,
                 is_active,
                 is_selected,
+                is_drag_source,
+                is_drop_target,
                 theme_key,
             ),
             || {
@@ -1315,7 +1388,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 } else {
                     entry.name.clone()
                 };
-                let hover = if is_active {
+                let hover = if is_drop_target || is_active {
                     t.selection
                 } else if is_selected {
                     t.ink.alpha(0.11)
@@ -1325,6 +1398,44 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 let rel = entry.rel.clone();
                 let target = rel.clone();
                 let label_target = rel.clone();
+                let press_rel = rel.clone();
+                let drop_dest = if entry.is_dir {
+                    rel.clone()
+                } else {
+                    rel.parent()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_default()
+                };
+                let hover_dest = drop_dest.clone();
+                let preview_name = entry.name.clone();
+                let preview_icon = if entry.is_dir {
+                    &icons::FOLDER
+                } else {
+                    &icons::NOTE
+                };
+                let attach_drag = |el: El| {
+                    let src_rel = rel.clone();
+                    let p_name = preview_name.clone();
+                    el.drag_threshold(6.)
+                        .draggable(move |s: &App| s.drag_payload_for(&src_rel))
+                        .drag_preview(move |_: &App| {
+                            row()
+                                .px(10.)
+                                .py(5.)
+                                .center_y()
+                                .gap(t.space(1.5))
+                                .radius(t.radius)
+                                .fill(t.paper)
+                                .border_sides([t.border; 4], Effects::surface_border(t))
+                                .shadow(2., 10., t.menu_shadow())
+                                .child(icon(preview_icon, 14.).color(t.accent))
+                                .child(text(p_name.clone()).font(t.label).color(t.ink).single_line())
+                        })
+                        .drag_preview_opacity(0.92)
+                        .on_payload_drag_start(App::on_drag_start)
+                        .on_payload_drag_end(App::on_drag_end)
+                };
+
                 let mut item = row()
                     .role("treeitem")
                     .label(display.clone())
@@ -1334,44 +1445,62 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 } else if is_active {
                     item = item.description_static("Open in active tab");
                 }
-                item.preserve_focus_on_press(true)
-                    .w_full()
-                    .pl(indent)
-                    .center_y()
-                    .gap(t.space(1.5))
-                    .child(icon(symbol, 16.).color(fg))
-                    .pr(8.)
-                    .h(SIDEBAR_ROW)
-                    .fill(fill)
-                    .hover_fill(hover)
-                    .hover_motion(motion, motion)
-                    .child(
-                        row()
-                            .min_w(0.)
-                            .grow(1.)
-                            .preserve_focus_on_press(true)
-                            .on_press(move |s: &mut App, tx: &mut Tx| {
-                                if is_selected {
-                                    s.start_rename_selected(tx)
-                                } else {
-                                    s.activate_row(label_target.clone(), tx)
-                                }
-                            })
-                            .child(
-                                text(display)
-                                    .help_when_truncated(entry.rel.display().to_string())
-                                    .font(t.label)
-                                    .color(fg)
-                                    .single_line()
-                                    .truncate_fade()
-                                    .min_w(0.)
-                                    .grow(1.),
-                            ),
-                    )
-                    .on_secondary_press(move |s: &mut App, point, tx| {
-                        Menu::Entry(target.clone(), point.x, point.y).open(s, tx);
-                    })
-                    .on_press(move |s: &mut App, tx: &mut Tx| s.activate_row(rel.clone(), tx))
+                if is_drop_target {
+                    item = item.border_sides([0., 0., 0., 2.], t.accent);
+                }
+                if is_drag_source {
+                    item = item.opacity(0.45);
+                }
+                let label_row = attach_drag(
+                    row()
+                        .min_w(0.)
+                        .grow(1.)
+                        .preserve_focus_on_press(true)
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            if is_selected {
+                                s.start_rename_selected(tx)
+                            } else {
+                                s.activate_row(label_target.clone(), tx)
+                            }
+                        })
+                        .child(
+                            text(display)
+                                .help_when_truncated(entry.rel.display().to_string())
+                                .font(t.label)
+                                .color(fg)
+                                .single_line()
+                                .truncate_fade()
+                                .min_w(0.)
+                                .grow(1.),
+                        ),
+                );
+                attach_drag(
+                    item.preserve_focus_on_press(true)
+                        .w_full()
+                        .pl(indent)
+                        .center_y()
+                        .gap(t.space(1.5))
+                        .child(icon(symbol, 16.).color(fg))
+                        .pr(8.)
+                        .h(SIDEBAR_ROW)
+                        .fill(fill)
+                        .hover_fill(hover)
+                        .hover_motion(motion, motion)
+                        .child(label_row)
+                        .accepts_payload(|_: &App, p| p.is::<DragEntry>())
+                        .on_payload_hover(move |s: &mut App, hover, tx| {
+                            s.on_drag_hover(hover_dest.clone(), hover, tx)
+                        })
+                        .on_payload_drop(move |s: &mut App, payload, _, tx| {
+                            s.on_drag_drop(payload, drop_dest.clone(), tx)
+                        })
+                        .on_secondary_press(move |s: &mut App, point, tx| {
+                            Menu::Entry(target.clone(), point.x, point.y).open(s, tx);
+                        })
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            s.activate_row(press_rel.clone(), tx)
+                        }),
+                )
             },
         );
         row_els.push(item_el);
@@ -1395,7 +1524,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         list = list.children(row_els);
     }
 
-    let tree = col()
+    let mut tree = col()
         .key("explorer-tree")
         .role("tree")
         .label("Workspace files")
@@ -1405,6 +1534,9 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         .grow(1.)
         .min_h(0.)
         .child(list);
+    if root_drop_active {
+        tree = tree.border_sides([1.5; 4], t.accent.alpha(0.65));
+    }
 
     panel.child(tree)
 }

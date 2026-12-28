@@ -1634,13 +1634,22 @@ fn explorer_rename_move_delete_affect_multiple_open_documents() {
         "EDITED dirty"
     );
 
-    // Move "renamed" into "dest": BOTH descendant open tabs update to dest/renamed/...!
+    // Move non-empty "renamed" into "dest": prompts confirmation, then updates BOTH descendant tabs!
     rt.update(|s, tx| {
         s.explorer.selected = Some(PathBuf::from("renamed"));
         s.start_move_selected(tx);
         s.explorer.input.replace_text("dest");
         s.commit_inline(tx);
     });
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("renamed"),
+            dest_dir: PathBuf::from("dest"),
+        })
+    );
+    click_key(&mut rt, "confirm-move");
     rt.frame(1.0 / 60.0);
     assert_eq!(
         rt.state.doc_by_id(id_clean).unwrap().doc.path,
@@ -3588,6 +3597,216 @@ fn confirmation_dialog_is_modal_keeps_document_stationary_and_defaults_safely() 
         .unwrap();
     assert_eq!(dialog.opacity, 1.);
     press(&mut rt, Key::Escape, false);
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn explorer_drag_and_drop_moves_files_confirms_non_empty_folders_and_guards_races() {
+    let root = isolated_unique("explorer-dnd");
+    std::fs::create_dir_all(root.join("alpha/nested")).unwrap();
+    std::fs::create_dir_all(root.join("empty_dir")).unwrap();
+    std::fs::create_dir_all(root.join("hidden_only")).unwrap();
+    std::fs::write(root.join("hidden_only/.secret"), "hidden").unwrap();
+    std::fs::create_dir_all(root.join("non_md_only")).unwrap();
+    std::fs::write(root.join("non_md_only/data.txt"), "plain").unwrap();
+    std::fs::create_dir_all(root.join("target")).unwrap();
+    std::fs::write(root.join("alpha/note.md"), "alpha note").unwrap();
+    std::fs::write(root.join("loose.md"), "loose body").unwrap();
+
+    let canonical = std::fs::canonicalize(&root).unwrap();
+    let mut app = App::default();
+    assert!(app.open_workspace_now(root.clone(), false, false));
+    let mut rt = Runtime::new(app, view, (900., 600.), Env::new(false, 1.));
+    rt.frame(0.);
+
+    // Open loose.md and make it dirty to verify buffer, undo history, and path remapping survive drag.
+    let loose_row = |rt: &Runtime<App>, name: &str| {
+        let rows = rt.state.workspace.as_ref().unwrap().visible_rows();
+        let idx = rows.iter().position(|r| r.rel == Path::new(name)).unwrap();
+        format!("tree-row-{idx}")
+    };
+    let drag_row_to_key = |rt: &mut Runtime<App>, from_key: &str, to_key: &str| {
+        let (fx, fy) = rt.find(from_key).unwrap();
+        let (tx, ty) = rt.find(to_key).unwrap();
+        rt.pointer_down(fx, fy);
+        rt.frame(1. / 60.);
+        // Cross the 6pt drag threshold before moving to destination.
+        rt.pointer_move(fx + 10., fy);
+        rt.frame(1. / 60.);
+        rt.pointer_move(tx, ty);
+        rt.frame(1. / 60.);
+        rt.pointer_up(tx, ty);
+        rt.frame(1. / 60.);
+    };
+
+    let loose_key = loose_row(&rt, "loose.md");
+    click_key(&mut rt, &loose_key);
+    press(&mut rt, Key::Text("DIRTY ".into()), false);
+    assert_eq!(ed(&rt).source(), "DIRTY loose body");
+    assert!(rt.state.active_dirty());
+
+    // 1. Drag dirty file loose.md onto folder "target" -> immediate move preserving dirty buffer & undo.
+    let from = loose_row(&rt, "loose.md");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    assert!(rt.state.pending.is_none());
+    assert!(canonical.join("target/loose.md").is_file());
+    assert!(!canonical.join("loose.md").exists());
+    assert_eq!(
+        active_doc(&rt).path.as_deref(),
+        Some(canonical.join("target/loose.md").as_path())
+    );
+    assert_eq!(ed(&rt).source(), "DIRTY loose body");
+    assert!(rt.state.active_dirty());
+    assert!(ed(&rt).can_undo());
+
+    // 2. Drag target/loose.md back to workspace root via ws-files-header -> moves to root immediately.
+    let from = loose_row(&rt, "target/loose.md");
+    drag_row_to_key(&mut rt, &from, "ws-files-header");
+    assert!(canonical.join("loose.md").is_file());
+    assert!(!canonical.join("target/loose.md").exists());
+    assert_eq!(
+        active_doc(&rt).path.as_deref(),
+        Some(canonical.join("loose.md").as_path())
+    );
+
+    // 3. Drag empty folder "empty_dir" into "target" -> immediate move (no confirmation).
+    let from = loose_row(&rt, "empty_dir");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    assert!(rt.state.pending.is_none());
+    assert!(canonical.join("target/empty_dir").is_dir());
+
+    // 4. Dragging a folder containing ONLY hidden files ("hidden_only") MUST prompt confirmation!
+    let from = loose_row(&rt, "hidden_only");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("hidden_only"),
+            dest_dir: PathBuf::from("target"),
+        })
+    );
+    // Cancel leaves filesystem untouched.
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    assert!(canonical.join("hidden_only/.secret").is_file());
+    assert!(!canonical.join("target/hidden_only").exists());
+
+    // 5. Dragging a folder containing ONLY non-Markdown files ("non_md_only") MUST prompt confirmation,
+    //    and confirming moves it!
+    let from = loose_row(&rt, "non_md_only");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("non_md_only"),
+            dest_dir: PathBuf::from("target"),
+        })
+    );
+    click_key(&mut rt, "confirm-move");
+    assert!(canonical.join("target/non_md_only/data.txt").is_file());
+    assert!(!canonical.join("non_md_only").exists());
+
+    // 6. Invalid drop: dragging folder "alpha" into its descendant "alpha/nested" is rejected (no-op).
+    rt.update(|s, _| s.workspace.as_mut().unwrap().expand(Path::new("alpha")));
+    rt.frame(1. / 60.);
+    let from = loose_row(&rt, "alpha");
+    let to = loose_row(&rt, "alpha/nested");
+    drag_row_to_key(&mut rt, &from, &to);
+    assert!(rt.state.pending.is_none());
+    assert!(canonical.join("alpha/nested").is_dir());
+    assert!(canonical.join("alpha/note.md").is_file());
+
+    // 7. Escape mid-drag cancels without mutating filesystem.
+    let (fx, fy) = rt.find(&loose_row(&rt, "loose.md")).unwrap();
+    let (tx, ty) = rt.find(&loose_row(&rt, "target")).unwrap();
+    rt.pointer_down(fx, fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(fx + 10., fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(tx, ty);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.dragging.is_some());
+    press(&mut rt, Key::Escape, false);
+    rt.pointer_up(tx, ty);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.dragging.is_none());
+    assert!(canonical.join("loose.md").is_file());
+
+    // 8. Hovering over collapsed folder "alpha" during drag auto-expands it after delay.
+    rt.update(|s, _| s.workspace.as_mut().unwrap().collapse(Path::new("alpha")));
+    rt.frame(1. / 60.);
+    assert!(
+        !rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("alpha"))
+    );
+    let (fx, fy) = rt.find(&loose_row(&rt, "loose.md")).unwrap();
+    let (tx, ty) = rt.find(&loose_row(&rt, "alpha")).unwrap();
+    rt.pointer_down(fx, fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(fx + 10., fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(tx, ty);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.drag_expand.is_some());
+    // Advance poll clock past the 0.55s hover-expand deadline.
+    rt.update(|s, tx| {
+        let now = tx.clock() + 1.0;
+        assert!(s.poll_drag_expand(now, tx));
+    });
+    rt.frame(1. / 60.);
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("alpha"))
+    );
+    press(&mut rt, Key::Escape, false);
+    rt.pointer_up(tx, ty);
+    rt.frame(1. / 60.);
+
+    // 9. Filesystem race: empty folder populated before commit triggers confirmation instead of silent move;
+    //    and destination collision created while confirmation is open fails cleanly without overwrite.
+    std::fs::create_dir_all(canonical.join("racy_empty")).unwrap();
+    rt.update(|s, tx| s.refresh_files(tx));
+    rt.frame(0.);
+    std::fs::write(canonical.join("racy_empty/late.txt"), "appeared").unwrap();
+    rt.update(|s, tx| {
+        s.execute_move_entry(
+            PathBuf::from("racy_empty"),
+            PathBuf::from("target"),
+            false,
+            tx,
+        )
+    });
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("racy_empty"),
+            dest_dir: PathBuf::from("target"),
+        })
+    );
+    // Create a destination collision while the modal is open, then confirm -> must fail without overwriting!
+    std::fs::create_dir_all(canonical.join("target/racy_empty")).unwrap();
+    std::fs::write(canonical.join("target/racy_empty/existing.md"), "keep me").unwrap();
+    click_key(&mut rt, "confirm-move");
+    assert!(rt.state.error.is_some());
+    assert!(canonical.join("racy_empty/late.txt").is_file());
+    assert_eq!(
+        std::fs::read_to_string(canonical.join("target/racy_empty/existing.md")).unwrap(),
+        "keep me"
+    );
 
     std::fs::remove_dir_all(root).unwrap();
 }

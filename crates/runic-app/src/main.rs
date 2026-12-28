@@ -32,7 +32,15 @@ enum Action {
     OpenWorkspace(PathBuf),
     CloseWorkspace,
     DeleteEntry(PathBuf),
+    MoveEntry { source: PathBuf, dest_dir: PathBuf },
     Quit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DragEntry {
+    rel: PathBuf,
+    name: String,
+    is_dir: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +55,9 @@ struct Explorer {
     selected: Option<PathBuf>,
     inline: Option<InlineOp>,
     input: TextEdit,
+    dragging: Option<PathBuf>,
+    drop_target: Option<PathBuf>,
+    drag_expand: Option<(PathBuf, f64)>,
 }
 
 pub(crate) struct OpenDocument {
@@ -385,6 +396,7 @@ impl App {
         let mut updated_view = self.poll_navigation(now, tx);
         updated_view |= self.poll_session(now, tx);
         updated_view |= self.poll_files(now, tx);
+        updated_view |= self.poll_drag_expand(now, tx);
         for id in self.recovery.due_ids(now) {
             let res = if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
                 self.recovery.write(id, &doc.doc, doc.editor.source())
@@ -529,6 +541,204 @@ impl App {
         self.explorer.input.focused = false;
     }
 
+    fn clear_drag(&mut self) {
+        self.explorer.dragging = None;
+        self.explorer.drop_target = None;
+        self.explorer.drag_expand = None;
+    }
+
+    fn poll_drag_expand(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some((rel, due)) = self.explorer.drag_expand.clone() else {
+            return false;
+        };
+        if self.explorer.dragging.is_none() || self.workspace.is_none() {
+            self.explorer.drag_expand = None;
+            return false;
+        }
+        if now < due {
+            tx.wake_at_key(rune::WakeKey::new(5), due);
+            return false;
+        }
+        self.explorer.drag_expand = None;
+        if let Some(ws) = &mut self.workspace
+            && ws
+                .find_entry(&rel)
+                .is_some_and(|e| e.is_dir && !ws.is_expanded(&rel))
+        {
+            ws.expand(&rel);
+            return true;
+        }
+        false
+    }
+
+    fn drag_payload_for(&self, rel: &Path) -> Option<rune::DragPayload> {
+        if self.explorer.inline.is_some()
+            || self.pending.is_some()
+            || self.menu.is_some()
+            || self.picking
+        {
+            return None;
+        }
+        let entry = self.workspace.as_ref()?.find_entry(rel)?;
+        Some(rune::DragPayload::new(DragEntry {
+            rel: entry.rel.clone(),
+            name: entry.name.clone(),
+            is_dir: entry.is_dir,
+        }))
+    }
+
+    fn can_drop_entry(&self, payload: &rune::DragPayload, dest_dir: &Path) -> bool {
+        let Some(entry) = payload.downcast_ref::<DragEntry>() else {
+            return false;
+        };
+        self.workspace
+            .as_ref()
+            .is_some_and(|ws| ws.can_accept_drop(&entry.rel, entry.is_dir, dest_dir))
+    }
+
+    fn on_drag_start(&mut self, payload: &rune::DragPayload, _tx: &mut Tx) {
+        self.clear_inline();
+        self.menu = None;
+        self.explorer.dragging = payload.downcast_ref::<DragEntry>().map(|e| e.rel.clone());
+        self.explorer.drop_target = None;
+        self.explorer.drag_expand = None;
+    }
+
+    fn on_drag_end(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {
+        self.clear_drag();
+    }
+
+    fn on_drag_hover(&mut self, dest_dir: PathBuf, hover: &rune::PayloadHover, tx: &mut Tx) {
+        if hover.left() {
+            if self.explorer.drop_target.as_ref() == Some(&dest_dir) {
+                self.explorer.drop_target = None;
+            }
+            if self
+                .explorer
+                .drag_expand
+                .as_ref()
+                .is_some_and(|(p, _)| p == &dest_dir)
+            {
+                self.explorer.drag_expand = None;
+            }
+            return;
+        }
+        if !self.can_drop_entry(hover.payload(), &dest_dir) {
+            self.explorer.drop_target = None;
+            self.explorer.drag_expand = None;
+            return;
+        }
+        self.explorer.drop_target = Some(dest_dir.clone());
+        let collapsed_dir = !dest_dir.as_os_str().is_empty()
+            && self.workspace.as_ref().is_some_and(|ws| {
+                ws.find_entry(&dest_dir)
+                    .is_some_and(|e| e.is_dir && !ws.is_expanded(&dest_dir))
+            });
+        if collapsed_dir {
+            if self
+                .explorer
+                .drag_expand
+                .as_ref()
+                .is_none_or(|(p, _)| p != &dest_dir)
+            {
+                let due = tx.clock() + 0.55;
+                self.explorer.drag_expand = Some((dest_dir, due));
+                tx.wake_at_key(rune::WakeKey::new(5), due);
+            }
+        } else {
+            self.explorer.drag_expand = None;
+        }
+    }
+
+    fn on_drag_drop(&mut self, payload: &rune::DragPayload, dest_dir: PathBuf, tx: &mut Tx) {
+        self.clear_drag();
+        let Some(entry) = payload.downcast_ref::<DragEntry>() else {
+            return;
+        };
+        if !self.can_drop_entry(payload, &dest_dir) {
+            return;
+        }
+        let dest_str = dest_dir.to_string_lossy().into_owned();
+        self.request_move_entry(entry.rel.clone(), &dest_str, tx);
+    }
+
+    fn request_move_entry(&mut self, source: PathBuf, raw_dest_dir: &str, tx: &mut Tx) {
+        let plan = {
+            let Some(ws) = &self.workspace else {
+                return;
+            };
+            match ws.inspect_move(&source, raw_dest_dir) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            }
+        };
+        if plan.non_empty_dir {
+            self.open_pending(
+                Action::MoveEntry {
+                    source: plan.src_rel,
+                    dest_dir: plan.dest_dir_rel,
+                },
+                tx,
+            );
+        } else {
+            self.execute_move_entry(plan.src_rel, plan.dest_dir_rel, false, tx);
+        }
+    }
+
+    fn execute_move_entry(
+        &mut self,
+        source: PathBuf,
+        dest_dir: PathBuf,
+        confirmed: bool,
+        tx: &mut Tx,
+    ) {
+        let dest_str = dest_dir.to_string_lossy().into_owned();
+        // Revalidate source, destination, and confirmation conditions immediately before moving.
+        let plan = {
+            let Some(ws) = &self.workspace else {
+                return;
+            };
+            match ws.inspect_move(&source, &dest_str) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    self.error = Some(e);
+                    self.focus_active(tx);
+                    return;
+                }
+            }
+        };
+        if !confirmed && plan.non_empty_dir {
+            self.open_pending(
+                Action::MoveEntry {
+                    source: plan.src_rel,
+                    dest_dir: plan.dest_dir_rel,
+                },
+                tx,
+            );
+            return;
+        }
+        let res = {
+            let Some(ws) = &mut self.workspace else {
+                return;
+            };
+            ws.move_entry(&plan.src_rel, &dest_str)
+        };
+        match res {
+            Ok((old_abs, new_abs, new_rel, warning)) => {
+                self.remap_open_documents(&old_abs, &new_abs, tx);
+                self.explorer.selected = Some(new_rel);
+                self.error = warning;
+                self.reset_watches();
+                self.invalidate_search(tx);
+            }
+            Err(e) => self.error = Some(e),
+        }
+        self.focus_active(tx);
+    }
+
     fn dismiss_inline_rename(&mut self) -> bool {
         if matches!(self.explorer.inline, Some(InlineOp::Rename { .. })) {
             self.clear_inline();
@@ -550,6 +760,7 @@ impl App {
             self.explorer.visible = self.workspace.is_some() && eff.sidebar_visible;
             if !self.explorer.visible {
                 self.clear_inline();
+                self.clear_drag();
             }
         }
     }
@@ -611,8 +822,8 @@ impl App {
         tx.animated();
         self.explorer.visible = !self.explorer.visible;
         if !self.explorer.visible {
-            self.explorer.inline = None;
-            self.explorer.input.focused = false;
+            self.clear_inline();
+            self.clear_drag();
             self.focus_active(tx);
         }
         if self.workspace.is_some() {
@@ -895,8 +1106,8 @@ impl App {
         };
         self.nav.close();
         self.workspace = Some(ws);
-        self.explorer.inline = None;
-        self.explorer.input.focused = false;
+        self.clear_inline();
+        self.clear_drag();
         self.explorer.selected = None;
         self.error = None;
         self.apply_effective_config(true);
@@ -952,8 +1163,8 @@ impl App {
         }
         self.nav.close();
         self.workspace = None;
-        self.explorer.inline = None;
-        self.explorer.input.focused = false;
+        self.clear_inline();
+        self.clear_drag();
         self.explorer.selected = None;
         self.explorer.visible = false;
         self.config.clear_workspace();
@@ -982,8 +1193,23 @@ impl App {
                         InlineOp::Rename { target, .. } | InlineOp::Move { target, .. } => target,
                     };
                     if ws.find_entry(target).is_none() {
-                        self.clear_inline();
+                        self.explorer.inline = None;
+                        self.explorer.input.focused = false;
                     }
+                }
+                if let Some(drag) = &self.explorer.dragging
+                    && ws.find_entry(drag).is_none()
+                {
+                    self.explorer.dragging = None;
+                    self.explorer.drop_target = None;
+                    self.explorer.drag_expand = None;
+                }
+                if let Some(target) = &self.explorer.drop_target
+                    && !target.as_os_str().is_empty()
+                    && ws.find_entry(target).is_none()
+                {
+                    self.explorer.drop_target = None;
+                    self.explorer.drag_expand = None;
                 }
                 self.error = warn;
             }
@@ -1001,7 +1227,7 @@ impl App {
             Action::CloseTab(id) => self.doc_by_id(*id).is_some_and(OpenDocument::dirty),
             Action::OpenWorkspace(_) => self.any_dirty(),
             Action::CloseWorkspace => self.dirty_workspace_count() > 0,
-            Action::DeleteEntry(_) => true,
+            Action::DeleteEntry(_) | Action::MoveEntry { .. } => true,
             Action::Quit => self.any_dirty(),
         };
         if needs_confirm {
@@ -1039,6 +1265,9 @@ impl App {
             }
             Action::DeleteEntry(rel) => {
                 self.delete_entry_confirmed(rel, tx);
+            }
+            Action::MoveEntry { source, dest_dir } => {
+                self.execute_move_entry(source, dest_dir, true, tx);
             }
         }
     }
@@ -1398,29 +1627,34 @@ impl App {
         };
         let raw = self.explorer.input.text.clone();
         self.explorer.input.focused = false;
-        let Some(ws) = &mut self.workspace else {
+        if self.workspace.is_none() {
             return;
-        };
-        match op {
-            InlineOp::Rename { ref target, .. } if target.file_name() == Some(raw.as_ref()) => (),
-            InlineOp::Rename { target, .. } => match ws.rename_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel, warning)) => {
-                    self.remap_open_documents(&old_abs, &new_abs, tx);
-                    self.explorer.selected = Some(new_rel);
-                    self.error = warning;
-                }
-                Err(e) => self.error = Some(e),
-            },
-            InlineOp::Move { target, .. } => match ws.move_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel, warning)) => {
-                    self.remap_open_documents(&old_abs, &new_abs, tx);
-                    self.explorer.selected = Some(new_rel);
-                    self.error = warning;
-                }
-                Err(e) => self.error = Some(e),
-            },
         }
-        self.focus_active(tx);
+        match op {
+            InlineOp::Rename { ref target, .. } if target.file_name() == Some(raw.as_ref()) => {
+                self.focus_active(tx);
+            }
+            InlineOp::Rename { target, .. } => {
+                let res = {
+                    let Some(ws) = &mut self.workspace else {
+                        return;
+                    };
+                    ws.rename_entry(&target, &raw)
+                };
+                match res {
+                    Ok((old_abs, new_abs, new_rel, warning)) => {
+                        self.remap_open_documents(&old_abs, &new_abs, tx);
+                        self.explorer.selected = Some(new_rel);
+                        self.error = warning;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                self.focus_active(tx);
+            }
+            InlineOp::Move { target, .. } => {
+                self.request_move_entry(target, &raw, tx);
+            }
+        }
     }
 
     fn remap_open_documents(&mut self, old_abs: &Path, new_abs: &Path, tx: &mut Tx) {
@@ -1585,7 +1819,9 @@ impl App {
                 self.escape(tx);
                 true
             }
-            Key::Command('d') if event.mods.shift => {
+            Key::Command('d')
+                if event.mods.shift && !matches!(self.pending, Some(Action::MoveEntry { .. })) =>
+            {
                 self.confirm_pending(tx);
                 true
             }
