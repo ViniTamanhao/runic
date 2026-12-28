@@ -35,6 +35,7 @@ resources = {
     "README.md": Path("README.md"),
     "LICENSE": Path("LICENSE"),
     "CHANGELOG.md": Path("CHANGELOG.md"),
+    "docs/performance-034.csv": Path("docs/performance-034.csv"),
     "licenses/Rune-NOTICES.md": Path("references/rune/THIRD_PARTY_NOTICES.md"),
 }
 for path in [*Path("docs").glob("*.md"), *Path("docs/images").glob("*.png")]:
