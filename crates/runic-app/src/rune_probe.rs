@@ -5,7 +5,7 @@ use std::time::Instant;
 #[test]
 #[ignore = "release only, run with --test-threads=1"]
 fn profile_rune_events() {
-    for variant in 0..4 {
+    for variant in 0..5 {
         // Stable offsets on either side of an undecorated insertion line.
         let line = "**sample** text ".repeat(4) + "\n";
         let half = line.repeat(8000);
@@ -29,6 +29,7 @@ fn profile_rune_events() {
                         .step_by(4)
                         .map(|i| LineFill::new(i, i + 64).left_bar(2., rune::Color::BLACK));
                     let spans = starts
+                        .clone()
                         .flat_map(|i| {
                             [
                                 Span::new(i, i + 10).bold(),
@@ -36,6 +37,10 @@ fn profile_rune_events() {
                             ]
                         })
                         .collect::<Vec<_>>();
+                    if *variant == 4 {
+                        field =
+                            field.replace_ranges(starts.step_by(3).map(|i| (i + 11..i + 12, "•")));
+                    }
                     field = field.conceal(hidden);
                     field = match variant {
                         1 => field,

@@ -142,6 +142,9 @@ fn build_inner(
     let syntax = doc.syntax();
     let mut active_owners = vec![false; elements.len()];
     for (idx, e) in elements.iter().enumerate() {
+        if matches!(e.kind, Kind::Paragraph | Kind::List { .. }) {
+            continue;
+        }
         let start = e.range.start;
         let end = start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
         active_owners[idx] = hybrid
@@ -277,7 +280,15 @@ fn build_inner(
                 }
             } else {
                 replacements.push((marker.range.clone(), "•"));
-                spans.push(Span::new(marker.range.start, marker.range.end).color(t.secondary));
+                // A quoted list already inherits secondary ink. An identical
+                // overlay splits the quote into extra runs in Rune's span sweep.
+                let quoted = elements[owner_idx]
+                    .parent
+                    .and_then(|list| elements[list].parent)
+                    .is_some_and(|parent| elements[parent].kind == Kind::BlockQuote);
+                if !quoted {
+                    spans.push(Span::new(marker.range.start, marker.range.end).color(t.secondary));
+                }
             }
         } else if let Kind::TaskMarker { checked } = elements[marker.owner].kind {
             replacements.push((marker.range.clone(), if checked { "☑" } else { "☐" }));
@@ -320,11 +331,14 @@ fn concealable_range(
     marker: &Range<usize>,
 ) -> Option<Range<usize>> {
     let owner = &elements[owner_idx];
+    if matches!(owner.kind, Kind::Strong | Kind::Emphasis | Kind::InlineCode) {
+        return Some(marker.clone());
+    }
     let owner_raw = source[owner.range.clone()].trim_end_matches(['\r', '\n']);
     let owner_end = owner.range.start + owner_raw.len();
 
     match owner.kind {
-        Kind::Strong | Kind::Emphasis | Kind::InlineCode => Some(marker.clone()),
+        Kind::Strong | Kind::Emphasis | Kind::InlineCode => unreachable!(),
         Kind::Heading(_) => {
             let text = &source[marker.clone()];
             if text.starts_with('#') {
@@ -446,13 +460,16 @@ impl Presentation {
         if self.replacements.is_empty() {
             return DisplayMap::from_concealed(source, &self.concealed);
         }
-        let mut ranges: Vec<_> = self
-            .concealed
-            .into_iter()
-            .map(|r| (r, 0))
-            .chain(self.replacements.into_iter().map(|(r, s)| (r, s.len())))
-            .collect();
-        ranges.sort_unstable_by_key(|(r, _)| r.start);
+        // Both inputs are already in source order.
+        let mut ranges = Vec::with_capacity(self.concealed.len() + self.replacements.len());
+        let mut hidden = self.concealed.into_iter().peekable();
+        for (range, glyph) in self.replacements {
+            while hidden.peek().is_some_and(|r| r.start < range.start) {
+                ranges.push((hidden.next().unwrap(), 0));
+            }
+            ranges.push((range, glyph.len()));
+        }
+        ranges.extend(hidden.map(|r| (r, 0)));
         DisplayMap::from_replacements(source.len(), &ranges)
     }
 }

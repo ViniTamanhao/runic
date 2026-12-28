@@ -710,7 +710,7 @@ impl<'a, S: 'static> EditorView<'a, S> {
         // the decorated field via Rc without copying text, spans, or ranges.
         rune::memo(self.editor.memo_key.as_str(), version, || {
             let search_hits = self.editor.search.matches();
-            let pres = self
+            let mut pres = self
                 .editor
                 .cache
                 .with_cached(&self.editor.edit.text, |cached| {
@@ -816,6 +816,15 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 }
             }
             if !pres.concealed.is_empty() {
+                // Rune merges touching ranges. Coalesce before passing them
+                // through its iterator and allocating the field overrides.
+                pres.concealed.dedup_by(|next, prev| {
+                    if next.start > prev.end {
+                        return false;
+                    }
+                    prev.end = prev.end.max(next.end);
+                    true
+                });
                 field = field.conceal(pres.concealed);
             }
             if !pres.fills.is_empty() {
@@ -959,6 +968,23 @@ mod tests {
             ["**", "*", "*", "**", "[", "](url)"]
         );
         assert_eq!(ed.source(), source);
+    }
+
+    #[test]
+    fn quoted_list_inherits_ink_and_maps_interleaved_markers() {
+        let source = "> - **אב**\r\n> - *é*\r\n";
+        let ed = Editor::new(source);
+        let pres = ed.cache.with_cached(source, |c| {
+            presentation::build_cached(&ed.edit, ed.mode, ed.theme(false), c, &[])
+        });
+        assert_eq!(pres.spans.len(), 3);
+        assert_eq!(pres.replacements.len(), 2);
+        let map = ed.display_map();
+        let byte = source.find('é').unwrap();
+        let displayed = "• אב\r\n• ".len();
+        assert_eq!(map.model_to_display(byte), displayed);
+        assert_eq!(map.model_to_display(source.len()), "• אב\r\n• é\r\n".len());
+        assert_eq!(ed.revision(), 0);
     }
 
     #[test]
