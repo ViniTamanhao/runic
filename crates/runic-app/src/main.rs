@@ -522,6 +522,20 @@ impl App {
         }
     }
 
+    fn clear_inline(&mut self) {
+        self.explorer.inline = None;
+        self.explorer.input.focused = false;
+    }
+
+    fn dismiss_inline_rename(&mut self) -> bool {
+        if matches!(self.explorer.inline, Some(InlineOp::Rename { .. })) {
+            self.clear_inline();
+            true
+        } else {
+            false
+        }
+    }
+
     fn apply_effective_config(&mut self, update_sidebar: bool) {
         self.load_themes();
         let eff = self.config.effective();
@@ -532,15 +546,22 @@ impl App {
         }
         if update_sidebar {
             self.explorer.visible = self.workspace.is_some() && eff.sidebar_visible;
+            if !self.explorer.visible {
+                self.clear_inline();
+            }
         }
     }
 
     fn set_dark(&mut self, dark: Option<bool>, tx: &mut Tx) {
         tx.instant();
+        let dismissed = self.dismiss_inline_rename();
         self.dark = dark;
         if let (Some(doc), Some(dark)) = (self.active_doc(), dark) {
             doc.editor
                 .follow_caret_with_theme(tx, self.themes[dark as usize]);
+        }
+        if dismissed {
+            self.focus_active(tx);
         }
         let pref = ThemePreference::from_dark_override(dark);
         if let Err(e) = self
@@ -553,6 +574,7 @@ impl App {
 
     fn set_mode(&mut self, mode: Mode, tx: &mut Tx) {
         tx.instant();
+        let dismissed = self.dismiss_inline_rename();
         self.mode = mode;
         let active_id = self.active;
         for doc in &mut self.docs {
@@ -561,6 +583,9 @@ impl App {
             } else {
                 doc.editor.set_mode(mode);
             }
+        }
+        if dismissed {
+            self.focus_active(tx);
         }
         let pref = ModePreference::from_mode(mode);
         if let Err(e) = self
@@ -745,6 +770,7 @@ impl App {
     }
 
     fn request_close_tab(&mut self, id: DocId, tx: &mut Tx) {
+        self.clear_inline();
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
@@ -919,6 +945,14 @@ impl App {
                     && ws.find_entry(sel).is_none()
                 {
                     self.explorer.selected = None;
+                }
+                if let Some(inline) = &self.explorer.inline {
+                    let target = match inline {
+                        InlineOp::Rename { target, .. } | InlineOp::Move { target, .. } => target,
+                    };
+                    if ws.find_entry(target).is_none() {
+                        self.clear_inline();
+                    }
                 }
                 self.error = warn;
             }
@@ -1216,6 +1250,7 @@ impl App {
         if self.pending.is_some() || self.picking {
             return;
         }
+        self.clear_inline();
         let Some(ws) = &self.workspace else { return };
         let parent = self.selected_parent_dir(ws);
         let ws = self.workspace.as_mut().unwrap();
@@ -1373,6 +1408,7 @@ impl App {
     }
 
     fn activate_row(&mut self, rel: PathBuf, tx: &mut Tx) {
+        self.clear_inline();
         let Some(ws) = &mut self.workspace else {
             return;
         };

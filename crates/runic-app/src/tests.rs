@@ -3304,6 +3304,118 @@ fn profile_interactions() {
 }
 
 #[test]
+fn inline_rename_cancels_on_outside_click_with_single_click_action_and_flat_rows() {
+    let root = isolated_unique("inline-rename-dismiss");
+    std::fs::write(root.join("alpha.md"), "alpha body").unwrap();
+    std::fs::write(root.join("beta.md"), "beta body").unwrap();
+    let mut app = App::default();
+    assert!(app.open_workspace_now(root.clone(), false, false));
+    let mut rt = Runtime::new(app, view, (900., 520.), Env::new(false, 1.));
+    rt.frame(0.);
+
+    // Open alpha.md so it is active, and verify flat full-width row geometry.
+    click_key(&mut rt, "tree-row-0");
+    assert_eq!(ed(&rt).source(), "alpha body");
+    let row0 = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("tree-row-0"))
+        .unwrap();
+    assert_eq!(row0.rect[0], 0.);
+    assert_eq!(row0.rect[2], 240.);
+    assert_eq!(row0.rect[3], 28.);
+
+    // Start inline rename on alpha.md and type uncommitted text.
+    press(&mut rt, Key::Function(2), false);
+    assert!(rt.state.explorer.inline.is_some());
+    assert!(rt.state.explorer.input.focused);
+    press(&mut rt, Key::Text("renamed-temp".into()), false);
+    let rename_row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("tree-row-0"))
+        .unwrap();
+    assert_eq!(rename_row.rect[0], 0.);
+    assert_eq!(rename_row.rect[2], 240.);
+    assert_eq!(rename_row.rect[3], 28.);
+
+    // 1. Clicking the document ends rename, discards uncommitted text, and focuses editor in one click.
+    click_key(&mut rt, "editor");
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(!rt.state.explorer.input.focused);
+    assert!(ed(&rt).is_focused());
+    assert!(root.join("alpha.md").exists());
+    assert!(!root.join("renamed-temp.md").exists());
+
+    // 2. Clicking another file in the explorer cancels rename and opens it on the first click.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("unsaved-name".into()), false);
+    assert!(rt.state.explorer.inline.is_some());
+    click_key(&mut rt, "tree-row-1");
+    assert!(rt.state.explorer.inline.is_none());
+    assert_eq!(ed(&rt).source(), "beta body");
+    assert!(root.join("alpha.md").exists());
+
+    // 3. Clicking a toolbar button (Find) cancels rename and opens Find in one click.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("other".into()), false);
+    click_key(&mut rt, "find");
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(ed(&rt).search().is_open());
+    assert!(ed(&rt).search().is_query_focused());
+    press(&mut rt, Key::Escape, false);
+
+    // 4. Clicking another tab cancels rename and switches tabs on the first click.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("tab-cancel".into()), false);
+    let tab0 = rt.state.docs[0].id;
+    click_key(&mut rt, &format!("tab-{}", tab0.0));
+    assert!(rt.state.explorer.inline.is_none());
+    assert_eq!(rt.state.active, Some(tab0));
+    assert_eq!(ed(&rt).source(), "alpha body");
+
+    // 5. Clicking empty space in the explorer blurs and cancels rename without leaving stale state.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("blur-cancel".into()), false);
+    assert!(rt.state.explorer.inline.is_some());
+    rt.pointer_down(120., 400.);
+    rt.pointer_up(120., 400.);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(!rt.state.explorer.input.focused);
+    assert!(root.join("alpha.md").exists());
+
+    // 6. Clicking a sidebar action (Find file) cancels rename and opens quick-open in one click.
+    press(&mut rt, Key::Function(2), false);
+    click_key(&mut rt, "ws-files");
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(rt.state.nav.panel.is_some());
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.nav.panel.is_none());
+
+    // 7. External deletion clears stale rename state on refresh.
+    press(&mut rt, Key::Function(2), false);
+    assert!(rt.state.explorer.inline.is_some());
+    std::fs::remove_file(root.join("alpha.md")).unwrap();
+    rt.update(|s, tx| s.refresh_files(tx));
+    rt.frame(0.);
+    assert!(rt.state.explorer.inline.is_none());
+
+    // 8. Sidebar dismissal clears stale rename state.
+    rt.update(|s, tx| {
+        s.explorer.selected = Some(PathBuf::from("beta.md"));
+        s.start_rename_selected(tx);
+    });
+    rt.frame(0.);
+    assert!(rt.state.explorer.inline.is_some());
+    click_key(&mut rt, "sidebar");
+    assert!(!rt.state.explorer.visible);
+    assert!(rt.state.explorer.inline.is_none());
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "release timings for unquoted lists with hanging offsets"]
 fn profile_list_wrap() {
     use std::time::Instant;

@@ -138,7 +138,10 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
                 .hover_fill(t.hover())
                 .hover_motion(motion, motion)
-                .on_press(action);
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.dismiss_inline_rename();
+                    action(s, tx);
+                });
             if matches!(key, "source" | "hybrid" | "case" | "find" | "sidebar") {
                 control = control.checked(active);
             }
@@ -944,13 +947,12 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 .focusable(true)
                 .label(label)
                 .preserve_focus_on_press(true)
-                .mx(6.)
-                .px(8.)
+                .w_full()
+                .px(14.)
                 .h(SIDEBAR_ROW)
                 .center_y()
                 .gap(t.space(1.5))
-                .radius(t.radius)
-                .hover_fill(t.hover())
+                .hover_fill(t.ink.alpha(0.05))
                 .hover_motion(motion, motion)
                 .child(icon(glyph, 16.).color(t.secondary))
                 .child(text(label).font(t.label).color(t.ink).grow(1.))
@@ -1044,8 +1046,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .px(6.)
-        .py(6.)
+        .py(4.)
         .scroll(Default::default());
 
     let mut row_els = Vec::new();
@@ -1053,43 +1054,57 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         let is_active = !entry.is_dir && active_rel.as_deref() == Some(entry.rel.as_path());
         let is_selected = selected_rel == Some(entry.rel.as_path());
         // Keep a usable label and rename field even for very deep folders.
-        let indent = 8. + depth.min(7) as f32 * 14.;
+        let indent = 14. + depth.min(7) as f32 * 14.;
         let row_key = StackKey::new("tree-row-", row_els.len() as u64);
-        if matches!(&state.explorer.inline,Some(InlineOp::Rename{target,..}) if *target==entry.rel)
+        let symbol = if !entry.is_dir {
+            &icons::NOTE
+        } else if expanded {
+            &icons::DOWN
+        } else {
+            &icons::RIGHT
+        };
+        let fill = if is_active {
+            t.selection
+        } else if is_selected {
+            t.ink.alpha(0.08)
+        } else {
+            t.wash
+        };
+        let fg = if entry.unreadable {
+            t.code
+        } else if is_active {
+            t.accent
+        } else {
+            t.ink
+        };
+        if matches!(&state.explorer.inline, Some(InlineOp::Rename { target, .. }) if *target == entry.rel)
         {
             row_els.push(
                 row()
+                    .key(row_key.as_str())
                     .w_full()
                     .h(SIDEBAR_ROW)
                     .pl(indent)
+                    .pr(8.)
                     .center_y()
                     .gap(t.space(1.5))
-                    .child(
-                        icon(
-                            if entry.is_dir {
-                                &icons::FOLDER
-                            } else {
-                                &icons::NOTE
-                            },
-                            16.,
-                        )
-                        .color(t.secondary),
-                    )
+                    .fill(fill)
+                    .child(icon(symbol, 16.).color(fg))
                     .child(
                         text_input(&state.explorer.input, t.label)
                             .key("explorer-input")
-                            .label("Rename entry")
+                            .label(format!("Rename {}", entry.name))
                             .single_line()
                             .grow(1.)
                             .min_w(0.)
-                            .px(4.)
-                            .py(2.)
                             .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
-                            .focus_ring_always()
-                            .fill(t.paper)
-                            .radius(t.radius)
-                            .color(t.ink)
+                            .color(fg)
                             .caret(t.caret, t.selection)
+                            .on_focus_change(|s: &mut App, focused, _tx| {
+                                if !focused {
+                                    s.dismiss_inline_rename();
+                                }
+                            })
                             .on_edit(|s: &mut App| &mut s.explorer.input),
                     ),
             );
@@ -1109,31 +1124,17 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 theme_key,
             ),
             || {
-                let symbol = if !entry.is_dir {
-                    &icons::NOTE
-                } else if expanded {
-                    &icons::DOWN
-                } else {
-                    &icons::RIGHT
-                };
                 let display = if entry.unreadable {
                     format!("{} (unreadable)", entry.name)
                 } else {
                     entry.name.clone()
                 };
-                let fill = if is_active {
+                let hover = if is_active {
                     t.selection
                 } else if is_selected {
-                    t.active_fill()
+                    t.ink.alpha(0.11)
                 } else {
-                    t.wash
-                };
-                let fg = if entry.unreadable {
-                    t.code
-                } else if is_active {
-                    t.accent
-                } else {
-                    t.ink
+                    t.ink.alpha(0.05)
                 };
                 let rel = entry.rel.clone();
                 let target = rel.clone();
@@ -1155,9 +1156,8 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                     .child(icon(symbol, 16.).color(fg))
                     .pr(8.)
                     .h(SIDEBAR_ROW)
-                    .radius(t.radius)
                     .fill(fill)
-                    .hover_fill(t.hover())
+                    .hover_fill(hover)
                     .hover_motion(motion, motion)
                     .child(
                         row()
@@ -1500,6 +1500,7 @@ pub(super) enum Menu {
 
 impl Menu {
     fn open(self, state: &mut App, tx: &mut Tx) {
+        state.clear_inline();
         tx.animated();
         tx.focus_when_shown(
             match self {
