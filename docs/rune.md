@@ -287,8 +287,22 @@ PNG pairs cover three themes, three widths and three scale factors on
 both builds. They do not establish complete native traversal, physical
 screen reader output, compositor presentation or macOS behavior.
 
-On the final Linux build a Wayland client trace with Ctrl+, at one second,
-a Settings toolbar press at 2.5 seconds and Quit at four seconds recorded
-one main and one Settings toplevel. Repeated requests reused the window.
-Closing, reopening and switching workspace during native Settings use
-still need physical validation.
+On the final Linux build, native Wayland validation (`DISPLAY` unset) passed
+UTF-8 save and appearance persistence, real SIGKILL recovery (single and two
+dirty tabs without mutating originals), unavailable-portal cancellation and
+discard through the new modal confirmation dialog, workspace navigation,
+clean restart with inotify external edit and explicit reload, and a Wayland
+client trace confirming `xdg_toplevel` titles `"Runic"` and `"Runic Settings"`.
+Native X11 (`WAYLAND_DISPLAY` unset, `DISPLAY=:0`) passed scripted UTF-8 save.
+A separately extracted `runic-0.3.4-linux-x86_64.tar.gz` archive launched
+cleanly on Wayland with title `"Runic"`.
+
+The final v0.3.4 refinements use verified pinned Rune `e6de46ca13` primitives
+without touching Rune source: `El::on_focus_change` for inline-rename blur
+cancellation, `El::draggable` / `El::drag_threshold` / `El::drag_preview` /
+`El::accepts_payload` / `El::on_payload_hover` / `El::on_payload_drop` plus
+`El::scroll_drag_auto_scroll(DragAutoScroll)` for explorer drag-and-drop, and
+`El::modal_tx(false, ...)` + `El::default_button()` for modal confirmation
+dialogs. Physical macOS testing, physical assistive technology testing
+(VoiceOver / Orca), and controlled foreground 60 Hz presentation remain
+unverified in this environment.

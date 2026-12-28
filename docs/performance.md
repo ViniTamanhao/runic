@@ -118,9 +118,30 @@ The above percentiles use gaps below 100 ms only. Including scripted
 pauses the longest gaps were 601 and 600 ms. An earlier run during other
 activity produced only 78 short candidate intervals (13.87 / 18.78 ms)
 and gaps up to 1,002 ms. The earlier comparison window had no short
-intervals. Visibility was uncontrolled. The trace cannot separate intended
-pauses from occlusion or genuine stalls. Smooth background behavior and
-a general 60 Hz guarantee remain unverified.
+intervals. Visibility was uncontrolled. On the final v0.3.4 refinement,
+an occluded Wayland `scripts/native_motion.py` run again recorded 0 short
+intervals and ~1,000 ms (966–1,035 ms) buffer-attach intervals with
+7.3–7.6% CPU and 0.0% gfx time, confirming those ~1 s gaps come from
+compositor 1 Hz `wl_surface.frame` throttling on occluded/unfocused
+surfaces (distinct from the ~600 ms scripted pauses in `motion.json` and
+from real active frame misses). Smooth foreground 60 Hz presentation on
+physical hardware still requires controlled visible-window verification.
+
+### Final v0.3.4 refinement verification (`just profile`, 3 samples)
+
+Re-running `just profile` after the final v0.3.4 interaction, drag-and-drop,
+modal confirmation, transient Setext, and branding refinements confirmed zero
+regressions against the candidate baselines:
+
+- `100 KB`: edit `3.26–3.35 ms`, nav `2.40–2.51 ms`, search `0.61–0.62 ms`.
+- `1 MB`: edit `29.98–30.95 ms`, nav `21.62–21.66 ms`, search `6.23–6.26 ms`.
+- `100-tab session`: switch mean `1.46–1.50 ms`, idle watcher `1.11–1.13 µs`.
+- `interactions`: scroll `0.28–0.30 ms`, theme `3.26–3.53 ms`, settings `1.78–1.95 ms`.
+- `1 MB sidebar motion`: 102 ticks median `1.60–1.70 ms`, p95 `2.70–3.04 ms`.
+
+1 MB mount (`535–560 ms`), edit (`~30–31 ms`), and navigation (`~21.6 ms`)
+still exceed the 16.67 ms (60 Hz) frame budget due to full-document reparsing
+and full-field Rune layout.
 
 # v0.3.3 interaction measurements
 

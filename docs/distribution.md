@@ -14,7 +14,7 @@ Produces `target/dist/runic-0.3.4-linux-x86_64.tar.gz` and `.sha256`. Unpack to 
 
 Produces `target/dist/runic-0.3.4-macos-aarch64.tar.gz` and `.sha256` containing a native `Runic.app` bundle:
 - `Runic.app/Contents/MacOS/runic` (arm64 executable)
-- `Runic.app/Contents/Info.plist` (`CFBundleIdentifier: md.runic.Runic`, `LSMinimumSystemVersion: 13.0`, `NSHighResolutionCapable: true`, Markdown `.md`/`.markdown`/`.mdown` document types)
+- `Runic.app/Contents/Info.plist` (`CFBundleDisplayName: Runic`, `CFBundleIdentifier: md.runic.Runic`, `LSMinimumSystemVersion: 13.0`, `NSHighResolutionCapable: true`, Markdown `.md`/`.markdown`/`.mdown` document types)
 - `Runic.app/Contents/Resources/` (`LICENSE`, `README.md`, `CHANGELOG.md`, `Cargo.lock`, `docs/`, `licenses/` including `dependencies.json`, Rune notices, and font licenses)
 
 ### Signing, Gatekeeper, Installation & Uninstallation (macOS)

@@ -108,6 +108,11 @@ Automated Wayland replay and Runtime evidence leave all physical-input items ope
 - [ ] Inspect long filenames and click both edges of the close target at 1×, fractional and 2× scale. Reverse Find and quick-open during entry. Check focus and selection on dismissal.
 - [ ] Click checked and unchecked tasks beside non-ASCII text. Undo, redo, copy and paste in both modes. Check glyph fallback with a custom font.
 
+- [ ] Start inline rename (`F2` or click selected filename), type uncommitted text, and click another file, the editor, a tab, a toolbar button, and empty space. Confirm uncommitted changes cancel on focus loss and the clicked target activates on the first click.
+- [ ] Drag a dirty file into a folder and back to the workspace root (**Files** header or empty tree space). Confirm edits, undo history, and path remapping survive. Drag an empty folder (moves immediately), a folder containing only a hidden dotfile or non-Markdown file (requires modal confirmation), and an invalid target (folder into itself/descendant — rejected). Test Escape mid-drag and hovering a collapsed folder to auto-expand.
+- [ ] Trigger dirty tab close, dirty workspace close/switch, dirty Quit, Delete, and non-empty folder Move. Verify the modal dialog keeps the writing surface stationary, defaults to a safe action (`Save` or `Cancel`), traps `Tab`, cancels on `Escape`, and restores prior focus.
+- [ ] Type `Testing phrase`, Enter, `-`, Space, `item` in Live Preview and verify the preceding line does not flash as H2; verify `--`, Enter after `-`, moving away, Markdown mode, and opening existing single-dash/multiline Setext documents still render as H2.
+
 ## 0.3.4 sign-off
 
 1. Run `python scripts/visual_matrix.py` after a debug build. Compare

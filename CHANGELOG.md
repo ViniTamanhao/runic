@@ -2,9 +2,15 @@
 
 ## 0.3.4 · Stabilization candidate · unpublished
 
+- Renamed product-facing application titles, Settings window, empty state, macOS `CFBundleDisplayName`, and current documentation from **Runic.md** to **Runic** while preserving executable names, crate names, bundle identifier (`md.runic.Runic`), and existing configuration/state/recovery paths.
+- Fixed inline explorer renaming to cancel uncommitted edits on focus loss or outside clicks while executing clicked targets on the first click, cleared stale rename state across sidebar hide/workspace switches/external deletions, rendered inline rename seamlessly in place, and redesigned explorer rows with flat full-width hover, selection, and active-document highlights.
+- Added native in-app explorer drag-and-drop (`DragPayload`) with subtle drag previews, 6-point drag threshold, edge auto-scroll, collapsed-folder hover expansion, filesystem-backed non-empty folder confirmation (including hidden and non-Markdown contents) shared with context-menu moves, and immediate pre-commit revalidation.
+- Replaced the layout-shifting horizontal confirmation strip with a centered modal confirmation dialog (`alertdialog`) over the stationary writing surface with safe default focus (`Save` / `Cancel`), restrained destructive styling, focus trapping, Escape cancellation, and focus restoration.
+- Suppressed premature Live Preview H2 heading styling while actively typing a lone `-` (and trailing space) to begin a list after a paragraph, while keeping `runic-markdown` CommonMark semantics and intentional Setext headings untouched.
+- Refined the tab close `×` icon geometry (optically centered 9-point glyph inside the 26-point hit target) and added subtle 1-point theme-aware perimeter borders around quick-open, workspace search, and local Find palettes.
 - Live Preview indents soft wraps on ordinary list lines, coalesces touching markers and reuses inherited quote styling. See [benchmarks and remaining latency](docs/performance.md).
 - The explorer keeps long paths and inline rename usable at depth. AccessKit distinguishes toggles from actions, announces unsaved tabs and exposes folder expansion and selected results.
-- Settings steps from the actual line height and protects configuration writes against comment-only changes, creation races and conflicting replacements. Newly created workspace config files are private.
+- Settings steps from the actual line height, clears stale state across close and workspace transitions, and protects configuration writes against comment-only changes, creation races and conflicting replacements. Newly created workspace config files are private.
 - Added [desktop validation steps](docs/manual-testing.md). Physical accessibility, macOS and candidate CI remain release gates.
 
 ## 0.3.3 · Native settings and interaction refinement · unpublished
