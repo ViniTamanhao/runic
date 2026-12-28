@@ -1,12 +1,13 @@
 # Runic Edit in another Rune app
 
-The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.2 libraries and Rune `e6de46ca13` without patches.
+The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.3 libraries and Rune `e6de46ca13` without patches.
 
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
 run `just external-build`, `just external` or `just integration`.
-The last command runs library tests, checks the independent graph and exercises
-both panes headlessly. `just docs` generates local API documentation.
+The last command runs library tests, checks the independent graph, exercises
+both panes headlessly and verifies strict UTF-8 script I/O under non-UTF-8
+locales. `just docs` generates local API documentation.
 
 ![Separate light and dark documents](images/external.png)
 ![Independent Find queries and active matches](images/external-find.png)
@@ -28,7 +29,7 @@ resolver = "3"
 
 [package]
 name = "external-editor"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false

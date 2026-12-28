@@ -186,3 +186,56 @@ switches and physical input remain untested. Both independent host PNGs
 and trees showed separate fields and query focus. An outside-checkout
 consumer built with Cargo check against the local Git revision
 `12f6969`, resolving both 0.3.2 libraries and Rune `e6de46ca13`.
+
+## 0.3.3 interaction evidence
+
+Rune remains at `e6de46ca13`. The old workspace view returned before
+constructing the editor, navigation did not request animated turns and the
+transition started at 88% opacity with four points of travel. A v0.3.2
+navigation replay reported zero animating frames. Rune's
+[entrance policy](../references/rune/crates/rune-el/src/el/motion.rs)
+excludes instant removals. The palette now remains a keyed modal sibling
+of the body. Navigation requests animated turns on entry and dismissal.
+The modal handles its own key preview because the shell preview alone
+missed result navigation in Runtime.
+
+Run `python scripts/refinement.py` after a debug build. At 50 ms into
+quick-open and Find, the captured opacity was 0.75 with the query focused.
+At 50 ms into dismissal the palette was at 0.26 and editor focus had
+returned. Inspected 920 × 620 light at 1×, 580 × 420 dark at 2× and
+860 × 640 custom at 1.5×. The Settings capture used the same view mounted
+as a primary headless view in a temporary build. The external host rendered
+both independent editors and query histories.
+
+The [field replacement API](../references/rune/crates/rune-el/src/el/text/spans.rs)
+and `InputPress::glyph_offset` preserve source hit testing. The Runtime test
+`checkbox_hit_uses_source_byte_and_one_undo` presses a replacement, checks
+the selection and one revision, then undoes it. The glyphs are font-provided
+ballot boxes. The [inline icon implementation](../references/rune/crates/rune-el/src/el/pills.rs)
+requires static text. Field pills use edit marks. Rune's hanging-indent
+setters in [text.rs](../references/rune/crates/rune-el/src/el/text.rs)
+apply to all paragraphs in the field. In a document with a long plain
+paragraph followed by a long list item, a fixed indent affects both.
+Custom rounded outlines and per-item hanging alignment remain open.
+
+On Wayland the client trace showed a second toplevel titled Runic.md Settings
+for Ctrl+, and a repeated toolbar request reused the window. Native scripts
+verified workspace search, editing and saving, recovery after termination,
+portal failure, restart and explicit reload. Physical input, assistive
+technology and macOS window behavior still need review. The independent
+Git consumer at `ce9fbd4` built outside the checkout and passed both tests
+with one pinned Rune and no native dialogs or app dependency.
+
+In GitHub Actions run `52187539519` on PR #19, `Desktop (ubuntu-24.04)` passed,
+while `Windows engine (runic-markdown + runic-edit)` failed at
+`scripts/external.py:29` with `UnicodeDecodeError` because Python on Windows
+defaulted to CP1252 when reading Rune's UTF-8 JSON tree containing `☐`
+(`0xe2 0x98 0x90`). Separately, `Desktop (macos-15)` was cancelled after 15
+minutes with zero executed steps because GitHub hosted arm64 capacity never
+assigned a runner (unrelated to the Windows encoding failure). All Python
+scripts in `scripts/` now specify strict `encoding="utf-8"` for UTF-8 text,
+TOML, JSON and captured UTF-8 subprocess I/O, and `just integration` runs
+`scripts/test_encoding.py` to enforce explicit strict UTF-8 across `scripts/`
+and exercise Unicode bullets, checkboxes and multilingual content under
+non-UTF-8 locales with `-X warn_default_encoding -W error::EncodingWarning`.
+Re-running hosted `windows-2025` and `macos-15` CI remains pending push.

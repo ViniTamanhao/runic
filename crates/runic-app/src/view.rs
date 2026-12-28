@@ -66,7 +66,10 @@ const HEADER_HEIGHT: f32 = 46.;
 const TAB_HEIGHT: f32 = 32.;
 const TAB_RADIUS: f32 = 10.;
 const TAB_INSET: f32 = 16.;
-const TAB_BASE: f32 = 6.;
+const TAB_BASE: f32 = 4.;
+const TAB_CLOSE: f32 = 26.;
+const ICON_SIZE: f32 = 16.;
+const DOT: f32 = 6.;
 // Keep all toolbar controls centered on the tab label above the curved base.
 const CONTROL_OFFSET: f32 = HEADER_HEIGHT - TAB_HEIGHT - TAB_BASE;
 const SIDEBAR_ROW: f32 = 28.;
@@ -79,7 +82,6 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     let root = col()
         .key("shell")
         .motion(rune::Spring::NONE)
-        .instant_changes()
         .w_full()
         .h_full()
         .fill(t.paper)
@@ -91,15 +93,16 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         cx.blur_allowed() && !cx.system_reduced_transparency(),
     );
     let motion = effects.feedback();
-    if let Some(panel) = &state.nav.panel {
-        return root.child(
-            effects.overlay(navigation_view(panel, t, motion, cx.window_size()).instant_changes()),
-        );
-    }
     let width = cx.window_size().0;
     let sidebar = state.explorer.visible;
     // Reserve space for a full tab and its close button before adding mode labels.
-    let narrow = sidebar && width < 700.;
+    let tab_width = if width < 580. {
+        94
+    } else if sidebar && width < 700. {
+        118
+    } else {
+        176
+    };
     let compact = width < if sidebar { 860. } else { 700. };
     let button =
         |key: &'static str, name: &'static str, active: bool, action: fn(&mut App, &mut Tx)| {
@@ -109,6 +112,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 "hybrid" if compact => Some(&icons::PREVIEW),
                 "source" if compact => Some(&icons::SOURCE),
                 "find" => Some(&icons::SEARCH),
+                "settings" => Some(&icons::SETTINGS),
                 "theme" => Some(&icons::APPEARANCE),
                 "prev" => Some(&icons::UP),
                 "next" => Some(&icons::DOWN),
@@ -219,6 +223,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         };
         files = files.child(title);
     }
+    files = files.child(button("settings", "Settings", false, App::open_settings));
     files = files.child(
         button("file-menu", "File", false, |s, tx| Menu::File.open(s, tx))
             .has_popup(rune::HasPopup::Menu)
@@ -236,7 +241,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     if let Some(open) = active_doc {
         let mode = open.editor.mode();
         header = header
-            .child(tab_bar_view(state, t, effects, narrow).mr(2.))
+            .child(tab_bar_view(state, t, effects, tab_width).mr(2.))
             .child(
                 button("find", "Find", open.editor.search().is_open(), |s, tx| {
                     if s.active_doc().is_some_and(|d| d.editor.search().is_open()) {
@@ -494,8 +499,21 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
             let total = search.matches().len();
             let count = search.current_index().map_or(0, |i| i + 1);
             editor_pane = editor_pane.child(
-                bar()
-                    .key("find-bar")
+                effects
+                    .search(
+                        row()
+                            .key("find-bar")
+                            .w_full()
+                            .center_y()
+                            .gap(t.gap)
+                            .px(8.)
+                            .py(4.)
+                            .radius(t.radius + 3.),
+                        t,
+                    )
+                    .max_w(570.)
+                    .mx(8.)
+                    .my(6.)
                     .child(icon(&icons::SEARCH, 16.).color(t.secondary))
                     .child(open.editor.search_input(App::active_editor_mut, t))
                     .child(
@@ -544,25 +562,36 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     }
 
     // Keep banners clickable on the first frame, before a moving page can intercept them.
-    let mut body = row()
-        .instant_changes()
-        .key("body")
-        .w_full()
-        .grow(1.)
-        .min_h(0.);
+    let mut body = row().key("body").w_full().grow(1.).min_h(0.);
     if state.explorer.visible {
         body = body.child(effects.sidebar(sidebar_view(state, t, effects)));
     }
     root = root.child(body.child(editor_pane));
+    if let Some(panel) = &state.nav.panel {
+        let (w, h) = cx.window_size();
+        let inset = if w < 700. { 12. } else { 32. };
+        let width = (w - 2. * inset).min(880.);
+        let height = (h - 2. * inset).min(556.);
+        let palette = navigation_view(panel, t, motion, (width, height))
+            .w(width)
+            .h(height)
+            .absolute((w - width) / 2., (h - height) * 0.38)
+            .radius(t.radius + 6.)
+            .role("dialog")
+            .label("Workspace navigation")
+            .on_key_preview(App::navigation_key)
+            .modal_tx(true, App::dismiss_navigation);
+        root = root.child(effects.search(palette, t));
+    }
     if let Some(menu) = &state.menu {
         root = root.child(menu.render(state, t, effects));
     }
     root
 }
 
-fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
+fn tab_bar_view(state: &App, t: Theme, effects: Effects, tab_width: u16) -> El {
     let motion = effects.feedback();
-    let tab_limit = if narrow { 120. } else { 240. };
+    let tab_limit = f32::from(tab_width);
     let theme_key = (theme_hash(t), effects.animate);
     let titles = state.tab_titles_cow();
     let mut strip = row()
@@ -592,7 +621,7 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
                 is_dirty,
                 open.external,
                 title_str,
-                narrow,
+                tab_width,
                 theme_key,
             ),
             || {
@@ -600,7 +629,7 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
                 let mut select = row()
                     .key(format!("tab-{}", id.0))
                     // Rune sizes children of the horizontal scroller by intrinsic width. Reserve the close target.
-                    .max_w(tab_limit - 28.)
+                    .w(tab_limit - TAB_CLOSE - 4.)
                     .min_w(0.)
                     .role("tab")
                     .focusable(true)
@@ -609,7 +638,7 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
                     .preserve_focus_on_press(true)
                     .center_y()
                     .gap(t.space(1.25))
-                    .pl(16.)
+                    .pl(22.)
                     .pr(6.)
                     .h(TAB_HEIGHT - TAB_BASE)
                     .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
@@ -622,11 +651,11 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
                     // The dot occupies the leading inset so edits never move adjacent tabs.
                     select = select.child(
                         row()
-                            .w(6.)
-                            .h(6.)
-                            .radius(3.)
+                            .w(DOT)
+                            .h(DOT)
+                            .radius(DOT / 2.)
                             .fill(t.accent)
-                            .absolute(5., (TAB_HEIGHT - TAB_BASE - 6.) / 2.),
+                            .absolute(9., (TAB_HEIGHT - TAB_BASE - DOT) / 2.),
                     );
                 }
                 select = select.child(
@@ -646,13 +675,15 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
                     .label(format!("Close {title}"))
                     .preserve_focus_on_press(true)
                     .center_y()
-                    .px(5.)
-                    .py(2.)
+                    .w(TAB_CLOSE)
+                    .h(TAB_CLOSE)
+                    .px((TAB_CLOSE - ICON_SIZE) / 2.)
+                    .shrink_by(0.)
                     .mr(4.)
                     .radius(t.radius)
                     .hover_fill(t.hover())
                     .hover_motion(motion, motion)
-                    .child(icon(&icons::CLOSE, 14.).color(t.secondary))
+                    .child(icon(&icons::CLOSE, ICON_SIZE).color(t.secondary))
                     .on_press(move |s: &mut App, tx: &mut Tx| s.request_close_tab(id, tx));
 
                 let mut tab = row()
@@ -661,7 +692,7 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
                     .pb(TAB_BASE)
                     .shrink_by(0.)
                     .corners([TAB_RADIUS, TAB_RADIUS, 0., 0.])
-                    .max_w(tab_limit)
+                    .w(tab_limit)
                     .child(effects.tab(select))
                     .child(close_btn);
 
@@ -708,7 +739,11 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, narrow: bool) -> El {
         .hover_motion(motion, motion)
         .child(icon(&icons::PLUS, 16.).color(t.secondary))
         .on_press(|s: &mut App, tx: &mut Tx| {
-            s.new_tab(tx);
+            if s.workspace.is_some() {
+                s.start_create_file(tx)
+            } else {
+                s.new_tab(tx);
+            }
         });
 
     // A single child of a Rune scroll row stretches to the viewport.
@@ -945,31 +980,9 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 App::start_create_dir,
             )),
     );
-    // Inline prompt for create / rename / move.
-    if let Some(op) = &state.explorer.inline {
-        let (prompt, placeholder) = match op {
-            InlineOp::CreateFile { parent } => (
-                if parent.as_os_str().is_empty() {
-                    "New Markdown file".to_owned()
-                } else {
-                    format!("New file in {}", parent.display())
-                },
-                "note.md",
-            ),
-            InlineOp::CreateDir { parent } => (
-                if parent.as_os_str().is_empty() {
-                    "New folder".to_owned()
-                } else {
-                    format!("New folder in {}", parent.display())
-                },
-                "folder",
-            ),
-            InlineOp::Rename { target, .. } => (format!("Rename {}", target.display()), "new-name"),
-            InlineOp::Move { target, .. } => (
-                format!("Move {} to folder", target.display()),
-                "subfolder (empty = root)",
-            ),
-        };
+    if let Some(InlineOp::Move { target, .. }) = &state.explorer.inline {
+        let prompt = format!("Move {} to folder", target.display());
+        let placeholder = "subfolder (empty = root)";
         panel = panel.child(
             col()
                 .w_full()
@@ -1031,6 +1044,46 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         let is_active = !entry.is_dir && active_rel.as_deref() == Some(entry.rel.as_path());
         let is_selected = selected_rel == Some(entry.rel.as_path());
         let row_key = StackKey::new("tree-row-", row_els.len() as u64);
+        if matches!(&state.explorer.inline,Some(InlineOp::Rename{target,..}) if *target==entry.rel)
+        {
+            row_els.push(
+                row()
+                    .w_full()
+                    .h(SIDEBAR_ROW)
+                    .pl(8. + depth as f32 * 14.)
+                    .center_y()
+                    .gap(t.space(1.5))
+                    .child(
+                        icon(
+                            if entry.is_dir {
+                                &icons::FOLDER
+                            } else {
+                                &icons::NOTE
+                            },
+                            16.,
+                        )
+                        .color(t.secondary),
+                    )
+                    .child(
+                        text_input(&state.explorer.input, t.label)
+                            .key("explorer-input")
+                            .label("Rename entry")
+                            .single_line()
+                            .grow(1.)
+                            .min_w(0.)
+                            .px(4.)
+                            .py(2.)
+                            .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
+                            .focus_ring_always()
+                            .fill(t.paper)
+                            .radius(t.radius)
+                            .color(t.ink)
+                            .caret(t.caret, t.selection)
+                            .on_edit(|s: &mut App| &mut s.explorer.input),
+                    ),
+            );
+            return;
+        }
         let item_el = memo(
             row_key.as_str(),
             (
@@ -1073,6 +1126,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 };
                 let rel = entry.rel.clone();
                 let target = rel.clone();
+                let label_target = rel.clone();
                 let indent = 8. + (depth as f32) * 14.;
                 row()
                     .role("treeitem")
@@ -1091,13 +1145,26 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                     .hover_fill(t.hover())
                     .hover_motion(motion, motion)
                     .child(
-                        text(display)
-                            .font(t.label)
-                            .color(fg)
-                            .single_line()
-                            .truncate_fade()
+                        row()
                             .min_w(0.)
-                            .grow(1.),
+                            .grow(1.)
+                            .preserve_focus_on_press(true)
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                if is_selected {
+                                    s.start_rename_selected(tx)
+                                } else {
+                                    s.activate_row(label_target.clone(), tx)
+                                }
+                            })
+                            .child(
+                                text(display)
+                                    .font(t.label)
+                                    .color(fg)
+                                    .single_line()
+                                    .truncate_fade()
+                                    .min_w(0.)
+                                    .grow(1.),
+                            ),
                     )
                     .on_secondary_press(move |s: &mut App, point, tx| {
                         Menu::Entry(target.clone(), point.x, point.y).open(s, tx);
@@ -1357,9 +1424,6 @@ fn navigation_view(
     let panes = if compact { col() } else { row() };
     col()
         .key("navigator")
-        .w_full()
-        .h_full()
-        .fill(t.paper)
         .px(18.)
         .py(14.)
         .gap(t.space(2.5))
@@ -1505,6 +1569,12 @@ impl Menu {
             Self::File => {
                 let menu = menu
                     .anchored("file-menu", Side::Bottom, Align::Start, 5.)
+                    .child(item(
+                        "settings-menu",
+                        "Settings…",
+                        &format!("{m},"),
+                        App::open_settings,
+                    ))
                     .child(item("open", "Open file…", &format!("{m}O"), |s, tx| {
                         s.pick(false, tx)
                     }))

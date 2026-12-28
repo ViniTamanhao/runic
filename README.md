@@ -4,7 +4,7 @@ Runic follows system accessibility preferences. See [theme configuration](docs/t
 
 Runic.md is an experimental native Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
-**v0.3.2 · early alpha.** Linux x86_64 on Wayland is the reference desktop. Apple Silicon macOS 13+ awaits physical testing. Windows coverage is limited to the editor engine. See [platform support](docs/platforms.md). Licensed under [MIT](LICENSE).
+**v0.3.3 · early alpha.** Linux x86_64 on Wayland is the reference desktop. Apple Silicon macOS 13+ awaits physical testing. Windows coverage is limited to the editor engine. See [platform support](docs/platforms.md). Licensed under [MIT](LICENSE).
 
 [![Light editing view](docs/images/runic-light.png)](docs/images/runic-light.png)
 [![Dark Find view](docs/images/runic-dark.png)](docs/images/runic-dark.png)
@@ -13,22 +13,28 @@ Use the sidebar icon to show or hide **Files**. The folder icon opens the **File
 
 ## Install and launch
 
-For **Apple Silicon macOS**, verify the archive with `shasum -a 256 -c runic-0.3.2-macos-aarch64.tar.gz.sha256`. Follow the [bundle installation and signing notes](docs/distribution.md). The app is ad-hoc signed and lacks notarization.
+For **Apple Silicon macOS**, verify the archive with `shasum -a 256 -c runic-0.3.3-macos-aarch64.tar.gz.sha256`. Follow the [bundle installation and signing notes](docs/distribution.md). The app is ad-hoc signed and lacks notarization.
 
 For **Linux x86_64**, use a graphical desktop with Vulkan, Wayland, Fontconfig, xkbcommon, glibc, libgcc, session D-Bus and an XDG desktop portal with a file chooser backend. The build includes X11 support. Use the Ubuntu CI build for distribution. Local Nix builds depend on the Nix store.
 
 From the directory containing the downloaded or locally built archive and checksum, run
 
 ```sh
-sha256sum -c runic-0.3.2-linux-x86_64.tar.gz.sha256
-tar -xzf runic-0.3.2-linux-x86_64.tar.gz
-install -Dm755 runic-0.3.2-linux-x86_64/runic "$HOME/.local/bin/runic"
-"$HOME/.local/bin/runic" runic-0.3.2-linux-x86_64/example.md
+sha256sum -c runic-0.3.3-linux-x86_64.tar.gz.sha256
+tar -xzf runic-0.3.3-linux-x86_64.tar.gz
+install -Dm755 runic-0.3.3-linux-x86_64/runic "$HOME/.local/bin/runic"
+"$HOME/.local/bin/runic" runic-0.3.3-linux-x86_64/example.md
 ```
 
 The following shortcuts and storage paths use Linux conventions. On macOS use ⌘ for primary commands, keep Ctrl for tab cycling and see [macOS storage locations](docs/platforms.md#native-application-directories).
 
 Launch `runic` to restore your last workspace or standalone session, `runic notes.md` for standalone single-file editing, or `runic path/to/folder` to open a local workspace directory. Multiple Markdown documents stay open in a compact horizontal tab bar (`Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle tabs), each keeping independent undo history, selection, scroll position, Find state, and crash recovery. The dot beside a tab marks unsaved edits; closing a dirty tab offers **Save**, **Discard**, or **Cancel**, and workspace transitions or Quit protect every dirty tab.
+
+## Settings
+
+Use the sliders button, **File → Settings** or **Ctrl+,** (**Cmd+,** on macOS). Choose Global or Workspace, then select a category. Changes take effect as you edit. Reset a row to inherit its value or reset the category for this scope. The [configuration reference](docs/workspace.md#configuration-architecture) lists the available keys.
+
+![Workspace writing preferences](docs/images/settings-editor.png)
 
 ## Workspaces, file explorer and configuration
 
@@ -36,7 +42,7 @@ Workspaces are ordinary local directories with a restrained, keyboard-accessible
 
 - Open, switch, or close workspaces (`Ctrl+Shift+O`, `Ctrl+Shift+W`) while keeping standalone single-file editing intact.
 - Browse nested directories deterministically (directories before files; `.runic`, hidden entries, symlinks, and non-Markdown files are hidden).
-- Create Markdown files and folders beside **Files**. Right-click an entry to rename (`F2`), move or delete it with confirmation. The workspace name opens the same actions for the selection, along with Switch, Close and Refresh (`F5`).
+- In a workspace, **Ctrl+N**, **+** or **New file** creates and opens `Untitled.md` or the next numbered name. Click a selected label to rename it. Enter commits and Escape cancels the rename. New folders start in rename mode. Right-click an entry to rename (`F2`), move or delete it with confirmation. The workspace name opens the same actions for the selection, along with Switch, Close and Refresh (`F5`).
 - Configure appearance, editing mode, and sidebar visibility with versioned TOML (`version = 1`):
   - Global: `$XDG_CONFIG_HOME/runic/config.toml` (default `~/.config/runic/config.toml`)
   - Workspace: `<workspace>/.runic/config.toml` (portable preferences only)
@@ -77,7 +83,7 @@ Runic stores plaintext copies of committed text and the saved baseline in `$XDG_
 
 | Action | Keys |
 | --- | --- |
-| New tab, Close tab, Next / Previous tab | Ctrl+T (or Ctrl+N), Ctrl+W, Ctrl+Tab / Ctrl+Shift+Tab |
+| New tab, Close tab, Next / Previous tab | Ctrl+T, Ctrl+W, Ctrl+Tab / Ctrl+Shift+Tab |
 | Open, Save, Save As | Ctrl+O, Ctrl+S, Ctrl+Shift+S |
 | Open Workspace, Close Workspace | Ctrl+Shift+O, Ctrl+Shift+W |
 | Toggle file explorer sidebar, focus tree | Ctrl+Shift+B, F6 |
@@ -93,7 +99,7 @@ Runic stores plaintext copies of committed text and the saved baseline in `$XDG_
 | Toggle bold, italic, inline code | Ctrl+B, Ctrl+I, Ctrl+` |
 | Insert or edit link | Ctrl+K |
 | Set heading level 1–6 | Ctrl+1 through Ctrl+6 |
-| Toggle task completion | Ctrl+Shift+X |
+| Toggle task completion | Ctrl+Shift+X or click a rendered checkbox in Live Preview |
 | Undo, redo | Ctrl+Z, Ctrl+Shift+Z |
 | Select all, copy, cut, paste | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V |
 | Move, select, erase, insert LF | Arrows, Shift+arrows, Backspace or Delete, Enter |

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 · Native settings and interaction refinement · unpublished
+
+- Added a shared native Settings window with global and workspace scopes, live typography, appearance and per-category resets.
+- Stabilized tab widths and aligned the filename, dirty dot and close control. Workspace navigation now opens over the mounted editor. Find and the picker use interruptible presence transitions.
+- Added exclusive numbered note and folder creation and in-place explorer rename. Ctrl+T retains an unsaved draft.
+- Live Preview replaces inactive unordered markers and task syntax with source-mapped glyphs. Clicking a checkbox toggles one source byte in one undo group. Glyph shapes depend on font fallback. List-only hanging indentation remains open.
+
 ## 0.3.2 · Motion and visual effects · unpublished
 
 - Added interruptible shell transitions, hover springs and tab press feedback.

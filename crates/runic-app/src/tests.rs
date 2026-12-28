@@ -144,7 +144,7 @@ fn wheel_scrolls_the_document() {
 
 #[test]
 fn shortcuts_round_trip_raw_multiline_source() {
-    let source = "  **café**  \r\n\t東京\n[[raw]] ";
+    let source = "  **café**  \r\n\t東京\n[[raw]] \n- [X] 保持\n+ café";
     let mut rt = runtime(source);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
@@ -3043,4 +3043,132 @@ fn memoized_tab_press_follows_live_motion_policy() {
         assert!(ed(&rt).is_focused());
         assert_eq!(ed(&rt).source(), "original");
     }
+}
+
+#[test]
+fn create_and_rename_at_selected_row() {
+    let dir = isolated_unique("instant-create");
+    std::fs::write(dir.join("Untitled.md"), "keep").unwrap();
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_workspace_now(dir.clone(), false, false));
+        s.start_create_file(tx);
+    });
+    rt.frame(0.);
+    assert!(dir.join("Untitled 2.md").exists());
+    assert!(ed(&rt).is_focused());
+    press(&mut rt, Key::Function(2), false);
+    assert_eq!(rt.state.explorer.input.range(), (0, 10));
+    press(&mut rt, Key::Text("café".into()), false);
+    press(&mut rt, Key::Enter, false);
+    assert!(dir.join("café.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Untitled.md")).unwrap(),
+        "keep"
+    );
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.explorer.inline.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn settings_window_resolves_layers_and_preserves_user_files() {
+    let root = isolated_unique("settings");
+    let ws = root.join("workspace");
+    std::fs::create_dir_all(&ws).unwrap();
+    let global = root.join("config.toml");
+    std::fs::write(&global, "version=1\n[editor]\nwriting_size=18\n").unwrap();
+    let mut app = app_with_source("**abc**");
+    app.config = ConfigStore::with_paths(global.clone(), root.join("state.json")).0;
+    assert!(app.open_workspace_now(ws.clone(), false, false));
+    let mut rt = Runtime::new(app, settings::view, (760., 560.), Env::new(false, 2.));
+    rt.frame(0.);
+    click_key(&mut rt, "scope-workspace");
+    click_key(&mut rt, "Editor");
+    click_key(&mut rt, "writing_size-true");
+    assert_eq!(rt.state.themes[0].body.size, 19.);
+    assert_eq!(rt.state.themes[1].body.size, 19.);
+    let path = ws.join(".runic/config.toml");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("writing_size = 19")
+    );
+    click_key(&mut rt, "reset-Writing size");
+    assert_eq!(rt.state.themes[0].body.size, 18.);
+    click_key(&mut rt, "mode");
+    click_key(&mut rt, "reset-category");
+    assert_eq!(rt.state.mode, Mode::Hybrid);
+    std::fs::write(&path, "malformed").unwrap();
+    click_key(&mut rt, "mode");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "malformed");
+    assert_eq!(rt.state.mode, Mode::Hybrid);
+    assert!(config::ConfigLayer::parse_toml("version=1\neditor.width=0").is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn checkbox_hit_uses_source_byte_and_one_undo() {
+    let mut rt = runtime("hello\n- [ ] café\n");
+    let (x, y) = point(&mut rt, 0);
+    let position = ed(&rt).selection();
+    let rev = ed(&rt).revision();
+    rt.pointer_down(x + 6., y + 28.);
+    rt.pointer_up(x + 6., y + 28.);
+    rt.frame(0.);
+    assert_eq!(ed(&rt).source(), "hello\n- [x] café\n");
+    assert_eq!(ed(&rt).selection(), position);
+    assert_eq!(ed(&rt).revision(), rev + 1);
+    shortcut(&mut rt, 'z', false);
+    assert_eq!(ed(&rt).source(), "hello\n- [ ] café\n");
+}
+
+#[test]
+fn find_can_reverse_during_entry_and_reduce_motion() {
+    let mut rt = runtime("hello");
+    let opacity = |rt: &Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("find-bar"))
+            .unwrap()
+            .opacity
+    };
+    shortcut(&mut rt, 'f', false);
+    rt.frame(0.035);
+    assert!(ed(&rt).search().is_query_focused());
+    assert!(opacity(&rt) > 0. && opacity(&rt) < 1.);
+    press(&mut rt, Key::Escape, false);
+    assert!(ed(&rt).is_focused());
+    shortcut(&mut rt, 'f', false);
+    press(&mut rt, Key::Text("he".into()), false);
+    settle_chrome(&mut rt);
+    assert_eq!(ed(&rt).search().matches().len(), 1);
+    assert_eq!(opacity(&rt), 1.);
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    rt.set_system_reduced_motion(true);
+    shortcut(&mut rt, 'f', false);
+    assert_eq!(opacity(&rt), 1.);
+}
+
+#[test]
+fn explorer_selected_label_edits_folder_without_replacing_a_collision() {
+    let dir = isolated_unique("folder-label");
+    std::fs::create_dir(dir.join("Untitled Folder")).unwrap();
+    let mut rt = runtime("");
+    rt.update(|s, tx| {
+        assert!(s.open_workspace_now(dir.clone(), false, false));
+        s.start_create_dir(tx);
+    });
+    rt.frame(0.);
+    assert_eq!(rt.state.explorer.input.text, "Untitled Folder 2");
+    press(&mut rt, Key::Escape, false);
+    click_key(&mut rt, "tree-row-1");
+    assert!(rt.state.explorer.input.focused);
+    press(&mut rt, Key::Text("Untitled Folder".into()), false);
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.error.is_some());
+    assert!(dir.join("Untitled Folder 2").is_dir());
+    std::fs::remove_dir_all(dir).unwrap();
 }

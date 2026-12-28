@@ -49,6 +49,8 @@ if not (
     all(m not in displayed for m in concealed_markers)
     and "The train to São Paulo" in displayed
     and "café" in displayed
+    and "☑ The first cup of café" in displayed
+    and "☐ A blue bicycle" in displayed
     and "route" in displayed
     and 'arrival = "09:15"' in displayed
     and by_key["query"]["focused"] and by_key["query"]["text"] == "the"
@@ -87,8 +89,9 @@ for slot in ("light", "dark", "custom"):
             "--theme", "dark" if slot == "dark" else "light", "--settle",
             "--tree", tree, "--snap", png,
         ], check=True, env=dict(os.environ, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home))
-        field, = [e for e in json.loads(tree.read_text())["elements"] if e.get("key") == "editor"]
+        field, = [e for e in json.loads(tree.read_text(encoding="utf-8"))["elements"] if e.get("key") == "editor"]
         assert field["focused"] and field["rect"][2] == (660 if slot == "custom" else 756), field
+        assert "São Paulo" in field["text"] and "☑" in field["text"] and "☐" in field["text"]
         assert png.read_bytes().startswith(b"\x89PNG")
 
 # In-flight controls must already have their final focus and document geometry.
@@ -97,14 +100,14 @@ for name, at in [("sidebar", ".32"), ("menu", ".73"), ("rest", "2.6"), ("static"
         if name == "static":
             config = Path(home, "runic")
             config.mkdir()
-            (config / "config.toml").write_text("version=1\n[appearance]\neffects=false\n")
+            (config / "config.toml").write_text("version=1\n[appearance]\neffects=false\n", encoding="utf-8")
         tree = out / f"motion-{name}.json"
         subprocess.run([
             "target/debug/runic", source, "--size", "860x640", "--scale", "1",
             "--theme", "light", "--script", "scripts/motion.json", "--at", at,
             "--tree", tree, "--snap", tree.with_suffix(".png"),
         ], check=True, env=dict(os.environ, XDG_CONFIG_HOME=home, XDG_STATE_HOME=home))
-        frame = json.loads(tree.read_text())
+        frame = json.loads(tree.read_text(encoding="utf-8"))
         keyed = {e["key"]: e for e in frame["elements"] if e.get("key")}
         if name == "sidebar":
             assert keyed["editor"]["focused"] and keyed["editor"]["rect"][0] == 240

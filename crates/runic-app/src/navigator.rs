@@ -74,6 +74,7 @@ impl App {
             buffers: Default::default(),
         });
         self.query_changed(tx);
+        tx.animated();
         tx.focus("workspace-query", true);
     }
 
@@ -201,6 +202,7 @@ impl App {
     }
 
     pub fn dismiss_navigation(&mut self, tx: &mut Tx) {
+        tx.animated();
         let prev = self.nav.panel.take().and_then(|p| p.previous);
         self.nav.close();
         if let Some(doc) = self.active_doc() {

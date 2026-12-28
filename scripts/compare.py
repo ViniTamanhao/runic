@@ -28,7 +28,7 @@ for index in range(rounds):
             run = subprocess.run([
                 binary, test_name, "--exact", "--ignored",
                 "--nocapture", "--test-threads=1",
-            ], check=True, env=env, text=True, capture_output=True)
+            ], check=True, env=env, encoding="utf-8", capture_output=True)
         print(binary.name, run.stderr, flush=True)
         if session_mode:
             first = re.search(r"first frame ([0-9.]+)(ms|µs|ns|s)", run.stderr)

@@ -15,17 +15,31 @@ pub(crate) struct CachedDoc {
 impl CachedDoc {
     fn from_source(source: &str) -> Self {
         let doc = Document::parse(source).into_owned();
-        let owner_markers = index_owner_markers(doc.elements().len(), doc.syntax());
+        let owner_markers = index_owner_markers(doc.elements(), doc.syntax());
         Self { doc, owner_markers }
     }
 }
 
-fn index_owner_markers(element_count: usize, syntax: &[runic_markdown::Syntax]) -> Vec<(u32, u32)> {
+// A loose list can wrap a task in a paragraph. Reveal it with the whole item.
+fn item_owner(elements: &[Element], mut i: usize) -> usize {
+    if matches!(elements[i].kind, Kind::TaskMarker { .. }) {
+        while let Some(parent) = elements[i].parent {
+            i = parent;
+            if elements[i].kind == Kind::Item {
+                break;
+            }
+        }
+    }
+    i
+}
+
+fn index_owner_markers(elements: &[Element], syntax: &[runic_markdown::Syntax]) -> Vec<(u32, u32)> {
     // Pre-index first and second syntax marker indices per owner in O(N) so
     // Link and FencedCode concealment checks are O(1) instead of O(N).
-    let mut owner_markers = vec![(NONE_IDX, NONE_IDX); element_count];
+    let mut owner_markers = vec![(NONE_IDX, NONE_IDX); elements.len()];
     for (si, m) in syntax.iter().enumerate() {
-        let slot = &mut owner_markers[m.owner];
+        // Item syntax consists of its prefix and the optional task marker.
+        let slot = &mut owner_markers[item_owner(elements, m.owner)];
         if slot.0 == NONE_IDX {
             slot.0 = si as u32;
         } else if slot.1 == NONE_IDX {
@@ -71,6 +85,7 @@ pub(crate) struct Presentation {
     pub families: Vec<(Range<usize>, rune::Family)>,
     pub spans: Vec<Span>,
     pub fills: Vec<LineFill>,
+    pub replacements: Vec<(Range<usize>, &'static str)>,
     pub concealed: Vec<Range<usize>>,
 }
 
@@ -119,6 +134,7 @@ fn build_inner(
     });
     let mut families = Vec::new();
     let mut fills = Vec::new();
+    let mut replacements = Vec::new();
     let mut concealed = Vec::with_capacity(if hybrid { doc.syntax().len() } else { 0 });
 
     let (lo, hi) = edit.range();
@@ -199,6 +215,7 @@ fn build_inner(
             families,
             spans,
             fills,
+            replacements,
             concealed,
         };
     }
@@ -207,7 +224,7 @@ fn build_inner(
     let owner_markers: &[(u32, u32)] = match cached_markers {
         Some(m) => m,
         None => {
-            owned_markers = index_owner_markers(elements.len(), syntax);
+            owned_markers = index_owner_markers(elements, syntax);
             &owned_markers
         }
     };
@@ -224,33 +241,53 @@ fn build_inner(
             &marker.range,
         )
     };
+    let task_for = |i: usize| syntax.get(owner_markers[i].1 as usize);
     if !search_hits.is_empty() {
         for marker in syntax {
-            if let Some(r) = conceal(marker)
-                && !active_owners[marker.owner]
-                && search_hits
-                    .get(search_hits.partition_point(|hit| hit.end <= r.start))
-                    .is_some_and(|hit| hit.start < r.end)
+            let i = item_owner(elements, marker.owner);
+            if active_owners[i] {
+                continue;
+            }
+            let mut r = conceal(marker).unwrap_or_else(|| marker.range.clone());
+            if elements[marker.owner].kind == Kind::Item
+                && let Some(task) = task_for(i)
             {
-                active_owners[marker.owner] = true;
+                r.end = task.range.end;
+            }
+            if search_hits
+                .get(search_hits.partition_point(|hit| hit.end <= r.start))
+                .is_some_and(|hit| hit.start < r.end)
+            {
+                active_owners[i] = true;
             }
         }
     }
-
     for marker in syntax {
-        let mut owner_idx = marker.owner;
-        if matches!(elements[owner_idx].kind, Kind::TaskMarker { .. }) {
-            // Loose lists can wrap the task marker in a paragraph.
-            while let Some(parent) = elements[owner_idx].parent {
-                owner_idx = parent;
-                if elements[owner_idx].kind == Kind::Item {
-                    break;
-                }
-            }
-        }
+        let owner_idx = item_owner(elements, marker.owner);
         let active = active_owners[owner_idx];
         if active {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
+        } else if elements[marker.owner].kind == Kind::Item && marker.range.len() == 1 {
+            if let Some(task) = task_for(owner_idx) {
+                if source[marker.range.end..task.range.start]
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t'))
+                {
+                    concealed.push(marker.range.start..task.range.start);
+                }
+            } else {
+                replacements.push((marker.range.clone(), "•"));
+                spans.push(Span::new(marker.range.start, marker.range.end).color(t.secondary));
+            }
+        } else if let Kind::TaskMarker { checked } = elements[marker.owner].kind {
+            replacements.push((marker.range.clone(), if checked { "☑" } else { "☐" }));
+            spans.push(
+                Span::new(marker.range.start, marker.range.end).color(if checked {
+                    t.accent
+                } else {
+                    t.secondary
+                }),
+            );
         } else if let Some(r) = conceal(marker) {
             concealed.push(r);
         } else {
@@ -266,6 +303,7 @@ fn build_inner(
         families,
         spans,
         fills,
+        replacements,
         concealed,
     }
 }
@@ -403,6 +441,18 @@ fn concealable_range(
     }
 }
 
-pub(crate) fn display_map(source: &str, concealed: &[Range<usize>]) -> DisplayMap {
-    DisplayMap::from_concealed(source, concealed)
+impl Presentation {
+    pub fn display_map(self, source: &str) -> DisplayMap {
+        if self.replacements.is_empty() {
+            return DisplayMap::from_concealed(source, &self.concealed);
+        }
+        let mut ranges: Vec<_> = self
+            .concealed
+            .into_iter()
+            .map(|r| (r, 0))
+            .chain(self.replacements.into_iter().map(|(r, s)| (r, s.len())))
+            .collect();
+        ranges.sort_unstable_by_key(|(r, _)| r.start);
+        DisplayMap::from_replacements(source.len(), &ranges)
+    }
 }

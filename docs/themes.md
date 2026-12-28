@@ -83,3 +83,17 @@ opaque chrome, including when motion is enabled. System Reduce Motion
 always suppresses shell motion. Reduce Transparency independently selects
 solid menu paper. Custom palettes use the same rules. Neither key belongs
 in light.toml or dark.toml.
+
+## Settings window
+
+Use the sliders control or Ctrl+, (Cmd+, on macOS). **Appearance** cycles the
+light, dark and system choice. Custom theme files can be disabled without
+editing them. Transparency requires effects and system permission. Blur also
+requires the backdrop blur preference and Rune support. Reducing motion
+leaves appearance and keyboard focus intact.
+
+The [config keys](workspace.md#schema-version-1) under **Editor** override
+the resolved theme slots. Reset a key to inherit the global preference or,
+when neither scope sets it, the theme value. The line box grows to fit the
+larger writing or code size. The typeface control switches between sans and
+the theme's code face. Use a theme file for a specific installed family.

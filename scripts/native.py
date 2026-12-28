@@ -9,11 +9,11 @@ import time
 def replay(folder, name):
     # Give the compositor time to map and focus the real window. Keep the
     # same events and assertions as the fast headless replay.
-    events = json.loads(Path(f"scripts/{name}.json").read_text())
+    events = json.loads(Path(f"scripts/{name}.json").read_text(encoding="utf-8"))
     for event in events:
         event["t"] += 1.0
     script = Path(folder) / f"{name}.json"
-    script.write_text(json.dumps(events))
+    script.write_text(json.dumps(events), encoding="utf-8")
     return script
 
 
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as folder:
             output, _ = app.communicate(timeout=5)
     if b"rune-script-done" not in output or path.read_bytes() != "# Café".encode():
         raise SystemExit(f"Native save replay failed {path.read_bytes()!r} {output[-500:]!r}")
-    assert 'theme = "light"' in (config / "config.toml").read_text()
+    assert 'theme = "light"' in (config / "config.toml").read_text(encoding="utf-8")
     assert (config / "light.toml").read_bytes() == Path("examples/light.toml").read_bytes()
     print("Native theme switch persisted and save preserved expected UTF-8 bytes")
 
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as folder:
         tree = out / f"recovery-{theme}.json"
         subprocess.run(["target/debug/runic", "--theme", theme, "--scale", "1", "--settle",
                         "--tree", tree, "--snap", tree.with_suffix(".png")], check=True, timeout=15)
-        elements = json.loads(tree.read_text())["elements"]
+        elements = json.loads(tree.read_text(encoding="utf-8"))["elements"]
         keys = {e.get("key") for e in elements if e.get("role") == "button"}
         if not {"recover", "later", "forget"} <= keys:
             raise SystemExit("Expected startup recovery actions")

@@ -13,7 +13,8 @@ In **Live Preview** mode (`Mode::Hybrid`), inactive Markdown delimiters are genu
   - Blockquote prefixes (`> `) while keeping the vertical left quote rail.
   - Closed, non-empty fenced code delimiters (opening fence line and closing fence line) while keeping the monospace wash background.
 - **Kept visible when inactive** (quieted in secondary syntax ink, accented when active):
-  - List bullets and ordinals (`-`, `*`, `+`, `1.`), task checkboxes (`[ ]`, `[x]`), thematic breaks (`---`), empty headings (`# `), empty links (`[](url)`), and unclosed or empty fenced code blocks.
+  - Ordered list numbers, thematic breaks (`---`), empty headings (`# `), empty links (`[](url)`), and unclosed or empty fenced code blocks.
+- **Replaced when inactive**. Unordered markers use •. Tasks use ☐ or ☑ in secondary or accent ink. An unordered task hides the prefix up to its checkbox. Item selection, caret and overlapping Find hits reveal the original notation. Nested indentation remains authored whitespace.
 - **When syntax reveals**:
   - With editor focus, a collapsed caret anywhere from the opening edge through the closing edge (`start..=end`, excluding trailing CR/LF) activates and reveals the structure in warm orange accent.
   - A non-empty selection activates every structure it overlaps by at least one byte (`lo < end && hi > start`), regardless of direction.
@@ -47,7 +48,7 @@ Formatting commands operate on the underlying Markdown source in both **Markdown
 
 The Rex and Tern brief calls for restraint. [Bear’s editor-only workflow](https://blog.bear.app/2021/04/celebrate-shakespeare-day-with-bear-10-tips-to-read-and-write-more-efficiently/) informed the collapsible sidebar. [Zed’s project panel](https://zed.dev/docs/project-panel) informed the link between active tab, tree highlight and keyboard navigation.
 
-The 46-point header combines the document tabs and writing controls. The selected tab rises 32 points above the paper. Its 10-point upper corners turn inward and its lower curves sweep outward into the page. The first tab starts 16 points inside the strip, leaving six points between the curve and the sidebar. The filename, close button and writing controls share a centerline.
+The 46-point header combines the document tabs and writing controls. The selected tab rises 32 points above the paper. Its 10-point upper corners turn inward and its lower curves sweep outward into the page. The first tab starts 16 points inside the strip, leaving six points between the curve and the sidebar. The filename, six-point dot, 26-point close target and writing controls share a centerline above a four-point base. Tabs reserve 176 points, or 118 with the sidebar at compact desktop widths. The 16-point close icon has rounded caps. Long names fade and expose the title on hover.
 
 [Chromium’s tab geometry](https://chromium.googlesource.com/chromium/src/%2B/bfe4d0f3141035d46858b92f00807452ca7bf1e9/chrome/browser/ui/views/tabs/tab_style_views.cc) informed the outward curves. [Apple’s design guidance](https://developer.apple.com/videos/play/wwdc2025/356/?time=726) informed the relationship between the mode switch’s inner and outer radii. The dimensions are specific to Runic.
 
@@ -63,9 +64,9 @@ Compare [previous light](images/before-light.png) and [previous dark](images/bef
 
 ## Workspace picker
 
-[Find file](images/finder-light.png) and [Search workspace](images/search-dark.png) temporarily use the writing area and header space. A single focused input owns typing and undo. The counter shows the current position, limits and skipped entries. Only the rows around the selection mount. A warm tint marks the active row, with stronger tinted spans for fuzzy characters or the literal occurrence. Relative paths identify duplicates. Content rows add one-based line numbers and a short excerpt.
+[Find file](images/finder-light.png) and [Search workspace](images/search-dark.png) share a modal palette over the mounted writing area. A single focused input owns typing and undo. The counter shows the current position, limits and skipped entries. Only the rows around the selection mount. A warm tint marks the active row, with stronger tinted spans for fuzzy characters or the literal occurrence. Relative paths identify duplicates. Content rows add one-based line numbers and a short excerpt.
 
-The read-only pane shows raw source so Markdown punctuation stays visible. Windows narrower than 700 points and at least 480 points tall [stack the preview below the list](images/search-compact.png). Shorter windows keep both panes side by side. Arrows move the selection, Enter or a row click opens it, and Esc returns to the original field or explorer. Ctrl+F keeps the document's own query and history separate.
+The read-only pane shows raw source so Markdown punctuation stays visible. Palettes narrower than 700 points and at least 480 points tall [stack the preview below the list](images/search-compact.png). Shorter windows keep both panes side by side. Arrows move the selection, Enter or a row click opens it, and Esc returns to the original field or explorer. Ctrl+F keeps the document's own query and history separate.
 
 ## Returning to a session
 
@@ -95,9 +96,7 @@ alongside the default dark palette.
 ## Motion and depth
 
 The file pane travels 14 points from the left and fades in. Its column
-takes its final width immediately so the document wraps once. Menus, Find,
-workspace navigation and in-app prompts move four points from above.
-Their entrance starts at 88% opacity to keep labels legible over writing.
+takes its final width immediately so the document wraps once. Menus enter from four points above at 88% opacity. Find and workspace navigation start ten points above at 42% opacity and 98.5% scale. The query takes focus immediately. Find reserves its space so it stays clear of the caret.
 The menu uses a fine border and soft shadow in both themes. Its fill takes
 93% of the current paper color over an eight-point backdrop blur where
 available. The editor and window stay opaque.
@@ -111,3 +110,14 @@ Native choosers keep their platform behavior.
 | Sidebar entering | Menu over light paper | Menu over dark paper |
 | --- | --- | --- |
 | ![Sidebar in progress](images/motion-sidebar.png) | ![Light menu](images/motion-light.png) | ![Dark menu](images/motion-dark.png) |
+
+## Settings layout
+
+The [Apple settings guidance](https://developer.apple.com/design/human-interface-guidelines/settings)
+and [Rex settings categories](https://www.superlogical.com/rex/docs/reference/mac-settings)
+informed the dedicated window and short category list. The main workspace
+retains the quiet surfaces and keyboard emphasis of [Rex](https://www.superlogical.com/rex)
+and [Tern](https://stencil.so/tern). An opaque sidebar separates category
+selection from scope. Rows reserve a common value column and space for Reset.
+The preview uses the selected scope. Orange identifies the chosen category
+and scope. The [Editor capture](images/settings-editor.png) shows a workspace override.

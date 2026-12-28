@@ -8,6 +8,7 @@ mod recovery;
 mod rune_probe;
 mod search;
 mod session;
+mod settings;
 mod themes;
 mod view;
 mod watcher;
@@ -36,8 +37,6 @@ enum Action {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum InlineOp {
-    CreateFile { parent: PathBuf },
-    CreateDir { parent: PathBuf },
     Rename { target: PathBuf, is_dir: bool },
     Move { target: PathBuf, is_dir: bool },
 }
@@ -110,6 +109,7 @@ impl OpenDocument {
 }
 
 struct App {
+    settings: settings::Settings,
     docs: Vec<OpenDocument>,
     active: Option<DocId>,
     next_doc_id: u64,
@@ -136,6 +136,7 @@ impl Default for App {
         let id = DocId(1);
         let initial = OpenDocument::new(id, "", Document::default(), Mode::Hybrid, true);
         Self {
+            settings: Default::default(),
             docs: vec![initial],
             active: Some(id),
             next_doc_id: 2,
@@ -515,6 +516,7 @@ impl App {
     fn load_themes(&mut self) {
         let (themes, warnings) = self.config.themes();
         self.themes = themes;
+        self.refresh_settings_preview();
         for warning in warnings {
             self.push_error(warning);
         }
@@ -1203,19 +1205,35 @@ impl App {
     }
 
     fn start_create_file(&mut self, tx: &mut Tx) {
-        let Some(ws) = &self.workspace else {
-            return;
-        };
-        let parent = self.selected_parent_dir(ws);
-        self.start_inline(InlineOp::CreateFile { parent }, "", tx);
+        self.create_entry(false, tx);
     }
 
     fn start_create_dir(&mut self, tx: &mut Tx) {
-        let Some(ws) = &self.workspace else {
+        self.create_entry(true, tx);
+    }
+
+    fn create_entry(&mut self, folder: bool, tx: &mut Tx) {
+        if self.pending.is_some() || self.picking {
             return;
-        };
+        }
+        let Some(ws) = &self.workspace else { return };
         let parent = self.selected_parent_dir(ws);
-        self.start_inline(InlineOp::CreateDir { parent }, "", tx);
+        let ws = self.workspace.as_mut().unwrap();
+        match ws.create_untitled(&parent, folder) {
+            Ok((rel, warning)) => {
+                let path = ws.abs_path(&rel);
+                self.explorer.selected = Some(rel);
+                if folder {
+                    self.start_rename_selected(tx);
+                } else {
+                    self.open_file(path, Some(tx));
+                }
+                if let Some(w) = warning {
+                    self.push_error(w);
+                }
+            }
+            Err(e) => self.error = Some(e),
+        }
     }
 
     fn start_rename_selected(&mut self, tx: &mut Tx) {
@@ -1230,6 +1248,7 @@ impl App {
         };
         let name = entry.name.clone();
         let is_dir = entry.is_dir;
+        self.workspace.as_mut().unwrap().expand_ancestors(&sel);
         self.start_inline(
             InlineOp::Rename {
                 target: sel,
@@ -1287,10 +1306,16 @@ impl App {
         self.pending = None;
         self.error = None;
         self.explorer.visible = true;
+        let end = if matches!(op, InlineOp::Rename { is_dir: false, .. }) {
+            initial.rfind('.').unwrap_or(initial.len())
+        } else {
+            initial.len()
+        };
         self.explorer.inline = Some(op);
         self.explorer.input.replace_text(initial);
-        self.explorer.input.set_selection(0, initial.len());
+        self.explorer.input.set_selection(0, end);
         tx.focus_when_shown("explorer-input", false);
+        tx.scroll_center_unless_visible_in_instant("explorer-scroll", "explorer-input");
     }
 
     fn cancel_inline(&mut self, tx: &mut Tx) {
@@ -1309,24 +1334,7 @@ impl App {
             return;
         };
         match op {
-            InlineOp::CreateFile { parent } => match ws.create_file(&parent, &raw) {
-                Ok((rel, warning)) => {
-                    let abs = ws.abs_path(&rel);
-                    self.explorer.selected = Some(rel);
-                    self.error = warning;
-                    self.open_file(abs, Some(tx));
-                    return;
-                }
-                Err(e) => self.error = Some(e),
-            },
-            InlineOp::CreateDir { parent } => match ws.create_dir(&parent, &raw) {
-                Ok((rel, warning)) => {
-                    ws.expand(&rel);
-                    self.explorer.selected = Some(rel);
-                    self.error = warning;
-                }
-                Err(e) => self.error = Some(e),
-            },
+            InlineOp::Rename { ref target, .. } if target.file_name() == Some(raw.as_ref()) => (),
             InlineOp::Rename { target, .. } => match ws.rename_entry(&target, &raw) {
                 Ok((old_abs, new_abs, new_rel, warning)) => {
                     self.remap_open_documents(&old_abs, &new_abs, tx);
@@ -1519,6 +1527,10 @@ impl App {
                 _ => false,
             };
         }
+        if event.key == Key::Command(',') && !event.mods.shift {
+            self.open_settings(tx);
+            return true;
+        }
         if self.nav.panel.is_some() {
             return self.navigation_key(event, tx);
         }
@@ -1533,6 +1545,10 @@ impl App {
             }
             Key::Command('d') if shift && self.recovery.has_offers() && self.error.is_none() => {
                 self.forget(tx)
+            }
+            Key::Command('n') if !shift && self.workspace.is_some() => self.start_create_file(tx),
+            Key::Function(2) if self.workspace.is_some() && self.explorer.selected.is_some() => {
+                self.start_rename_selected(tx)
             }
             Key::Command('t') | Key::Command('n') if !shift => {
                 self.new_tab(tx);
@@ -1640,7 +1656,12 @@ fn initial() -> App {
             app.open_file(std::path::absolute(&path).unwrap_or(path), None);
             app.start_session(false);
         }
-    } else if app.config.effective().restore {
+    } else if app
+        .config
+        .effective()
+        .reopen_workspace
+        .unwrap_or(app.config.effective().restore)
+    {
         match app.config.load_last_workspace() {
             Ok(Some(ws_path)) => {
                 if std::fs::canonicalize(&ws_path).is_ok_and(|resolved| resolved != ws_path) {
@@ -1654,6 +1675,8 @@ fn initial() -> App {
             Ok(None) => app.start_session(true),
             Err(e) => app.push_error(e),
         }
+    } else if app.config.effective().restore {
+        app.start_session(true);
     }
 
     if app.workspace.is_none()
@@ -1675,6 +1698,10 @@ fn main() {
     spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)
+        .menu_item(
+            rune::MenuItem::new("Settings…", App::open_settings)
+                .key_equivalent("mod+,".parse().expect("settings shortcut")),
+        )
         .on_key_capture(App::unfocused_shortcut)
         .blur_policy(rune::BlurPolicy::Auto)
         .on_open_files(|s, paths, tx| {

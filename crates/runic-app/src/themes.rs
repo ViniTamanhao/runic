@@ -13,6 +13,7 @@ use std::{
 pub(super) struct Effects {
     pub animate: bool,
     pub glass: bool,
+    pub blur: bool,
 }
 
 impl Effects {
@@ -23,7 +24,8 @@ impl Effects {
     ) -> Self {
         Self {
             animate: config.effects && config.motion && !reduced,
-            glass: config.effects && blur_allowed,
+            glass: config.effects && blur_allowed && config.transparency.unwrap_or(true),
+            blur: config.blur.unwrap_or(true),
         }
     }
 
@@ -54,19 +56,32 @@ impl Effects {
     }
 
     pub fn overlay(self, panel: rune::El) -> rune::El {
-        // Keep labels readable over the document from the first interactive frame.
-        let mut transition = rune::Transition::offset(0., -4.);
-        transition.insertion.opacity = 0.88;
+        let mut transition = rune::Transition::offset(0., -10.)
+            .combined(rune::Transition::opacity())
+            .combined(rune::Transition::scale(0.985));
+        transition.insertion.opacity = 0.42;
         self.surface(panel, transition)
     }
 
     pub fn menu(self, panel: rune::El, t: Theme) -> rune::El {
+        let mut transition = rune::Transition::offset(0., -4.);
+        transition.insertion.opacity = 0.88;
+        self.surface(self.material(panel, t), transition)
+    }
+
+    pub fn search(self, panel: rune::El, t: Theme) -> rune::El {
+        self.overlay(self.material(panel, t))
+    }
+
+    fn material(self, panel: rune::El, t: Theme) -> rune::El {
         let panel = if self.glass {
-            panel.backdrop_blur(8.).fill(t.paper.alpha(0.93))
+            panel
+                .backdrop_blur(if self.blur { 8. } else { 0. })
+                .fill(t.paper.alpha(0.93))
         } else {
             panel.fill(t.paper)
         };
-        self.overlay(panel.shadow(4., 16., t.menu_shadow()))
+        panel.shadow(4., 16., t.menu_shadow())
     }
 
     pub fn tab(self, tab: rune::El) -> rune::El {

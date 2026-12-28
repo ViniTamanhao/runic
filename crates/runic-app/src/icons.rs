@@ -17,7 +17,7 @@ glyph!(
     "M11 6.5A4.5 4.5 0 1 1 2 6.5A4.5 4.5 0 1 1 11 6.5 M10 10L14 14"
 );
 glyph!(PLUS, "M3 8H13 M8 3V13");
-glyph!(CLOSE, "M4 4L12 12 M4 12L12 4");
+glyph!(CLOSE, "M4.5 4.5L11.5 11.5 M11.5 4.5L4.5 11.5");
 glyph!(UP, "M3 10L8 5L13 10");
 glyph!(DOWN, "M3 6L8 11L13 6");
 glyph!(RIGHT, "M6 3L11 8L6 13");
@@ -49,3 +49,7 @@ pub static TAB_RIGHT: Icon = Icon {
     view: 10.,
     body: r#"<path fill="currentColor" d="M0 0A10 10 0 0 0 10 10H0Z"/>"#,
 };
+glyph!(
+    SETTINGS,
+    "M2 4H5 M9 4H14 M2 12H7 M11 12H14 M5 4A2 2 0 1 0 9 4A2 2 0 1 0 5 4 M7 12A2 2 0 1 0 11 12A2 2 0 1 0 7 12"
+);

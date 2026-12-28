@@ -839,3 +839,41 @@ fn editor_view_memo_reuses_unchanged_and_invalidates_on_state_changes() {
     assert_eq!(visible_text(&rt, "editor"), "Hi See bold and bold");
     assert_eq!(rt.state.editor.revision(), 1);
 }
+
+#[test]
+fn unicode_bullets_checkboxes_and_multilingual_content_preserve_source_bytes() {
+    let source =
+        "# São Paulo · 東京\n\n- café and **日本語**\n- [X] مرحبا · Привет\n  * [ ] 👩🏽‍💻 notes\n";
+    let mut rt = mount(source);
+
+    let displayed = visible_text(&rt, "editor");
+    assert_eq!(
+        displayed,
+        "São Paulo · 東京\n\n• café and 日本語\n☑ مرحبا · Привет\n  ☐ 👩🏽‍💻 notes\n"
+    );
+    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(rt.state.editor.revision(), 0);
+
+    // Switching to Source and back preserves exact UTF-8 source bytes and glyphs.
+    rt.update(|s, _| s.editor.set_mode(Mode::Source));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), source);
+    rt.update(|s, _| s.editor.set_mode(Mode::Hybrid));
+    rt.frame(1. / 60.);
+    assert_eq!(visible_text(&rt, "editor"), displayed);
+    assert_eq!(rt.state.editor.source(), source);
+    assert_eq!(rt.state.editor.revision(), 0);
+
+    // Moving caret into the checked task reveals its syntax while keeping siblings replaced.
+    let target = source.find("مرحبا").unwrap();
+    rt.update(|s, tx| {
+        s.editor.focus(tx);
+        s.editor.set_caret(target);
+    });
+    rt.frame(1. / 60.);
+    let revealed = visible_text(&rt, "editor");
+    assert!(revealed.contains("• café and 日本語"), "{revealed:?}");
+    assert!(revealed.contains("- [X] مرحبا · Привет"), "{revealed:?}");
+    assert!(revealed.contains("☐ 👩🏽‍💻 notes"), "{revealed:?}");
+    assert_eq!(rt.state.editor.source(), source);
+}

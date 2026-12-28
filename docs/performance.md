@@ -1,3 +1,46 @@
+# v0.3.3 interaction measurements
+
+Linux x86_64, Nix development shell, Rune `e6de46ca13`. Compare tag
+`v0.3.2` (68c86ab) with ce9fbd4. Both ran `just profile`. To control
+for warmup, `python scripts/compare.py` rotated their optimized test
+executables over three fresh processes per version. Values are medians in
+milliseconds for mount, midpoint insertion and Left, including one Runtime
+frame. These isolated mounts have different font-cache warmup from the
+full profile suite.
+
+| Source bytes | v0.3.2 | v0.3.3 |
+| ---: | ---: | ---: |
+| 10,870 | 62.20 / 1.88 / 0.96 | 63.89 / 1.87 / 0.96 |
+| 104,352 | 66.38 / 4.79 / 3.69 | 68.27 / 4.97 / 4.04 |
+| 1,050,042 | 627.15 / 46.52 / 32.09 | 623.56 / 49.70 / 35.72 |
+
+The largest fixture contains 5,796 unordered markers. Insertion took
+6.8% longer and Left took 11.3% longer. The full profile suite also
+showed a slowdown on that input. Rune materializes replacement strings
+and rebuilds its display map when transforms change. The editor indexes
+task ownership during parsing and installs the smaller replacement set
+before concealment. Large-document parity remains open.
+
+Five alternating `--session` runs gave 100-tab mean switch medians of
+2.477 and 2.481 ms. Session RSS was 37,272 and 37,576 KiB. Across three
+`just profile` samples the median 100-tab animation tick rose from
+0.750 to 0.887 ms. The 1 MiB sidebar tick was 3.22 and 3.23 ms.
+
+## Native Wayland
+
+Three empty release launches per build with `scripts/native_profile.py`
+gave median first buffer commits of 39.59 and 44.01 ms. Median RSS was
+92,572 and 93,000 KiB and PSS was 59,871 and 60,271 KiB. Settled CPU
+ranged from 0 to 0.5% of one core for each version over two-second samples.
+
+The debug `scripts/native_motion.py` sidebar and menu replay measured
+301 and 299 within-burst Wayland buffer intervals. Median / p95 was
+16.74 / 28.20 ms and 16.76 / 29.34 ms. CPU was 43.6% and 44.7% of
+one core. Graphics engine time was 4.5% for both. An earlier candidate
+run reached 42.34 ms p95. These are client submissions, not compositor
+presentation times. Use the [search captures](rune.md#033-interaction-evidence)
+to inspect focus during animation.
+
 # v0.3.2 motion and resource measurements
 
 Linux x86_64 on the same Ryzen 7 5700U, Nix development shell, Rune
