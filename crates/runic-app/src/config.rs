@@ -1,5 +1,8 @@
 //! Typed, versioned TOML configuration and private XDG machine-local state.
-use crate::{document::Temporary, platform};
+use crate::{
+    document::{Document, Temporary},
+    platform,
+};
 use runic_edit::Mode;
 use std::{
     collections::HashSet,
@@ -505,6 +508,8 @@ pub struct ConfigStore {
     global_path: Option<PathBuf>,
     pub(super) state_path: Option<PathBuf>,
     workspace_path: Option<PathBuf>,
+    global_file: Document,
+    workspace_file: Document,
     pub global: LayerStatus,
     pub workspace: LayerStatus,
 }
@@ -565,9 +570,7 @@ impl ConfigStore {
         let mut store = Self {
             global_path,
             state_path,
-            workspace_path: None,
-            global: LayerStatus::Missing,
-            workspace: LayerStatus::Missing,
+            ..Self::default()
         };
         let warning = store.reload_global();
         (store, warning)
@@ -578,9 +581,7 @@ impl ConfigStore {
         let mut store = Self {
             global_path: Some(global_path),
             state_path: Some(state_path),
-            workspace_path: None,
-            global: LayerStatus::Missing,
-            workspace: LayerStatus::Missing,
+            ..Self::default()
         };
         let warning = store.reload_global();
         (store, warning)
@@ -591,7 +592,7 @@ impl ConfigStore {
             self.global = LayerStatus::Missing;
             return None;
         };
-        self.global = load_layer(path, false);
+        (self.global, self.global_file) = load_layer(path);
         match &self.global {
             LayerStatus::Invalid(msg) => Some(format!(
                 "Global config ignored ({}) · {msg}. Existing file preserved.",
@@ -604,6 +605,7 @@ impl ConfigStore {
     pub fn load_workspace(&mut self, root: &Path) -> Option<String> {
         let dir = root.join(".runic");
         let path = dir.join("config.toml");
+        self.workspace_file = Document::default();
         self.workspace_path = Some(path.clone());
         if let Ok(meta) = dir.symlink_metadata()
             && !meta.is_dir()
@@ -614,7 +616,7 @@ impl ConfigStore {
                 path.display()
             ));
         }
-        self.workspace = load_layer(&path, true);
+        (self.workspace, self.workspace_file) = load_layer(&path);
         match &self.workspace {
             LayerStatus::Invalid(msg) => Some(format!(
                 "Workspace config ignored ({}) · {msg}. Existing file preserved.",
@@ -627,6 +629,7 @@ impl ConfigStore {
     pub fn clear_workspace(&mut self) {
         self.workspace = LayerStatus::Missing;
         self.workspace_path = None;
+        self.workspace_file = Document::default();
     }
 
     pub fn effective(&self) -> EffectiveConfig {
@@ -638,51 +641,40 @@ impl ConfigStore {
         in_workspace: bool,
         mutate: impl FnOnce(&mut ConfigLayer),
     ) -> Result<(), String> {
-        if in_workspace {
-            let Some(path) = self.workspace_path.clone() else {
-                return Ok(());
-            };
-            if let LayerStatus::Invalid(reason) = &self.workspace {
-                return Err(format!(
-                    "Workspace config is malformed and was not overwritten · {reason}"
-                ));
-            }
-            if let Some(parent) = path.parent()
-                && let Ok(meta) = parent.symlink_metadata()
-                && !meta.is_dir()
-            {
-                return Err("Cannot save workspace config · .runic is not a directory".into());
-            }
-            if load_layer(&path, true) != self.workspace {
-                return Err("Configuration changed on disk · reopen before editing".into());
-            }
-            let mut layer = self.workspace.layer().cloned().unwrap_or_default();
-            mutate(&mut layer);
-            let toml = layer.to_toml();
-            write_atomic(&path, toml.as_bytes(), 0o755, 0o644)
-                .map_err(|e| format!("Cannot save workspace config {} · {e}", path.display()))?;
-            self.workspace = LayerStatus::Loaded(layer);
-            Ok(())
+        let (path, status, file, scope, mode) = if in_workspace {
+            (
+                &self.workspace_path,
+                &mut self.workspace,
+                &mut self.workspace_file,
+                "Workspace",
+                0o755,
+            )
         } else {
-            let Some(path) = self.global_path.clone() else {
-                return Ok(());
-            };
-            if let LayerStatus::Invalid(reason) = &self.global {
-                return Err(format!(
-                    "Global config is malformed and was not overwritten · {reason}"
-                ));
-            }
-            if load_layer(&path, false) != self.global {
-                return Err("Configuration changed on disk · reopen before editing".into());
-            }
-            let mut layer = self.global.layer().cloned().unwrap_or_default();
-            mutate(&mut layer);
-            let toml = layer.to_toml();
-            write_atomic(&path, toml.as_bytes(), 0o700, 0o600)
-                .map_err(|e| format!("Cannot save global config {} · {e}", path.display()))?;
-            self.global = LayerStatus::Loaded(layer);
-            Ok(())
+            (
+                &self.global_path,
+                &mut self.global,
+                &mut self.global_file,
+                "Global",
+                0o700,
+            )
+        };
+        let Some(path) = path else {
+            return Ok(());
+        };
+        if let LayerStatus::Invalid(reason) = status {
+            return Err(format!(
+                "{scope} config is malformed and was not overwritten · {reason}"
+            ));
         }
+        let mut layer = status.layer().cloned().unwrap_or_default();
+        mutate(&mut layer);
+        // Retain the exact loaded bytes and identity, including comments. Use
+        // the same exclusive creation and checked exchange as document saves.
+        prepare_parent(path, mode)
+            .and_then(|_| file.save(path.clone(), &layer.to_toml()))
+            .map_err(|e| format!("Cannot save {scope} config {} · {e}", path.display()))?;
+        *status = LayerStatus::Loaded(layer);
+        Ok(())
     }
 
     pub fn load_last_workspace(&self) -> Result<Option<PathBuf>, String> {
@@ -728,40 +720,18 @@ impl ConfigStore {
     }
 }
 
-fn load_layer(path: &Path, reject_symlink: bool) -> LayerStatus {
-    let meta = match path.symlink_metadata() {
-        Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return LayerStatus::Missing,
-        Err(e) => return LayerStatus::Invalid(e.to_string()),
-    };
-    if reject_symlink && !meta.is_file() {
-        return LayerStatus::Invalid("Expected a regular file, not a symlink or directory".into());
-    }
-    if !reject_symlink && meta.file_type().is_symlink() {
-        return LayerStatus::Invalid("Expected a regular file, not a symlink".into());
-    }
-    if !meta.is_file() {
-        return LayerStatus::Invalid("Expected a regular file".into());
-    }
-    let content = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == ErrorKind::InvalidData => {
-            return LayerStatus::Invalid("Expected valid UTF-8 TOML".into());
-        }
-        Err(e) => return LayerStatus::Invalid(e.to_string()),
-    };
-    match ConfigLayer::parse_toml(&content) {
-        Ok(layer) => LayerStatus::Loaded(layer),
-        Err(e) => LayerStatus::Invalid(e),
+fn load_layer(path: &Path) -> (LayerStatus, Document) {
+    match Document::open(path.to_owned()) {
+        Ok(file) => match ConfigLayer::parse_toml(&file.saved) {
+            Ok(layer) => (LayerStatus::Loaded(layer), file),
+            Err(reason) => (LayerStatus::Invalid(reason), Document::default()),
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => (LayerStatus::Missing, Document::default()),
+        Err(e) => (LayerStatus::Invalid(e.to_string()), Document::default()),
     }
 }
 
-pub(super) fn write_atomic(
-    path: &Path,
-    bytes: &[u8],
-    dir_mode: u32,
-    file_mode: u32,
-) -> io::Result<()> {
+fn prepare_parent(path: &Path, dir_mode: u32) -> io::Result<&Path> {
     let parent = path
         .parent()
         .ok_or_else(|| Error::other("Missing parent directory"))?;
@@ -782,6 +752,16 @@ pub(super) fn write_atomic(
     if !parent_meta.is_dir() {
         return Err(Error::other("Parent path is not a real directory"));
     }
+    Ok(parent)
+}
+
+pub(super) fn write_atomic(
+    path: &Path,
+    bytes: &[u8],
+    dir_mode: u32,
+    file_mode: u32,
+) -> io::Result<()> {
+    let parent = prepare_parent(path, dir_mode)?;
     if let Ok(existing) = path.symlink_metadata()
         && !existing.is_file()
     {

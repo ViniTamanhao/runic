@@ -97,3 +97,12 @@ the resolved theme slots. Reset a key to inherit the global preference or,
 when neither scope sets it, the theme value. The line box grows to fit the
 larger writing or code size. The typeface control switches between sans and
 the theme's code face. Use a theme file for a specific installed family.
+
+### Effective values in 0.3.4
+
+Increasing line height starts from the rendered line box. Its minimum is
+the largest of 16 points, the writing size and the code size. The stored
+height can remain lower until explicitly changed. The steppers disable
+directions that would exceed the limits. The tree uses the full accent for
+keyboard focus. Contrast validation covers foreground colors on paper,
+wash and selection. Check composited hover and search overlays separately.

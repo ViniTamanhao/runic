@@ -1,6 +1,6 @@
 # Workspaces, tabs and search
 
-Runic.md supports local-directory workspaces, a keyboard-accessible file explorer sidebar, and typed, versioned TOML configuration while keeping single-file standalone editing and the embeddable `runic-edit` engine independent.
+Runic supports local-directory workspaces, a keyboard-accessible file explorer sidebar, and typed, versioned TOML configuration while keeping single-file standalone editing and the embeddable `runic-edit` engine independent.
 
 Paths below use Linux XDG defaults. See [platforms](platforms.md) for macOS Application Support directories and filesystem guarantees.
 
@@ -35,11 +35,13 @@ The left sidebar presents a hierarchical tree of the active workspace directory:
 - **Refresh and external modifications**: Inotify refreshes the tree automatically. Users can also refresh the tree (`F5` or sidebar **Refresh**) to pick up external filesystem changes while preserving directory expand/collapse state for directories that still exist. Unreadable subdirectories are surfaced cleanly without aborting the rest of the scan.
 - **Keyboard navigation**: When the explorer tree is focused, `Up`/`Down` moves selection, `Right` expands a directory or steps into its first child, `Left` collapses an expanded directory or moves to its parent, `Enter` toggles a directory or opens the selected Markdown file, `F2` starts inline rename, `Delete` requests confirmed deletion, and `Esc` returns focus to the editor. Except for F2, explorer keys are scoped to explorer focus and never interfere with editor shortcuts, selection, or undo history.
 
-### Creating and renaming
+### Creating, renaming and moving
 
 Ctrl+N or the tab plus button creates a workspace note in the selected folder, beside the selected file, or at the root. The first name is `Untitled.md`, followed by `Untitled 2.md` and so on. A folder starts as `Untitled Folder` and enters rename immediately. Escape retains the created folder. Ctrl+T always creates an unsaved tab. Outside a workspace Ctrl+N also creates an unsaved tab.
 
-Click the selected label, choose Rename from the context menu or press F2. The inline field selects the stem while keeping the extension editable. Enter commits and Escape cancels. Click the disclosure icon to toggle an already selected folder. Move retains its destination prompt.
+Click the selected label, choose Rename from the context menu or press F2. The filename becomes editable in place with the stem selected and the extension editable. Enter commits; Escape or clicking elsewhere cancels uncommitted changes while letting the clicked control, file, tab or editor act on the first click. Click the disclosure icon to toggle an already selected folder.
+
+Hold and drag any file or folder past a 6-point movement threshold to move it into another folder or the workspace root (onto the **Files** header, empty tree space, or a root-level row). The scroll container supports edge auto-scroll during drags, and hovering a collapsed folder auto-expands it after 550 ms. Files and empty folders move immediately; moving a **non-empty folder** (checked against the filesystem, including hidden and non-Markdown contents) requires explicit modal confirmation naming source and destination. The keyboard-accessible **Move…** prompt routes through the exact same validation and confirmation policy. Escape, invalid destinations (self, descendants, current parent, collisions, symlinks, workspace root) and cancelled confirmations leave the filesystem unchanged. Source, destination and confirmation conditions are revalidated immediately before committing via `Workspace::move_entry`.
 
 ### Safety guarantees for file operations
 
@@ -173,9 +175,9 @@ reopen_workspace = true # global startup choice, defaults to restore
 - Settings writes to the selected scope. Toolbar and mode shortcuts write to the workspace when one is open and otherwise to the global file. Reset removes keys in that scope. Writes serialize the typed layer, so comments and whitespace in config.toml may change. Theme files remain untouched.
 - Startup checks the global `reopen_workspace` before reading a workspace. Turning it off while leaving `restore` on reopens the standalone session. An explicit CLI path still wins.
 - **Failure safety**: Missing config files fall back cleanly to defaults. Malformed TOML, invalid values, unknown keys, or unsupported `version` numbers are rejected with a clear non-fatal diagnostic, fall back to the next valid layer, and are **never silently overwritten** by Runic.
-- **Durable writes**: Config and state files are written atomically via temporary sibling file, `sync_all`, atomic `rename`, and parent directory sync.
+- **Durable writes**: Both paths sync the new sibling and its parent directory. State uses atomic rename. Config uses exclusive creation (0600) or checked exchange preserving existing permissions. A changed identity or even a comment-only edit since load blocks replacement. Reopen the workspace or restart for global changes. If a writer wins during exchange, inspect the retained sibling named in the error. Successful preference writes serialize typed values and do not preserve prior comments.
 
 ## Known limitations and deferred functionality
 
-- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.3.
-- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, and mobile support are out of scope for v0.3.3.
+- **Split views**: Single-pane tab editing only; split panes and multiple editor windows are out of scope for v0.3.4.
+- **Deferred features**: Backlinks, wikilinks, graph views, plugins, sync providers, and mobile support are out of scope for v0.3.4.

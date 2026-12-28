@@ -10,6 +10,12 @@ The local dependency direction is `runic-app → runic-edit → runic-markdown`.
 
 Each `Editor` maintains one private `ParseCache`. Each render or formatting call compares its cached source key byte for byte with Rune's committed text. On mismatch it drops old vectors before a full reparse and builds a pure document-only per-owner marker index. Matching bytes imply the same Markdown structure even with a different history; spans, line fills, concealed ranges and highlights are recomputed from current focus, selection, theme, mode and search state whenever any presentation input changes, while `EditorView::build` memoizes the decorated field subtree behind a lightweight wrapper with `rune::memo` so unchanged editor frames skip presentation rebuilds. Hybrid concealment ranges are sorted by starting byte before handoff to Rune. This costs at most $O(N \log N)$ and lets Rune skip its general sort.
 
+The presentation pass skips redundant italic spans inside quotes and secondary
+bullet colors already supplied by a quote. It merges adjacent concealed ranges
+only at field handoff. Public marker inspection retains individual boundaries.
+The public display map merges the two ordered streams in linear time. Per-line
+wrap offsets are derived anew from the marker, reveal state and body size.
+
 ## Visual boundaries
 
 `runic-edit::Theme` supplies semantic colors, type scales, spacing and shared geometry to the writing field and Find. Hosts can override it per editor. Only the app chooses system appearance or persisted overrides, resolves compact toolbar layouts and supplies static Rune icons. Buttons preserve pointer focus and use Rune keyboard traversal. Search and confirmation surfaces reuse these tokens without sharing navigation state. No appearance data enters the parser or revision counter.
@@ -48,6 +54,7 @@ In `Mode::Hybrid` (**Live Preview**), `runic-edit` computes structural spans, li
 - Inactive `Strong`, `Emphasis`, `InlineCode`, ATX/Setext `Heading` markers (including separating space or underline newline), non-empty `Link` brackets/suffixes, `BlockQuote` `> ` prefixes and non-empty closed `FencedCode` fence lines are passed to Rune's `El::conceal` so they occupy zero visual advance.
 - Unordered item prefixes and task markers use Rune field replacements. The owner index associates each task with its item across intervening paragraphs. Active items and search hits retain raw syntax. The field and public DisplayMap use the same source ranges. Strict glyph presses invoke a pure parsed-task edit and the normal change callback.
 - Any construct touched by the focused caret (`start..=end`), overlapped by a non-empty selection (`lo < end && hi > start`), or whose concealable marker is overlapped by an active search match reveals its full syntax in warm orange.
+- **Transient list-dash presentation**: `runic-markdown` preserves strict CommonMark §4.3 Setext heading semantics (`Testing phrase\n-` parses as `Kind::Heading(2)`). In Live Preview only, `runic-edit` suppresses premature H2 styling while a single `-` (and optional trailing spaces) is actively typed on the line after a paragraph to start an unordered list, without mutating bytes or inserting blank lines. Completing `- item` yields a normal list; typing a second `-`, pressing Enter, moving the caret away, losing focus, switching to Markdown mode, or opening existing single-dash/multiline Setext documents immediately renders normal Setext headings.
 - `Editor::display_map()`, `source_to_visual()` and `visual_to_source()` expose Rune's `DisplayMap` for source-to-visual coordinate translation.
 - Presentation changes never mutate committed source bytes, undo history, dirty state or crash recovery timers. Mode switches request post-layout caret following via `TextHighlight::caret` and `Tx::read_highlights_after_layout_erased`.
 
@@ -55,7 +62,7 @@ In `Mode::Hybrid` (**Live Preview**), `runic-edit` computes structural spans, li
 
 `runic-app` owns a collection of `OpenDocument` instances (`Vec<OpenDocument>` plus `active: Option<DocId>`). Each open document owns an independent `runic-edit::Editor` (committed text, selection, caret, undo/redo history, parse cache and `SearchState`), a stable `DocId`, its saved UTF-8 snapshot/path/stamp (`Document`), and its tracked vertical scroll position. Only the active document's `Editor` is mounted in the Rune view tree; inactive editors remain intact in memory without intercepting input or rendering.
 
-Dirty state compares actual bytes per document (`open_doc.doc.dirty(open_doc.editor.source())`) and caches the result per `(editor.revision(), doc.saved_gen())` so undoing back to the saved snapshot clears that tab's dot while repeated view renders stay $O(1)$. Tab items and explorer rows are memoized per item with `rune::memo` so tab switching rebuilds only the changing chrome. Opening an already-open path (matched via canonicalized/absolute path) activates its existing tab instead of creating a duplicate. Failed reads preserve all open documents. Save and Save As target only the active document; Save As rejects destinations already owned by another open document. Closing a dirty tab offers Save, Discard or Cancel; closing or switching workspaces and quitting inspect every affected open document before discarding anything. Closing the final tab enters a usable empty state (`active == None`).
+Dirty state compares actual bytes per document (`open_doc.doc.dirty(open_doc.editor.source())`) and caches the result per `(editor.revision(), doc.saved_gen())` so undoing back to the saved snapshot clears that tab's dot while repeated view renders stay $O(1)$. Tab items and explorer rows are memoized per item with `rune::memo` so tab switching and explorer drag hover rebuild only the changing chrome. Opening an already-open path (matched via canonicalized/absolute path) activates its existing tab instead of creating a duplicate. Failed reads preserve all open documents. Save and Save As target only the active document; Save As rejects destinations already owned by another open document. Closing a dirty tab, closing or switching workspaces, quitting, deleting entries, and moving non-empty folders present a centered modal `alertdialog` over the stationary mounted writing surface with safe default focus (`Save` for dirty tab close; `Cancel` for destructive or non-empty folder moves) and never discard data on focus loss. Closing the final tab enters a usable empty state (`active == None`).
 
 Save writes a private, exclusively created sibling. Existing documents require the same inode, device, timestamp, owner, group, mode, link count and contents, plus write permission. Reject hard links, special bits, ACLs and extended attributes. Linux allows matching SELinux labels on both files. Recheck the pair after exchange. Custom labeling is never copied. Copy ordinary permission bits, sync the staged file and use rustix `renameat_with`. A new path requires `NOREPLACE`. `EXCHANGE` preserves a racing replacement under the staging name for a second comparison. Sync the directory before checking the displaced file and installed identity. Report the retained path on failure. Otherwise unlink the displaced version, sync the directory again and verify installed identity and bytes before updating the baseline.
 
@@ -108,8 +115,19 @@ The primary app requests a Rune `SharedWindowSpec` through `Tx::open_shared_wind
 The settings view has its own focus and layout. The shared app holds the selected
 category, scope, error and open flag. Repeated requests focus the existing window.
 The close callback clears the flag. The app reuses ConfigStore for writes,
-checks the loaded layer against disk first and applies the merged result only
-after successful persistence. This check detects changed values and malformed
-files, but does not serialize concurrent writers. Appearance slots for the
+keeps a separate Document baseline for each loaded TOML file and applies the
+merged result only after successful persistence. The parser reads that exact
+snapshot. Missing layers use exclusive creation. Existing layers use the same
+conflict checks and recoverable exchange as documents. Machine-local state
+retains its separate atomic replacement policy. Appearance slots for the
 global preview are resolved outside rendering while the window is open.
 Session restoration and recovery remain independent.
+
+### Search allocation in 0.3.4
+
+A Unicode fold that preserves one scalar of equal UTF-8 width preserves
+byte offsets. In that case the literal matcher can scan the folded text
+directly. At the first width change or multi-scalar expansion the matcher
+materializes an offset table and rejects partial expansions. Before this
+point the identity mapping is read only at UTF-8 boundaries. A query for
+one s cannot select half of ß even though ss has the same byte length.

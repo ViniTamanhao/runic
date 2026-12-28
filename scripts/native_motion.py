@@ -59,6 +59,9 @@ def replay(binary, enabled):
         if not surfaces:
             raise RuntimeError("Expected Wayland client trace with HH:MM:SS timestamps")
         times = max(surfaces.values(), key=len)
+        intervals = [b-a for a,b in zip(times, times[1:]) if a-times[0] > 1800]
+        print("All intervals including pauses, max ms", max(intervals, default=None),
+              "gaps >=100ms", [round(g, 2) for g in intervals if g >= 100])
         gaps = sorted(b-a for a,b in zip(times, times[1:]) if 0 < b-a < 100 and a-times[0] > 1800)
         print(binary, enabled, "CPU core %", round(100*(cpu_end-cpu)/(end-start), 1),
               "gfx %", round(100*(gpu_end-gpu)/(end-start), 1) if gpu is not None and gpu_end is not None else "unavailable",

@@ -1,5 +1,5 @@
-use super::{Action, App, InlineOp, icons, themes::Effects};
-use rune::{Anim, Cx, El, ScrollPos, Tx, col, icon, memo, row, text, text_input};
+use super::{Action, App, DragEntry, InlineOp, icons, themes::Effects};
+use rune::{Anim, Cx, DragAutoScroll, El, ScrollPos, Tx, col, icon, memo, row, text, text_input};
 use runic_edit::{Mode, Theme};
 use std::{
     fmt::Write as _,
@@ -125,7 +125,6 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .role("button")
                 .focusable(true)
                 .label(name)
-                .checked(active)
                 .preserve_focus_on_press(true)
                 .center_y()
                 .gap(t.space(1.5))
@@ -139,7 +138,13 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
                 .hover_fill(t.hover())
                 .hover_motion(motion, motion)
-                .on_press(action);
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.dismiss_inline_rename();
+                    action(s, tx);
+                });
+            if matches!(key, "source" | "hybrid" | "case" | "find" | "sidebar") {
+                control = control.checked(active);
+            }
             if active {
                 control = control.fill(t.selection);
             }
@@ -294,129 +299,7 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
         ),
     );
 
-    if let Some(action) = &state.pending {
-        match action {
-            Action::CloseTab(id) => {
-                let name = state
-                    .docs
-                    .iter()
-                    .find(|d| d.id == *id)
-                    .map(|d| d.base_name())
-                    .unwrap_or_else(|| "Untitled".into());
-                let message = format!("Save changes to {name} before closing?");
-                root = root.child(
-                    bar()
-                        .key("pending-bar")
-                        .fill(t.wash)
-                        .child(
-                            text(message)
-                                .wrap_anywhere()
-                                .font(t.label)
-                                .color(t.ink)
-                                .grow(1.)
-                                .min_w(0.),
-                        )
-                        .child(button(
-                            "save-close",
-                            "Save",
-                            true,
-                            App::save_and_close_pending,
-                        ))
-                        .child(button("discard", "Discard", false, App::confirm_pending))
-                        .child(button("cancel", "Cancel", false, App::escape)),
-                );
-            }
-            _ => {
-                let (message, confirm_label) = match action {
-                    Action::CloseTab(_) => unreachable!(),
-                    Action::OpenWorkspace(_) => {
-                        let n = state.dirty_count();
-                        let msg = if n == 1 {
-                            "Discard unsaved edits and switch workspace?".to_owned()
-                        } else {
-                            format!("Discard unsaved edits in {n} documents and switch workspace?")
-                        };
-                        (msg, "Discard")
-                    }
-                    Action::CloseWorkspace => {
-                        let n = state.dirty_workspace_count();
-                        let msg = if n == 1 {
-                            "Discard unsaved workspace edits and close the workspace?".to_owned()
-                        } else {
-                            format!(
-                                "Discard unsaved edits in {n} workspace documents and close the workspace?"
-                            )
-                        };
-                        (msg, "Discard")
-                    }
-                    Action::DeleteEntry(rel) => {
-                        let affected_dirty = state
-                            .workspace
-                            .as_ref()
-                            .map(|ws| {
-                                let target = ws.abs_path(rel);
-                                state
-                                    .docs
-                                    .iter()
-                                    .filter(|d| {
-                                        d.dirty()
-                                            && d.doc.path.as_deref().is_some_and(|p| {
-                                                crate::workspace::path_affected_by_delete(
-                                                    p, &target,
-                                                )
-                                            })
-                                    })
-                                    .count()
-                            })
-                            .unwrap_or(0);
-                        let msg = if affected_dirty == 1 {
-                            format!(
-                                "Delete {} from disk? 1 unsaved document will stay open as Untitled.",
-                                rel.display()
-                            )
-                        } else if affected_dirty > 1 {
-                            format!(
-                                "Delete {} from disk? {affected_dirty} unsaved documents will stay open as Untitled.",
-                                rel.display()
-                            )
-                        } else {
-                            format!("Delete {} from disk? This cannot be undone.", rel.display())
-                        };
-                        (msg, "Delete")
-                    }
-                    Action::Quit => {
-                        let n = state.dirty_count();
-                        let msg = if n <= 1 {
-                            "Discard unsaved edits and quit?".to_owned()
-                        } else {
-                            format!("Discard unsaved edits in {n} documents and quit?")
-                        };
-                        (msg, "Discard")
-                    }
-                };
-                root = root.child(
-                    bar()
-                        .key("pending-bar")
-                        .fill(t.wash)
-                        .child(
-                            text(message)
-                                .wrap_anywhere()
-                                .font(t.label)
-                                .color(t.ink)
-                                .grow(1.)
-                                .min_w(0.),
-                        )
-                        .child(button("cancel", "Cancel", true, App::escape))
-                        .child(button(
-                            "discard",
-                            confirm_label,
-                            false,
-                            App::confirm_pending,
-                        )),
-                );
-            }
-        }
-    } else if let Some(error) = &state.error {
+    if let Some(error) = &state.error {
         root = root.child(
             bar()
                 .key("error-bar")
@@ -586,7 +469,352 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
     if let Some(menu) = &state.menu {
         root = root.child(menu.render(state, t, effects));
     }
+    if let Some(action) = &state.pending {
+        root = root.child(confirm_dialog_view(
+            state,
+            action,
+            t,
+            dark,
+            effects,
+            cx.window_size(),
+        ));
+    }
     root
+}
+
+fn confirm_dialog_view(
+    state: &App,
+    action: &Action,
+    t: Theme,
+    dark: bool,
+    effects: Effects,
+    (window_w, _): (f32, f32),
+) -> El {
+    let motion = effects.feedback();
+    let danger = Effects::destructive(t);
+    #[derive(Clone, Copy)]
+    enum Kind {
+        Primary,
+        Secondary,
+        Destructive,
+    }
+    let dialog_btn = |key: &'static str,
+                      label: &'static str,
+                      kind: Kind,
+                      is_default: bool,
+                      run: fn(&mut App, &mut Tx)| {
+        let (fg, bg, hover) = match kind {
+            Kind::Primary => (t.accent, t.selection, t.accent.alpha(0.16)),
+            Kind::Secondary => (t.ink, t.wash, t.hover()),
+            Kind::Destructive => (danger, danger.alpha(0.10), danger.alpha(0.18)),
+        };
+        let mut el = row()
+            .key(key)
+            .role("button")
+            .focusable(true)
+            .label(label)
+            .center()
+            .px(14.)
+            .h(32.)
+            .radius(t.radius)
+            .fill(bg)
+            .hover_fill(hover)
+            .hover_motion(motion, motion)
+            .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
+            .child(text(label).font(t.label).color(fg))
+            .on_press(run);
+        if is_default {
+            el = el.default_button();
+        }
+        el
+    };
+
+    let (title, detail, actions): (String, String, El) = match action {
+        Action::CloseTab(id) => {
+            let name = state
+                .docs
+                .iter()
+                .find(|d| d.id == *id)
+                .map(|d| d.base_name())
+                .unwrap_or_else(|| "Untitled".into());
+            let title = format!("Save changes to {name}?");
+            let detail =
+                format!("Your changes to {name} will be lost if you close without saving.");
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Secondary,
+                    false,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "save-close",
+                    "Save",
+                    Kind::Primary,
+                    true,
+                    App::save_and_close_pending,
+                ));
+            (title, detail, actions)
+        }
+        Action::OpenWorkspace(_) => {
+            let n = state.dirty_count();
+            let detail = if n == 1 {
+                let name = state
+                    .docs
+                    .iter()
+                    .find(|d| d.dirty())
+                    .map(|d| d.base_name())
+                    .unwrap_or_else(|| "1 document".into());
+                format!("Unsaved changes in {name} will be discarded if you switch workspaces.")
+            } else {
+                format!(
+                    "Unsaved changes in {n} documents will be discarded if you switch workspaces."
+                )
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            ("Switch workspace?".into(), detail, actions)
+        }
+        Action::CloseWorkspace => {
+            let n = state.dirty_workspace_count();
+            let detail = if n == 1 {
+                let name = state
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| {
+                        state.docs.iter().find(|d| {
+                            d.dirty() && d.doc.path.as_deref().is_some_and(|p| ws.contains_path(p))
+                        })
+                    })
+                    .map(|d| d.base_name())
+                    .unwrap_or_else(|| "1 workspace document".into());
+                format!("Unsaved changes in {name} will be discarded if you close this workspace.")
+            } else {
+                format!(
+                    "Unsaved changes in {n} workspace documents will be discarded if you close this workspace."
+                )
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            ("Close workspace?".into(), detail, actions)
+        }
+        Action::DeleteEntry(rel) => {
+            let affected_dirty = state
+                .workspace
+                .as_ref()
+                .map(|ws| {
+                    let target = ws.abs_path(rel);
+                    state
+                        .docs
+                        .iter()
+                        .filter(|d| {
+                            d.dirty()
+                                && d.doc.path.as_deref().is_some_and(|p| {
+                                    crate::workspace::path_affected_by_delete(p, &target)
+                                })
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            let name = rel
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| rel.display().to_string());
+            let detail = if affected_dirty == 1 {
+                format!(
+                    "{} will be permanently deleted from disk. 1 unsaved document will stay open as Untitled.",
+                    rel.display()
+                )
+            } else if affected_dirty > 1 {
+                format!(
+                    "{} will be permanently deleted from disk. {affected_dirty} unsaved documents will stay open as Untitled.",
+                    rel.display()
+                )
+            } else {
+                format!(
+                    "{} will be permanently deleted from disk. This cannot be undone.",
+                    rel.display()
+                )
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Delete",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            (format!("Delete {name}?"), detail, actions)
+        }
+        Action::MoveEntry { source, dest_dir } => {
+            let name = source
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| source.display().to_string());
+            let dest_label = if dest_dir.as_os_str().is_empty() {
+                "the workspace root".to_owned()
+            } else {
+                dest_dir.display().to_string()
+            };
+            let detail = format!(
+                "Move {} and all of its contents into {dest_label}?",
+                source.display()
+            );
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "confirm-move",
+                    "Move",
+                    Kind::Secondary,
+                    false,
+                    App::confirm_pending,
+                ));
+            (format!("Move {name}?"), detail, actions)
+        }
+        Action::Quit => {
+            let n = state.dirty_count();
+            let detail = if n <= 1 {
+                let name = state
+                    .docs
+                    .iter()
+                    .find(|d| d.dirty())
+                    .map(|d| d.base_name())
+                    .unwrap_or_else(|| "1 document".into());
+                format!("Unsaved changes in {name} will be discarded if you quit.")
+            } else {
+                format!("Unsaved changes in {n} documents will be discarded if you quit.")
+            };
+            let actions = row()
+                .w_full()
+                .pt(4.)
+                .center_y()
+                .gap(t.space(2.))
+                .child(row().grow(1.))
+                .child(dialog_btn(
+                    "cancel",
+                    "Cancel",
+                    Kind::Primary,
+                    true,
+                    App::escape,
+                ))
+                .child(dialog_btn(
+                    "discard",
+                    "Discard",
+                    Kind::Destructive,
+                    false,
+                    App::confirm_pending,
+                ));
+            ("Quit Runic?".into(), detail, actions)
+        }
+    };
+
+    let card_w = (window_w - 32.).clamp(280., 420.);
+    let card = col()
+        .key("confirm-dialog")
+        .role("alertdialog")
+        .label(title.clone())
+        .on_key_preview(App::pending_key)
+        .modal_tx(false, App::escape)
+        .w(card_w)
+        .padding(20.)
+        .gap(t.space(2.5))
+        .radius(t.radius + 5.)
+        .child(
+            text(title)
+                .font(t.interface(Theme::PANEL))
+                .color(t.ink)
+                .wrap_anywhere(),
+        )
+        .child(
+            text(detail)
+                .font(t.label)
+                .color(t.secondary)
+                .wrap_anywhere(),
+        )
+        .child(actions);
+
+    effects.backdrop(
+        col()
+            .key("confirm-backdrop")
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .center()
+            .fill(effects.scrim(dark))
+            .child(effects.dialog(card, t)),
+    )
 }
 
 fn tab_bar_view(state: &App, t: Theme, effects: Effects, tab_width: u16) -> El {
@@ -643,6 +871,13 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, tab_width: u16) -> El {
                     .h(TAB_HEIGHT - TAB_BASE)
                     .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
 
+                if is_dirty || open.external {
+                    select = select.description_static(match (is_dirty, open.external) {
+                        (true, true) => "Unsaved edits and external changes",
+                        (true, false) => "Unsaved edits",
+                        _ => "Changed on disk",
+                    });
+                }
                 if open.external {
                     select =
                         select.child(text("!").font(t.interface(Theme::CAPTION)).color(t.code));
@@ -674,10 +909,9 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, tab_width: u16) -> El {
                     .focusable(true)
                     .label(format!("Close {title}"))
                     .preserve_focus_on_press(true)
-                    .center_y()
+                    .center()
                     .w(TAB_CLOSE)
                     .h(TAB_CLOSE)
-                    .px((TAB_CLOSE - ICON_SIZE) / 2.)
                     .shrink_by(0.)
                     .mr(4.)
                     .radius(t.radius)
@@ -820,11 +1054,7 @@ fn empty_state_view(state: &App, t: Theme, motion: Anim) -> El {
         .h_full()
         .center()
         .gap(t.space(4.0))
-        .child(
-            text("Runic.md")
-                .font(t.interface(Theme::TITLE))
-                .color(t.ink),
-        )
+        .child(text("Runic").font(t.interface(Theme::TITLE)).color(t.ink))
         .child(actions)
 }
 
@@ -935,13 +1165,12 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 .focusable(true)
                 .label(label)
                 .preserve_focus_on_press(true)
-                .mx(6.)
-                .px(8.)
+                .w_full()
+                .px(14.)
                 .h(SIDEBAR_ROW)
                 .center_y()
                 .gap(t.space(1.5))
-                .radius(t.radius)
-                .hover_fill(t.hover())
+                .hover_fill(t.ink.alpha(0.05))
                 .hover_motion(motion, motion)
                 .child(icon(glyph, 16.).color(t.secondary))
                 .child(text(label).font(t.label).color(t.ink).grow(1.))
@@ -955,16 +1184,39 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
     }
     panel = panel.child(row().mx(14.).my(6.).h(1.).fill(t.divider()));
 
+    let root_drop_active = state
+        .explorer
+        .drop_target
+        .as_deref()
+        .is_some_and(|p| p.as_os_str().is_empty());
+
     panel = panel.child(
         row()
+            .key("ws-files-header")
             .w_full()
             .px(8.)
             .pl(14.)
             .center_y()
+            .fill(if root_drop_active {
+                t.selection
+            } else {
+                t.wash
+            })
+            .accepts_payload(|s: &App, p| s.can_drop_entry(p, std::path::Path::new("")))
+            .on_payload_hover(|s: &mut App, hover, tx| {
+                s.on_drag_hover(std::path::PathBuf::new(), hover, tx)
+            })
+            .on_payload_drop(|s: &mut App, payload, _, tx| {
+                s.on_drag_drop(payload, std::path::PathBuf::new(), tx)
+            })
             .child(
                 text("Files")
                     .font(t.interface(Theme::BADGE))
-                    .color(t.secondary)
+                    .color(if root_drop_active {
+                        t.accent
+                    } else {
+                        t.secondary
+                    })
                     .grow(1.),
             )
             .child(small_button(
@@ -1035,50 +1287,77 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .px(6.)
-        .py(6.)
-        .scroll(Default::default());
+        .py(4.)
+        .scroll(Default::default())
+        .scroll_drag_auto_scroll(DragAutoScroll::new(36., 420.))
+        .accepts_payload(|s: &App, p| s.can_drop_entry(p, std::path::Path::new("")))
+        .on_payload_hover(|s: &mut App, hover, tx| {
+            s.on_drag_hover(std::path::PathBuf::new(), hover, tx)
+        })
+        .on_payload_drop(|s: &mut App, payload, _, tx| {
+            s.on_drag_drop(payload, std::path::PathBuf::new(), tx)
+        });
 
+    let drag_source = state.explorer.dragging.as_deref();
+    let drop_target = state.explorer.drop_target.as_deref();
     let mut row_els = Vec::new();
     ws.visit_visible_rows(|entry, depth, expanded| {
         let is_active = !entry.is_dir && active_rel.as_deref() == Some(entry.rel.as_path());
         let is_selected = selected_rel == Some(entry.rel.as_path());
+        let is_drag_source = drag_source == Some(entry.rel.as_path());
+        let is_drop_target = entry.is_dir && drop_target == Some(entry.rel.as_path());
+        // Keep a usable label and rename field even for very deep folders.
+        let indent = 14. + depth.min(7) as f32 * 14.;
         let row_key = StackKey::new("tree-row-", row_els.len() as u64);
-        if matches!(&state.explorer.inline,Some(InlineOp::Rename{target,..}) if *target==entry.rel)
+        let symbol = if !entry.is_dir {
+            &icons::NOTE
+        } else if expanded {
+            &icons::DOWN
+        } else {
+            &icons::RIGHT
+        };
+        let fill = if is_drop_target || is_active {
+            t.selection
+        } else if is_selected {
+            t.ink.alpha(0.08)
+        } else {
+            t.wash
+        };
+        let fg = if entry.unreadable {
+            t.code
+        } else if is_drop_target || is_active {
+            t.accent
+        } else {
+            t.ink
+        };
+        if matches!(&state.explorer.inline, Some(InlineOp::Rename { target, .. }) if *target == entry.rel)
         {
             row_els.push(
                 row()
+                    .key(row_key.as_str())
                     .w_full()
                     .h(SIDEBAR_ROW)
-                    .pl(8. + depth as f32 * 14.)
+                    .pl(indent)
+                    .pr(8.)
                     .center_y()
                     .gap(t.space(1.5))
-                    .child(
-                        icon(
-                            if entry.is_dir {
-                                &icons::FOLDER
-                            } else {
-                                &icons::NOTE
-                            },
-                            16.,
-                        )
-                        .color(t.secondary),
-                    )
+                    .fill(t.ink.alpha(0.06))
+                    .child(icon(symbol, 16.).color(fg))
                     .child(
                         text_input(&state.explorer.input, t.label)
                             .key("explorer-input")
-                            .label("Rename entry")
+                            .label(format!("Rename {}", entry.name))
                             .single_line()
                             .grow(1.)
                             .min_w(0.)
-                            .px(4.)
-                            .py(2.)
                             .focus_ring(Theme::FOCUS_WIDTH, Theme::FOCUS_INSET, t.accent)
-                            .focus_ring_always()
-                            .fill(t.paper)
-                            .radius(t.radius)
                             .color(t.ink)
-                            .caret(t.caret, t.selection)
+                            .caret(t.caret, t.accent.alpha(0.24))
+                            .on_focus_change(|s: &mut App, focused, _tx| {
+                                if !focused {
+                                    s.dismiss_inline_rename();
+                                }
+                            })
                             .on_edit(|s: &mut App| &mut s.explorer.input),
                     ),
             );
@@ -1095,81 +1374,129 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 entry.unreadable,
                 is_active,
                 is_selected,
+                is_drag_source,
+                is_drop_target,
                 theme_key,
             ),
             || {
-                let symbol = if !entry.is_dir {
-                    &icons::NOTE
-                } else if expanded {
-                    &icons::DOWN
-                } else {
-                    &icons::RIGHT
-                };
                 let display = if entry.unreadable {
                     format!("{} (unreadable)", entry.name)
                 } else {
                     entry.name.clone()
                 };
-                let fill = if is_active {
+                let hover = if is_drop_target || is_active {
                     t.selection
                 } else if is_selected {
-                    t.active_fill()
+                    t.ink.alpha(0.11)
                 } else {
-                    t.wash
-                };
-                let fg = if entry.unreadable {
-                    t.code
-                } else if is_active {
-                    t.accent
-                } else {
-                    t.ink
+                    t.ink.alpha(0.05)
                 };
                 let rel = entry.rel.clone();
                 let target = rel.clone();
                 let label_target = rel.clone();
-                let indent = 8. + (depth as f32) * 14.;
-                row()
+                let press_rel = rel.clone();
+                let drop_dest = if entry.is_dir {
+                    rel.clone()
+                } else {
+                    rel.parent()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_default()
+                };
+                let hover_dest = drop_dest.clone();
+                let preview_name = entry.name.clone();
+                let preview_icon = if entry.is_dir {
+                    &icons::FOLDER
+                } else {
+                    &icons::NOTE
+                };
+                let attach_drag = |el: El| {
+                    let src_rel = rel.clone();
+                    let p_name = preview_name.clone();
+                    el.drag_threshold(6.)
+                        .draggable(move |s: &App| s.drag_payload_for(&src_rel))
+                        .drag_preview(move |_: &App| {
+                            row()
+                                .px(10.)
+                                .py(5.)
+                                .center_y()
+                                .gap(t.space(1.5))
+                                .radius(t.radius)
+                                .fill(t.paper)
+                                .border_sides([t.border; 4], Effects::surface_border(t))
+                                .shadow(2., 10., t.menu_shadow())
+                                .child(icon(preview_icon, 14.).color(t.accent))
+                                .child(text(p_name.clone()).font(t.label).color(t.ink).single_line())
+                        })
+                        .drag_preview_opacity(0.92)
+                        .on_payload_drag_start(App::on_drag_start)
+                        .on_payload_drag_end(App::on_drag_end)
+                };
+
+                let mut item = row()
                     .role("treeitem")
-                    .label(entry.name.clone())
-                    .checked(is_active || is_selected)
-                    .preserve_focus_on_press(true)
-                    .w_full()
-                    .pl(indent)
-                    .center_y()
-                    .gap(t.space(1.5))
-                    .child(icon(symbol, 16.).color(fg))
-                    .pr(8.)
-                    .h(SIDEBAR_ROW)
-                    .radius(t.radius)
-                    .fill(fill)
-                    .hover_fill(t.hover())
-                    .hover_motion(motion, motion)
-                    .child(
-                        row()
-                            .min_w(0.)
-                            .grow(1.)
-                            .preserve_focus_on_press(true)
-                            .on_press(move |s: &mut App, tx: &mut Tx| {
-                                if is_selected {
-                                    s.start_rename_selected(tx)
-                                } else {
-                                    s.activate_row(label_target.clone(), tx)
-                                }
-                            })
-                            .child(
-                                text(display)
-                                    .font(t.label)
-                                    .color(fg)
-                                    .single_line()
-                                    .truncate_fade()
-                                    .min_w(0.)
-                                    .grow(1.),
-                            ),
-                    )
-                    .on_secondary_press(move |s: &mut App, point, tx| {
-                        Menu::Entry(target.clone(), point.x, point.y).open(s, tx);
-                    })
-                    .on_press(move |s: &mut App, tx: &mut Tx| s.activate_row(rel.clone(), tx))
+                    .label(display.clone())
+                    .a11y_selected(is_selected);
+                if entry.is_dir {
+                    item = item.expanded(expanded);
+                } else if is_active {
+                    item = item.description_static("Open in active tab");
+                }
+                if is_drop_target {
+                    item = item.border_sides([0., 0., 0., 2.], t.accent);
+                }
+                if is_drag_source {
+                    item = item.opacity(0.45);
+                }
+                let label_row = attach_drag(
+                    row()
+                        .min_w(0.)
+                        .grow(1.)
+                        .preserve_focus_on_press(true)
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            if is_selected {
+                                s.start_rename_selected(tx)
+                            } else {
+                                s.activate_row(label_target.clone(), tx)
+                            }
+                        })
+                        .child(
+                            text(display)
+                                .help_when_truncated(entry.rel.display().to_string())
+                                .font(t.label)
+                                .color(fg)
+                                .single_line()
+                                .truncate_fade()
+                                .min_w(0.)
+                                .grow(1.),
+                        ),
+                );
+                attach_drag(
+                    item.preserve_focus_on_press(true)
+                        .w_full()
+                        .pl(indent)
+                        .center_y()
+                        .gap(t.space(1.5))
+                        .child(icon(symbol, 16.).color(fg))
+                        .pr(8.)
+                        .h(SIDEBAR_ROW)
+                        .fill(fill)
+                        .hover_fill(hover)
+                        .hover_motion(motion, motion)
+                        .child(label_row)
+                        .accepts_payload(|_: &App, p| p.is::<DragEntry>())
+                        .on_payload_hover(move |s: &mut App, hover, tx| {
+                            s.on_drag_hover(hover_dest.clone(), hover, tx)
+                        })
+                        .on_payload_drop(move |s: &mut App, payload, _, tx| {
+                            s.on_drag_drop(payload, drop_dest.clone(), tx)
+                        })
+                        .on_secondary_press(move |s: &mut App, point, tx| {
+                            Menu::Entry(target.clone(), point.x, point.y).open(s, tx);
+                        })
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            s.activate_row(press_rel.clone(), tx)
+                        }),
+                )
             },
         );
         row_els.push(item_el);
@@ -1193,16 +1520,19 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         list = list.children(row_els);
     }
 
-    let tree = col()
+    let mut tree = col()
         .key("explorer-tree")
         .role("tree")
         .label("Workspace files")
         .focusable(true)
-        .focus_ring(Theme::FOCUS_WIDTH, -Theme::FOCUS_WIDTH, t.muted_ring())
+        .focus_ring(Theme::FOCUS_WIDTH, -Theme::FOCUS_WIDTH, t.accent)
         .w_full()
         .grow(1.)
         .min_h(0.)
         .child(list);
+    if root_drop_active {
+        tree = tree.border_sides([1.5; 4], t.accent.alpha(0.65));
+    }
 
     panel.child(tree)
 }
@@ -1221,11 +1551,15 @@ fn navigation_view(
         "Search workspace"
     };
     let toggle = |key: &str, label: &str, on: bool, action: fn(&mut App, &mut Tx)| {
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .focusable(true)
-            .label(label.to_owned())
+        let control = row().key(key.to_owned()).role("button").focusable(true);
+        let control = if key == "workspace-case" {
+            control.label(label.to_owned()).checked(on)
+        } else {
+            control
+                .label("Close workspace navigation")
+                .description_static("Escape")
+        };
+        control
             .px(9.)
             .py(7.)
             .radius(t.radius)
@@ -1323,7 +1657,12 @@ fn navigation_view(
         .selected
         .saturating_sub(n / 2)
         .min(hits.len().saturating_sub(n));
-    let mut list = col().key("workspace-results").min_w(0.).min_h(0.);
+    let mut list = col()
+        .key("workspace-results")
+        .role("listbox")
+        .label("Results")
+        .min_w(0.)
+        .min_h(0.);
     list = if compact {
         list.w_full().h(list_height)
     } else {
@@ -1356,6 +1695,13 @@ fn navigation_view(
         }
         let mut item = col()
             .key(format!("result-{i}"))
+            .role("option")
+            .checked(selected)
+            .label(if files {
+                hit.path.display().to_string()
+            } else {
+                format!("{} · line {}", hit.path.display(), hit.line)
+            })
             .w_full()
             .h(item_height)
             .gap(t.space(0.75))
@@ -1449,6 +1795,7 @@ fn navigation_view(
                     .color(t.secondary),
                 ),
         )
+        .child(row().w_full().h(1.).fill(t.divider()))
         .child(
             panes
                 .w_full()
@@ -1468,6 +1815,7 @@ pub(super) enum Menu {
 
 impl Menu {
     fn open(self, state: &mut App, tx: &mut Tx) {
+        state.clear_inline();
         tx.animated();
         tx.focus_when_shown(
             match self {

@@ -32,7 +32,15 @@ enum Action {
     OpenWorkspace(PathBuf),
     CloseWorkspace,
     DeleteEntry(PathBuf),
+    MoveEntry { source: PathBuf, dest_dir: PathBuf },
     Quit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DragEntry {
+    rel: PathBuf,
+    name: String,
+    is_dir: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +55,9 @@ struct Explorer {
     selected: Option<PathBuf>,
     inline: Option<InlineOp>,
     input: TextEdit,
+    dragging: Option<PathBuf>,
+    drop_target: Option<PathBuf>,
+    drag_expand: Option<(PathBuf, f64)>,
 }
 
 pub(crate) struct OpenDocument {
@@ -118,6 +129,7 @@ struct App {
     dark: Option<bool>,
     menu: Option<view::Menu>,
     pending: Option<Action>,
+    pending_focus: Option<String>,
     close_after_save: Option<DocId>,
     error: Option<String>,
     picking: bool,
@@ -145,6 +157,7 @@ impl Default for App {
             dark: None,
             menu: None,
             pending: None,
+            pending_focus: None,
             close_after_save: None,
             error: None,
             picking: false,
@@ -383,6 +396,7 @@ impl App {
         let mut updated_view = self.poll_navigation(now, tx);
         updated_view |= self.poll_session(now, tx);
         updated_view |= self.poll_files(now, tx);
+        updated_view |= self.poll_drag_expand(now, tx);
         for id in self.recovery.due_ids(now) {
             let res = if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
                 self.recovery.write(id, &doc.doc, doc.editor.source())
@@ -522,6 +536,218 @@ impl App {
         }
     }
 
+    fn clear_inline(&mut self) {
+        self.explorer.inline = None;
+        self.explorer.input.focused = false;
+    }
+
+    fn clear_drag(&mut self) {
+        self.explorer.dragging = None;
+        self.explorer.drop_target = None;
+        self.explorer.drag_expand = None;
+    }
+
+    fn poll_drag_expand(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some((rel, due)) = self.explorer.drag_expand.clone() else {
+            return false;
+        };
+        if self.explorer.dragging.is_none() || self.workspace.is_none() {
+            self.explorer.drag_expand = None;
+            return false;
+        }
+        if now < due {
+            tx.wake_at_key(rune::WakeKey::new(5), due);
+            return false;
+        }
+        self.explorer.drag_expand = None;
+        if let Some(ws) = &mut self.workspace
+            && ws
+                .find_entry(&rel)
+                .is_some_and(|e| e.is_dir && !ws.is_expanded(&rel))
+        {
+            ws.expand(&rel);
+            return true;
+        }
+        false
+    }
+
+    fn drag_payload_for(&self, rel: &Path) -> Option<rune::DragPayload> {
+        if self.explorer.inline.is_some()
+            || self.pending.is_some()
+            || self.menu.is_some()
+            || self.picking
+        {
+            return None;
+        }
+        let entry = self.workspace.as_ref()?.find_entry(rel)?;
+        Some(rune::DragPayload::new(DragEntry {
+            rel: entry.rel.clone(),
+            name: entry.name.clone(),
+            is_dir: entry.is_dir,
+        }))
+    }
+
+    fn can_drop_entry(&self, payload: &rune::DragPayload, dest_dir: &Path) -> bool {
+        let Some(entry) = payload.downcast_ref::<DragEntry>() else {
+            return false;
+        };
+        self.workspace
+            .as_ref()
+            .is_some_and(|ws| ws.can_accept_drop(&entry.rel, entry.is_dir, dest_dir))
+    }
+
+    fn on_drag_start(&mut self, payload: &rune::DragPayload, _tx: &mut Tx) {
+        self.clear_inline();
+        self.menu = None;
+        self.explorer.dragging = payload.downcast_ref::<DragEntry>().map(|e| e.rel.clone());
+        self.explorer.drop_target = None;
+        self.explorer.drag_expand = None;
+    }
+
+    fn on_drag_end(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {
+        self.clear_drag();
+    }
+
+    fn on_drag_hover(&mut self, dest_dir: PathBuf, hover: &rune::PayloadHover, tx: &mut Tx) {
+        if hover.left() {
+            if self.explorer.drop_target.as_ref() == Some(&dest_dir) {
+                self.explorer.drop_target = None;
+            }
+            if self
+                .explorer
+                .drag_expand
+                .as_ref()
+                .is_some_and(|(p, _)| p == &dest_dir)
+            {
+                self.explorer.drag_expand = None;
+            }
+            return;
+        }
+        if !self.can_drop_entry(hover.payload(), &dest_dir) {
+            self.explorer.drop_target = None;
+            self.explorer.drag_expand = None;
+            return;
+        }
+        self.explorer.drop_target = Some(dest_dir.clone());
+        let collapsed_dir = !dest_dir.as_os_str().is_empty()
+            && self.workspace.as_ref().is_some_and(|ws| {
+                ws.find_entry(&dest_dir)
+                    .is_some_and(|e| e.is_dir && !ws.is_expanded(&dest_dir))
+            });
+        if collapsed_dir {
+            if self
+                .explorer
+                .drag_expand
+                .as_ref()
+                .is_none_or(|(p, _)| p != &dest_dir)
+            {
+                let due = tx.clock() + 0.55;
+                self.explorer.drag_expand = Some((dest_dir, due));
+                tx.wake_at_key(rune::WakeKey::new(5), due);
+            }
+        } else {
+            self.explorer.drag_expand = None;
+        }
+    }
+
+    fn on_drag_drop(&mut self, payload: &rune::DragPayload, dest_dir: PathBuf, tx: &mut Tx) {
+        self.clear_drag();
+        let Some(entry) = payload.downcast_ref::<DragEntry>() else {
+            return;
+        };
+        if !self.can_drop_entry(payload, &dest_dir) {
+            return;
+        }
+        let dest_str = dest_dir.to_string_lossy().into_owned();
+        self.request_move_entry(entry.rel.clone(), &dest_str, tx);
+    }
+
+    fn request_move_entry(&mut self, source: PathBuf, raw_dest_dir: &str, tx: &mut Tx) {
+        let plan = {
+            let Some(ws) = &self.workspace else {
+                return;
+            };
+            match ws.inspect_move(&source, raw_dest_dir) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            }
+        };
+        if plan.non_empty_dir {
+            self.open_pending(
+                Action::MoveEntry {
+                    source: plan.src_rel,
+                    dest_dir: plan.dest_dir_rel,
+                },
+                tx,
+            );
+        } else {
+            self.execute_move_entry(plan.src_rel, plan.dest_dir_rel, false, tx);
+        }
+    }
+
+    fn execute_move_entry(
+        &mut self,
+        source: PathBuf,
+        dest_dir: PathBuf,
+        confirmed: bool,
+        tx: &mut Tx,
+    ) {
+        let dest_str = dest_dir.to_string_lossy().into_owned();
+        // Revalidate source, destination, and confirmation conditions immediately before moving.
+        let plan = {
+            let Some(ws) = &self.workspace else {
+                return;
+            };
+            match ws.inspect_move(&source, &dest_str) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    self.error = Some(e);
+                    self.focus_active(tx);
+                    return;
+                }
+            }
+        };
+        if !confirmed && plan.non_empty_dir {
+            self.open_pending(
+                Action::MoveEntry {
+                    source: plan.src_rel,
+                    dest_dir: plan.dest_dir_rel,
+                },
+                tx,
+            );
+            return;
+        }
+        let res = {
+            let Some(ws) = &mut self.workspace else {
+                return;
+            };
+            ws.move_entry(&plan.src_rel, &dest_str)
+        };
+        match res {
+            Ok((old_abs, new_abs, new_rel, warning)) => {
+                self.remap_open_documents(&old_abs, &new_abs, tx);
+                self.explorer.selected = Some(new_rel);
+                self.error = warning;
+                self.reset_watches();
+                self.invalidate_search(tx);
+            }
+            Err(e) => self.error = Some(e),
+        }
+        self.focus_active(tx);
+    }
+
+    fn dismiss_inline_rename(&mut self) -> bool {
+        if matches!(self.explorer.inline, Some(InlineOp::Rename { .. })) {
+            self.clear_inline();
+            true
+        } else {
+            false
+        }
+    }
+
     fn apply_effective_config(&mut self, update_sidebar: bool) {
         self.load_themes();
         let eff = self.config.effective();
@@ -532,15 +758,23 @@ impl App {
         }
         if update_sidebar {
             self.explorer.visible = self.workspace.is_some() && eff.sidebar_visible;
+            if !self.explorer.visible {
+                self.clear_inline();
+                self.clear_drag();
+            }
         }
     }
 
     fn set_dark(&mut self, dark: Option<bool>, tx: &mut Tx) {
         tx.instant();
+        let dismissed = self.dismiss_inline_rename();
         self.dark = dark;
         if let (Some(doc), Some(dark)) = (self.active_doc(), dark) {
             doc.editor
                 .follow_caret_with_theme(tx, self.themes[dark as usize]);
+        }
+        if dismissed {
+            self.focus_active(tx);
         }
         let pref = ThemePreference::from_dark_override(dark);
         if let Err(e) = self
@@ -553,6 +787,7 @@ impl App {
 
     fn set_mode(&mut self, mode: Mode, tx: &mut Tx) {
         tx.instant();
+        let dismissed = self.dismiss_inline_rename();
         self.mode = mode;
         let active_id = self.active;
         for doc in &mut self.docs {
@@ -561,6 +796,9 @@ impl App {
             } else {
                 doc.editor.set_mode(mode);
             }
+        }
+        if dismissed {
+            self.focus_active(tx);
         }
         let pref = ModePreference::from_mode(mode);
         if let Err(e) = self
@@ -584,8 +822,8 @@ impl App {
         tx.animated();
         self.explorer.visible = !self.explorer.visible;
         if !self.explorer.visible {
-            self.explorer.inline = None;
-            self.explorer.input.focused = false;
+            self.clear_inline();
+            self.clear_drag();
             self.focus_active(tx);
         }
         if self.workspace.is_some() {
@@ -744,14 +982,43 @@ impl App {
         }
     }
 
+    fn open_pending(&mut self, action: Action, tx: &mut Tx) {
+        if self.pending.is_none() {
+            self.pending_focus = tx
+                .focused()
+                .filter(|k| *k != "explorer-input")
+                .map(str::to_owned);
+        }
+        let default_key = match &action {
+            Action::CloseTab(_) => "save-close",
+            _ => "cancel",
+        };
+        self.pending = Some(action);
+        self.error = None;
+        tx.animated();
+        tx.focus_when_shown(default_key, false);
+    }
+
+    fn restore_pending_focus(&mut self, tx: &mut Tx) {
+        if let Some(key) = self.pending_focus.take()
+            && key == "explorer-tree"
+            && self.explorer.visible
+            && self.workspace.is_some()
+        {
+            tx.focus(key, false);
+            return;
+        }
+        self.focus_active(tx);
+    }
+
     fn request_close_tab(&mut self, id: DocId, tx: &mut Tx) {
+        self.clear_inline();
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
         if doc.dirty() {
             self.activate_doc(id, tx);
-            self.pending = Some(Action::CloseTab(id));
-            self.error = None;
+            self.open_pending(Action::CloseTab(id), tx);
         } else {
             self.force_close_tab(id, tx);
         }
@@ -787,6 +1054,7 @@ impl App {
     }
 
     fn save_and_close_pending(&mut self, tx: &mut Tx) {
+        self.pending_focus = None;
         let Some(Action::CloseTab(id)) = self.pending.take() else {
             return;
         };
@@ -838,8 +1106,9 @@ impl App {
         };
         self.nav.close();
         self.workspace = Some(ws);
-        self.explorer.inline = None;
-        self.explorer.input.focused = false;
+        self.clear_inline();
+        self.clear_drag();
+        self.clear_settings_error();
         self.explorer.selected = None;
         self.error = None;
         self.apply_effective_config(true);
@@ -895,8 +1164,9 @@ impl App {
         }
         self.nav.close();
         self.workspace = None;
-        self.explorer.inline = None;
-        self.explorer.input.focused = false;
+        self.clear_inline();
+        self.clear_drag();
+        self.clear_settings_error();
         self.explorer.selected = None;
         self.explorer.visible = false;
         self.config.clear_workspace();
@@ -920,6 +1190,29 @@ impl App {
                 {
                     self.explorer.selected = None;
                 }
+                if let Some(inline) = &self.explorer.inline {
+                    let target = match inline {
+                        InlineOp::Rename { target, .. } | InlineOp::Move { target, .. } => target,
+                    };
+                    if ws.find_entry(target).is_none() {
+                        self.explorer.inline = None;
+                        self.explorer.input.focused = false;
+                    }
+                }
+                if let Some(drag) = &self.explorer.dragging
+                    && ws.find_entry(drag).is_none()
+                {
+                    self.explorer.dragging = None;
+                    self.explorer.drop_target = None;
+                    self.explorer.drag_expand = None;
+                }
+                if let Some(target) = &self.explorer.drop_target
+                    && !target.as_os_str().is_empty()
+                    && ws.find_entry(target).is_none()
+                {
+                    self.explorer.drop_target = None;
+                    self.explorer.drag_expand = None;
+                }
                 self.error = warn;
             }
             Err(e) => self.error = Some(e),
@@ -930,23 +1223,25 @@ impl App {
         self.menu = None;
         self.nav.close();
         self.recovery.dismiss_offers();
-        self.explorer.inline = None;
-        self.explorer.input.focused = false;
+        self.clear_inline();
         self.error = None;
         let needs_confirm = match &action {
             Action::CloseTab(id) => self.doc_by_id(*id).is_some_and(OpenDocument::dirty),
             Action::OpenWorkspace(_) => self.any_dirty(),
             Action::CloseWorkspace => self.dirty_workspace_count() > 0,
-            Action::DeleteEntry(_) => true,
+            Action::DeleteEntry(_) | Action::MoveEntry { .. } => true,
             Action::Quit => self.any_dirty(),
         };
-        self.pending = Some(action);
-        if !needs_confirm {
+        if needs_confirm {
+            self.open_pending(action, tx);
+        } else {
+            self.pending = Some(action);
             self.confirm_pending(tx);
         }
     }
 
     fn confirm_pending(&mut self, tx: &mut Tx) {
+        self.pending_focus = None;
         let Some(action) = self.pending.take() else {
             return;
         };
@@ -972,6 +1267,9 @@ impl App {
             }
             Action::DeleteEntry(rel) => {
                 self.delete_entry_confirmed(rel, tx);
+            }
+            Action::MoveEntry { source, dest_dir } => {
+                self.execute_move_entry(source, dest_dir, true, tx);
             }
         }
     }
@@ -1216,6 +1514,7 @@ impl App {
         if self.pending.is_some() || self.picking {
             return;
         }
+        self.clear_inline();
         let Some(ws) = &self.workspace else { return };
         let parent = self.selected_parent_dir(ws);
         let ws = self.workspace.as_mut().unwrap();
@@ -1330,29 +1629,34 @@ impl App {
         };
         let raw = self.explorer.input.text.clone();
         self.explorer.input.focused = false;
-        let Some(ws) = &mut self.workspace else {
+        if self.workspace.is_none() {
             return;
-        };
-        match op {
-            InlineOp::Rename { ref target, .. } if target.file_name() == Some(raw.as_ref()) => (),
-            InlineOp::Rename { target, .. } => match ws.rename_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel, warning)) => {
-                    self.remap_open_documents(&old_abs, &new_abs, tx);
-                    self.explorer.selected = Some(new_rel);
-                    self.error = warning;
-                }
-                Err(e) => self.error = Some(e),
-            },
-            InlineOp::Move { target, .. } => match ws.move_entry(&target, &raw) {
-                Ok((old_abs, new_abs, new_rel, warning)) => {
-                    self.remap_open_documents(&old_abs, &new_abs, tx);
-                    self.explorer.selected = Some(new_rel);
-                    self.error = warning;
-                }
-                Err(e) => self.error = Some(e),
-            },
         }
-        self.focus_active(tx);
+        match op {
+            InlineOp::Rename { ref target, .. } if target.file_name() == Some(raw.as_ref()) => {
+                self.focus_active(tx);
+            }
+            InlineOp::Rename { target, .. } => {
+                let res = {
+                    let Some(ws) = &mut self.workspace else {
+                        return;
+                    };
+                    ws.rename_entry(&target, &raw)
+                };
+                match res {
+                    Ok((old_abs, new_abs, new_rel, warning)) => {
+                        self.remap_open_documents(&old_abs, &new_abs, tx);
+                        self.explorer.selected = Some(new_rel);
+                        self.error = warning;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                self.focus_active(tx);
+            }
+            InlineOp::Move { target, .. } => {
+                self.request_move_entry(target, &raw, tx);
+            }
+        }
     }
 
     fn remap_open_documents(&mut self, old_abs: &Path, new_abs: &Path, tx: &mut Tx) {
@@ -1373,6 +1677,7 @@ impl App {
     }
 
     fn activate_row(&mut self, rel: PathBuf, tx: &mut Tx) {
+        self.clear_inline();
         let Some(ws) = &mut self.workspace else {
             return;
         };
@@ -1476,7 +1781,10 @@ impl App {
             return;
         }
         if self.pending.take().is_some() {
+            tx.animated();
             tx.cancel_quit();
+            self.restore_pending_focus(tx);
+            return;
         } else if self.error.take().is_none() {
             if self.recovery.has_offers() {
                 self.recovery.dismiss_offers();
@@ -1504,6 +1812,28 @@ impl App {
             && self.key(event, tx)
     }
 
+    fn pending_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.pending.is_none() {
+            return false;
+        }
+        match &event.key {
+            Key::Escape => {
+                self.escape(tx);
+                true
+            }
+            Key::Command('d')
+                if event.mods.shift && !matches!(self.pending, Some(Action::MoveEntry { .. })) =>
+            {
+                self.confirm_pending(tx);
+                true
+            }
+            Key::Tab | Key::Enter | Key::Left | Key::Right => false,
+            Key::Text(s) if s == " " => false,
+            Key::Command(_) | Key::Function(_) => true,
+            _ => false,
+        }
+    }
+
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         if self.menu.is_some() {
             return false;
@@ -1526,6 +1856,9 @@ impl App {
                 }
                 _ => false,
             };
+        }
+        if self.pending.is_some() {
+            return self.pending_key(event, tx);
         }
         if event.key == Key::Command(',') && !event.mods.shift {
             self.open_settings(tx);
@@ -1694,7 +2027,7 @@ fn initial() -> App {
 }
 
 fn main() {
-    let mut spec = AppSpec::new("Runic.md", (860., 720.), initial, view::view);
+    let mut spec = AppSpec::new("Runic", (860., 720.), initial, view::view);
     spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)

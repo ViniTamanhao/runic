@@ -17,7 +17,13 @@ glyph!(
     "M11 6.5A4.5 4.5 0 1 1 2 6.5A4.5 4.5 0 1 1 11 6.5 M10 10L14 14"
 );
 glyph!(PLUS, "M3 8H13 M8 3V13");
-glyph!(CLOSE, "M4.5 4.5L11.5 11.5 M11.5 4.5L4.5 11.5");
+// Optically balanced 9-point cross centered inside the 16-point icon box;
+// slightly heavier diagonal stroke matches axis-aligned strokes in weight.
+pub static CLOSE: Icon = Icon {
+    name: "runic-CLOSE",
+    view: 16.,
+    body: r#"<path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M4.25 4.25L11.75 11.75 M11.75 4.25L4.25 11.75"/>"#,
+};
 glyph!(UP, "M3 10L8 5L13 10");
 glyph!(DOWN, "M3 6L8 11L13 6");
 glyph!(RIGHT, "M6 3L11 8L6 13");

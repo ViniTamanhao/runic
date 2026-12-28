@@ -212,11 +212,7 @@ and `InputPress::glyph_offset` preserve source hit testing. The Runtime test
 `checkbox_hit_uses_source_byte_and_one_undo` presses a replacement, checks
 the selection and one revision, then undoes it. The glyphs are font-provided
 ballot boxes. The [inline icon implementation](../references/rune/crates/rune-el/src/el/pills.rs)
-requires static text. Field pills use edit marks. Rune's hanging-indent
-setters in [text.rs](../references/rune/crates/rune-el/src/el/text.rs)
-apply to all paragraphs in the field. In a document with a long plain
-paragraph followed by a long list item, a fixed indent affects both.
-Custom rounded outlines and per-item hanging alignment remain open.
+requires static text. Field pills use edit marks. The global hanging-indent setters affect every paragraph. See the 0.3.4 per-line alternative below. Custom checkbox outlines remain open.
 
 On Wayland the client trace showed a second toplevel titled Runic.md Settings
 for Ctrl+, and a repeated toolbar request reused the window. Native scripts
@@ -239,3 +235,74 @@ TOML, JSON and captured UTF-8 subprocess I/O, and `just integration` runs
 and exercise Unicode bullets, checkboxes and multilingual content under
 non-UTF-8 locales with `-X warn_default_encoding -W error::EncodingWarning`.
 Re-running hosted `windows-2025` and `macos-15` CI remains pending push.
+
+
+## 0.3.4 pin review
+
+Reviewed 396 commits from the pin through [7aaba6d9a3](https://github.com/anomalyco/rune/commit/7aaba6d9a3)
+by log and selected source paths. Upstream added incremental shaping for
+[streamed appends](https://github.com/anomalyco/rune/commit/13ac789674),
+[off-thread spatial motion](https://github.com/anomalyco/rune/commit/f4321f4f8f),
+and fixes for [final accessibility bounds](https://github.com/anomalyco/rune/commit/05f5d0096c),
+[macOS marked text](https://github.com/anomalyco/rune/commit/14ea76efde)
+and [child window placement](https://github.com/anomalyco/rune/commit/b8b3310e5a).
+These need dedicated host tests. No demonstrated improvement for mid-document
+replacement rebuilding, editable inline controls or occluded caret timers
+justifies changing the pin. No Rune source or features changed.
+
+- Run `cargo test --release --locked -p runic-app profile_rune_events -- --ignored --nocapture --test-threads=1`.
+  Compare variants 3 and 4. Only the latter adds 5,334 literal replacements.
+  The [setters](../references/rune/crates/rune-el/src/el/text/spans.rs)
+  copy overrides and resynchronize displayed content. The
+  [map builder](../references/rune/crates/rune-edit/src/display_map/edit.rs)
+  materializes ranges when transforms change.
+- For a wrap probe put a long plain paragraph before a long list item.
+  [LineLayout](../references/rune/crates/rune-text-types/src/spec.rs)
+  supports a wrap offset for each source line, including editable text.
+  [remap_lines](../references/rune/crates/rune-edit/src/display.rs) rebuilds
+  transformed display text and walks line boundaries on rich synchronization.
+  Compare `profile_list_wrap` with `profile_workloads` for two different
+  content shapes. Quoted prefixes retain their own rail.
+- Type `- [X] café` after a blank line and move the caret above it. Inspect
+  the Rune accessibility tree. The replacement is text in one editable field.
+  It lacks an independent checkbox node or action. Return to the item and
+  use the task shortcut to edit the raw marker. The app does not inject
+  rich edit marks into plain Markdown.
+
+### Local validation record
+
+The debug and optimized suites each passed 127 tests including doctests.
+The ten ignored profiling tests ran through `just profile`. Clippy with
+warnings denied, pin checks, formatting, smoke, independent integration,
+strict encoding tests and Rustdoc passed. Scripted navigation, session
+capture and refinement replays used isolated state. At 50 ms into entry
+the navigator opacity was 0.749 and the workspace query held focus. At
+50 ms into dismissal opacity was 0.264 and focus was already back in the
+editor. Find entry similarly focused its query. The 580-point dark and
+fractional custom screenshots preserve the dirty dot and close target.
+
+The AccessKit regression checks selected dirty-tab description, action
+versus toggle semantics and a preferences switch. The element trees and
+PNG pairs cover three themes, three widths and three scale factors on
+both builds. They do not establish complete native traversal, physical
+screen reader output, compositor presentation or macOS behavior.
+
+On the final Linux build, native Wayland validation (`DISPLAY` unset) passed
+UTF-8 save and appearance persistence, real SIGKILL recovery (single and two
+dirty tabs without mutating originals), unavailable-portal cancellation and
+discard through the new modal confirmation dialog, workspace navigation,
+clean restart with inotify external edit and explicit reload, and a Wayland
+client trace confirming `xdg_toplevel` titles `"Runic"` and `"Runic Settings"`.
+Native X11 (`WAYLAND_DISPLAY` unset, `DISPLAY=:0`) passed scripted UTF-8 save.
+A separately extracted `runic-0.3.4-linux-x86_64.tar.gz` archive launched
+cleanly on Wayland with title `"Runic"`.
+
+The final v0.3.4 refinements use verified pinned Rune `e6de46ca13` primitives
+without touching Rune source: `El::on_focus_change` for inline-rename blur
+cancellation, `El::draggable` / `El::drag_threshold` / `El::drag_preview` /
+`El::accepts_payload` / `El::on_payload_hover` / `El::on_payload_drop` plus
+`El::scroll_drag_auto_scroll(DragAutoScroll)` for explorer drag-and-drop, and
+`El::modal_tx(false, ...)` + `El::default_button()` for modal confirmation
+dialogs. Physical macOS testing, physical assistive technology testing
+(VoiceOver / Orca), and controlled foreground 60 Hz presentation remain
+unverified in this environment.

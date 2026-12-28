@@ -1,3 +1,148 @@
+# v0.3.4 stabilization measurements
+
+NixOS 26.11 x86_64, Ryzen 5 5500, Nix shell, release tests, 2026-12-28.
+The historical numbers further down were collected separately. Compare
+within this run only. The three annotated tags resolve to f303c52,
+68c86ab and e1469b7. The candidate is a404faa. Rune remains e6de46ca13.
+
+Build the test executable in each source tree with
+`cargo test --locked --release -p runic-app --no-run`. Copy the printed
+binary to a separate name for each revision. Run
+`RUNIC_ROUNDS=20 python scripts/compare.py /path/to/v0.3.{1,2,3,4}`
+in Bash, then repeat with `--session` and eight rounds. The workload rotates
+starting order, uses fresh processes and isolated XDG paths and unsets
+RUNIC_FRAMES. A runner interruption after 59 completed processes required
+resuming at process 60 with the same order and arguments. All completed
+samples are included in the [raw timings](performance-034.csv).
+
+Each version column reports a median across 20 processes. The p95 is the 19th
+ordered observation. Left measures a three-key mean, so individual key
+tails remain unknown. Mount includes font warmup on the smallest document.
+Insert and Left include a Runtime frame. Search counts folded literal hits
+without painting the panel. Sizes in bytes are 10,870, 104,352 and 1,050,042.
+
+| ms | 0.3.1 | 0.3.2 | 0.3.3 | 0.3.4 | Candidate p95 | Candidate min–max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 KB mount | 59.913 | 59.952 | 59.981 | 60.016 | 62.311 | 58.545–76.144 |
+| 10 KB edit | 1.344 | 1.367 | 1.341 | 1.338 | 1.410 | 1.297–1.460 |
+| 10 KB Left | 0.602 | 0.600 | 0.637 | 0.612 | 0.657 | 0.590–0.721 |
+| 10 KB search | 0.115 | 0.115 | 0.111 | 0.069 | 0.078 | 0.068–0.082 |
+| 100 KB mount | 59.675 | 59.771 | 60.218 | 59.323 | 60.188 | 58.317–61.823 |
+| 100 KB edit | 3.530 | 3.605 | 3.772 | 3.424 | 3.666 | 3.207–3.725 |
+| 100 KB Left | 2.486 | 2.589 | 2.772 | 2.491 | 2.621 | 2.326–2.649 |
+| 100 KB search | 1.111 | 0.898 | 0.756 | 0.638 | 0.671 | 0.621–0.673 |
+| 1 MB mount | 559.705 | 556.687 | 563.544 | 557.007 | 562.929 | 551.714–563.111 |
+| 1 MB edit | 32.892 | 33.695 | 35.789 | 32.204 | 33.354 | 30.938–34.142 |
+| 1 MB Left | 24.439 | 23.831 | 26.216 | 21.914 | 23.245 | 21.590–23.284 |
+| 1 MB search | 7.730 | 7.232 | 9.083 | 6.431 | 6.549 | 6.250–6.748 |
+
+100 KB and 1 MB edit and navigation medians beat both 0.3.2 and 0.3.3.
+At 10 KB Left still costs 0.012 ms more than 0.3.2, with a 0.721 ms
+maximum versus 0.624 ms. The 1 MB mount is within 0.32 ms of 0.3.2 but
+still takes over half a second. Neither 1 MB input operation meets 16.67 ms.
+Do not extrapolate this result to every Markdown shape or machine.
+
+### Attribution and variance
+
+- The multilingual 1 MB fixture contains 5,796 bullets in quoted lists.
+  Inherited italic and bullet color eliminate redundant nested boundaries.
+  Runic now submits 23,184 spans, coalesces touching concealed bytes and
+  merges sorted public map inputs. Search avoids an approximately 8 MiB
+  offset allocation on this 64-bit fixture. A preliminary 20-run candidate
+  before the search change had an 11.34 ms search median and a 14.41 ms
+  maximum. Different runs include allocator and scheduling variability.
+- In three `just profile` samples, bare Rune 1 MB mount had a 309 ms median.
+  Parsing took 10.95 ms, presentation 2.31 ms, repeated presentation
+  1.49 ms and the dense marker probe about 0.65 ms. The Rune-only probe
+  added replacements to a field with fills, spans and concealment. Median
+  insert frame rose from 11.41 to 13.67 ms and Left from 10.04 to 11.87 ms.
+  These isolation probes are not additive components of the app measurement.
+- A trial setting per-line offsets even on quoted items raised 1 MB edit
+  from 33.35 to 42.24 ms and Left from 23.86 to 27.72 ms across three
+  rotations. Quoted markers share the rail instead. A separate unquoted
+  list fixture with hanging offsets measured 22.93 / 13.38 ms median
+  insertion / Left. It has different Markdown structure and no quote fills.
+- Whole-source equality still guards the parse cache. A local edit can
+  change subsequent fences, list membership and references. No verified
+  incremental CommonMark invalidation contract was available. Restricting
+  transforms to the viewport would change wrap, offscreen search, selection
+  and accessible text. Memoization still includes all presentation inputs.
+- Twenty interactions per profile sample on 100 KB gave median / worst
+  sample p95 / maximum of 0.28 / 0.50 / 0.71 ms for wheel frames,
+  3.42 / 3.95 / 4.23 ms for theme changes and 1.99 / 2.48 / 2.56 ms for
+  Settings size changes. During a separate debug run with build load,
+  Rune reported up to 25 ms for a synchronous preference press. Preserve
+  durable installation before changing Settings state. The 1 MB sidebar
+  key plus first frame peaked at 19.56 ms, subsequent ticks at 5.18 ms.
+- Worker query `target` over 5,000 files measured 95.86 ms cold and
+  18.60 ms first repeat, with cold maximum 96.59 ms. At 100 files the
+  medians were 1.77 and 0.29 ms. These omit panel debounce.
+- Eight interleaved 100-tab session runs before the final search-only
+  change measured 20-switch mean medians of 1.502, 1.693, 1.539 and
+  1.585 ms in version order. Candidate range 1.503–1.766 ms, RSS 37,360
+  KiB, idle watcher call 1.155 µs. Session means can conceal slower switches.
+  The watcher drains events without rescanning the entire idle workspace.
+
+### Wayland resources
+
+Three launches per fixture with `scripts/native_profile.py`. Launch is
+wall time to first observed buffer commit with WAYLAND_DEBUG=client.
+CPU and memory come from separate untraced release processes. CPU is a
+two-second sample of one core after the initial sample and a one-second
+pause. RSS and PSS are from smaps_rollup. This short window does not
+measure long-term retention or prove that caret timers stopped.
+
+| Input | Launch median / max ms | Settled CPU range | Median RSS / PSS KiB |
+| --- | ---: | ---: | ---: |
+| Empty | 38.19 / 40.53 | 0% | 91,856 / 84,177 |
+| 10 KB | 50.67 / 52.99 | 0–0.5% | 133,976 / 124,840 |
+| 100 KB | 116.89 / 125.91 | 0.5% | 140,784 / 131,730 |
+| 1 MB | 752.76 / 753.75 | 0.5% | 218,076 / 208,916 |
+
+The first untraced CPU sample reached 2.5%. The release process keeps
+the active field, parser snapshot, layout and rendered resources resident.
+No long-session memory ceiling is established.
+
+### Motion and stalls
+
+`python scripts/native_motion.py /path/to/tagged-debug-runic` traced
+Wayland buffer attachments and sampled process CPU and DRM gfx engine
+time. With effects enabled, the tagged 0.3.3 and candidate debug builds
+measured 553 and 548 within-burst intervals. Median / p95 were
+8.66 / 11.72 ms and 8.79 / 11.87 ms. CPU was 61.1% and 60.9% of one
+core. Gfx time was 2.2% for each. With effects disabled the candidate
+used 7.2% CPU and 0.1% gfx, with just 16 short intervals between events.
+These measure submissions, not physical presentation.
+
+The above percentiles use gaps below 100 ms only. Including scripted
+pauses the longest gaps were 601 and 600 ms. An earlier run during other
+activity produced only 78 short candidate intervals (13.87 / 18.78 ms)
+and gaps up to 1,002 ms. The earlier comparison window had no short
+intervals. Visibility was uncontrolled. On the final v0.3.4 refinement,
+an occluded Wayland `scripts/native_motion.py` run again recorded 0 short
+intervals and ~1,000 ms (966–1,035 ms) buffer-attach intervals with
+7.3–7.6% CPU and 0.0% gfx time, confirming those ~1 s gaps come from
+compositor 1 Hz `wl_surface.frame` throttling on occluded/unfocused
+surfaces (distinct from the ~600 ms scripted pauses in `motion.json` and
+from real active frame misses). Smooth foreground 60 Hz presentation on
+physical hardware still requires controlled visible-window verification.
+
+### Final v0.3.4 refinement verification (`just profile`, 3 samples)
+
+Re-running `just profile` after the final v0.3.4 interaction, drag-and-drop,
+modal confirmation, transient Setext, and branding refinements confirmed zero
+regressions against the candidate baselines:
+
+- `100 KB`: edit `3.26–3.35 ms`, nav `2.40–2.51 ms`, search `0.61–0.62 ms`.
+- `1 MB`: edit `29.98–30.95 ms`, nav `21.62–21.66 ms`, search `6.23–6.26 ms`.
+- `100-tab session`: switch mean `1.46–1.50 ms`, idle watcher `1.11–1.13 µs`.
+- `interactions`: scroll `0.28–0.30 ms`, theme `3.26–3.53 ms`, settings `1.78–1.95 ms`.
+- `1 MB sidebar motion`: 102 ticks median `1.60–1.70 ms`, p95 `2.70–3.04 ms`.
+
+1 MB mount (`535–560 ms`), edit (`~30–31 ms`), and navigation (`~21.6 ms`)
+still exceed the 16.67 ms (60 Hz) frame budget due to full-document reparsing
+and full-field Rune layout.
+
 # v0.3.3 interaction measurements
 
 Linux x86_64, Nix development shell, Rune `e6de46ca13`. Compare tag

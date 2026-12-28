@@ -1634,13 +1634,22 @@ fn explorer_rename_move_delete_affect_multiple_open_documents() {
         "EDITED dirty"
     );
 
-    // Move "renamed" into "dest": BOTH descendant open tabs update to dest/renamed/...!
+    // Move non-empty "renamed" into "dest": prompts confirmation, then updates BOTH descendant tabs!
     rt.update(|s, tx| {
         s.explorer.selected = Some(PathBuf::from("renamed"));
         s.start_move_selected(tx);
         s.explorer.input.replace_text("dest");
         s.commit_inline(tx);
     });
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("renamed"),
+            dest_dir: PathBuf::from("dest"),
+        })
+    );
+    click_key(&mut rt, "confirm-move");
     rt.frame(1.0 / 60.0);
     assert_eq!(
         rt.state.doc_by_id(id_clean).unwrap().doc.path,
@@ -3171,4 +3180,718 @@ fn explorer_selected_label_edits_folder_without_replacing_a_collision() {
     assert!(rt.state.error.is_some());
     assert!(dir.join("Untitled Folder 2").is_dir());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn preferences_refuse_equivalent_external_rewrites_and_creation_races() {
+    let root = isolated_unique("preference-races");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("config.toml");
+    let (mut store, _) = config::ConfigStore::with_paths(path.clone(), root.join("state"));
+    for bytes in ["version = 1\n", "version = 1\n# user note\n"] {
+        std::fs::write(&path, bytes).unwrap();
+        assert!(
+            store
+                .update_preference(false, |l| l.motion = Some(false))
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+        assert!(store.effective().motion);
+        assert!(store.reload_global().is_none());
+    }
+    store
+        .update_preference(false, |l| l.motion = Some(false))
+        .unwrap();
+    assert!(!store.effective().motion);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn accessible_actions_and_selection_are_distinct() {
+    let rt = runtime("draft");
+    let tree = rt.accessibility_tree();
+    let node = |key: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert!(node("settings").toggled().is_none());
+    assert!(node("find").toggled().is_some());
+    assert!(tree.nodes.iter().any(|(_, n)| n.is_selected() == Some(true)
+        && n.description() == Some("Unsaved edits")));
+
+    let mut prefs = Runtime::new(
+        App::default(),
+        settings::view,
+        (760., 560.),
+        Env::new(false, 1.5),
+    );
+    prefs.frame(0.);
+    let tree = prefs.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.author_id() == Some("restore") && n.toggled().is_some())
+    );
+}
+
+#[test]
+fn settings_step_from_rendered_line_height() {
+    let root = isolated_unique("line-height");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("config.toml");
+    std::fs::write(
+        &path,
+        "version=1\n[editor]\nwriting_height=16\nmono_size=30\n",
+    )
+    .unwrap();
+    let mut app = app_with_source("**unchanged**");
+    app.config = ConfigStore::with_paths(path, root.join("state")).0;
+    app.apply_effective_config(false);
+    let revision = app.active_doc().unwrap().editor.revision();
+    let mut rt = Runtime::new(app, settings::view, (660., 450.), Env::new(false, 2.));
+    rt.frame(0.);
+    click_key(&mut rt, "Editor");
+    assert_eq!(rt.state.themes[0].body.line_height, 30.);
+    click_key(&mut rt, "writing_height-true");
+    assert_eq!(rt.state.config.effective().writing_height, Some(31));
+    assert_eq!(ed(&rt).revision(), revision);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "release interaction timings with durable preferences"]
+fn profile_interactions() {
+    use std::time::Instant;
+    fn sample(name: &str, mut action: impl FnMut()) {
+        let mut times = Vec::new();
+        for _ in 0..20 {
+            let start = Instant::now();
+            action();
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!(
+            "{name} median {:?} p95 {:?} max {:?}",
+            (times[9] + times[10]) / 2,
+            times[18],
+            times[19]
+        );
+    }
+    let source = workload::workload(102400);
+    let mut rt = runtime(&source);
+    let root = isolated_unique("profile-interactions");
+    rt.state.config = ConfigStore::with_paths(root.join("config.toml"), root.join("state")).0;
+    sample("scroll", || {
+        rt.wheel(150., 120., -100.);
+        rt.frame(1. / 60.);
+    });
+    assert!(rt.scroll_offset_f64("page").unwrap().1 > 0.);
+    sample("theme", || click_key(&mut rt, "theme"));
+    assert_eq!(ed(&rt).source(), source);
+    let mut prefs = Runtime::new(rt.state, settings::view, (760., 560.), Env::new(false, 1.));
+    prefs.frame(0.);
+    click_key(&mut prefs, "Editor");
+    let mut more = false;
+    sample("settings", || {
+        more = !more;
+        click_key(
+            &mut prefs,
+            if more {
+                "writing_size-true"
+            } else {
+                "writing_size-false"
+            },
+        );
+    });
+    assert_eq!(prefs.state.config.effective().writing_size, Some(17));
+    assert_eq!(ed(&prefs).source(), source);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn inline_rename_cancels_on_outside_click_with_single_click_action_and_flat_rows() {
+    let root = isolated_unique("inline-rename-dismiss");
+    std::fs::write(root.join("alpha.md"), "alpha body").unwrap();
+    std::fs::write(root.join("beta.md"), "beta body").unwrap();
+    let mut app = App::default();
+    assert!(app.open_workspace_now(root.clone(), false, false));
+    let mut rt = Runtime::new(app, view, (900., 520.), Env::new(false, 1.));
+    rt.frame(0.);
+
+    // Open alpha.md so it is active, and verify flat full-width row geometry.
+    click_key(&mut rt, "tree-row-0");
+    assert_eq!(ed(&rt).source(), "alpha body");
+    let row0 = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("tree-row-0"))
+        .unwrap();
+    assert_eq!(row0.rect[0], 0.);
+    assert_eq!(row0.rect[2], 240.);
+    assert_eq!(row0.rect[3], 28.);
+
+    // Start inline rename on alpha.md and type uncommitted text.
+    press(&mut rt, Key::Function(2), false);
+    assert!(rt.state.explorer.inline.is_some());
+    assert!(rt.state.explorer.input.focused);
+    press(&mut rt, Key::Text("renamed-temp".into()), false);
+    let rename_row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("tree-row-0"))
+        .unwrap();
+    assert_eq!(rename_row.rect[0], 0.);
+    assert_eq!(rename_row.rect[2], 240.);
+    assert_eq!(rename_row.rect[3], 28.);
+
+    // 1. Clicking the document ends rename, discards uncommitted text, and focuses editor in one click.
+    click_key(&mut rt, "editor");
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(!rt.state.explorer.input.focused);
+    assert!(ed(&rt).is_focused());
+    assert!(root.join("alpha.md").exists());
+    assert!(!root.join("renamed-temp.md").exists());
+
+    // 2. Clicking another file in the explorer cancels rename and opens it on the first click.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("unsaved-name".into()), false);
+    assert!(rt.state.explorer.inline.is_some());
+    click_key(&mut rt, "tree-row-1");
+    assert!(rt.state.explorer.inline.is_none());
+    assert_eq!(ed(&rt).source(), "beta body");
+    assert!(root.join("alpha.md").exists());
+
+    // 3. Clicking a toolbar button (Find) cancels rename and opens Find in one click.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("other".into()), false);
+    click_key(&mut rt, "find");
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(ed(&rt).search().is_open());
+    assert!(ed(&rt).search().is_query_focused());
+    press(&mut rt, Key::Escape, false);
+
+    // 4. Clicking another tab cancels rename and switches tabs on the first click.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("tab-cancel".into()), false);
+    let tab0 = rt.state.docs[0].id;
+    click_key(&mut rt, &format!("tab-{}", tab0.0));
+    assert!(rt.state.explorer.inline.is_none());
+    assert_eq!(rt.state.active, Some(tab0));
+    assert_eq!(ed(&rt).source(), "alpha body");
+
+    // 5. Clicking empty space in the explorer blurs and cancels rename without leaving stale state.
+    press(&mut rt, Key::Function(2), false);
+    press(&mut rt, Key::Text("blur-cancel".into()), false);
+    assert!(rt.state.explorer.inline.is_some());
+    rt.pointer_down(120., 400.);
+    rt.pointer_up(120., 400.);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(!rt.state.explorer.input.focused);
+    assert!(root.join("alpha.md").exists());
+
+    // 6. Clicking a sidebar action (Find file) cancels rename and opens quick-open in one click.
+    press(&mut rt, Key::Function(2), false);
+    click_key(&mut rt, "ws-files");
+    assert!(rt.state.explorer.inline.is_none());
+    assert!(rt.state.nav.panel.is_some());
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.nav.panel.is_none());
+
+    // 7. External deletion clears stale rename state on refresh.
+    press(&mut rt, Key::Function(2), false);
+    assert!(rt.state.explorer.inline.is_some());
+    std::fs::remove_file(root.join("alpha.md")).unwrap();
+    rt.update(|s, tx| s.refresh_files(tx));
+    rt.frame(0.);
+    assert!(rt.state.explorer.inline.is_none());
+
+    // 8. Sidebar dismissal clears stale rename state.
+    rt.update(|s, tx| {
+        s.explorer.selected = Some(PathBuf::from("beta.md"));
+        s.start_rename_selected(tx);
+    });
+    rt.frame(0.);
+    assert!(rt.state.explorer.inline.is_some());
+    click_key(&mut rt, "sidebar");
+    assert!(!rt.state.explorer.visible);
+    assert!(rt.state.explorer.inline.is_none());
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn search_palettes_have_perimeter_borders_and_tab_close_geometry_across_themes_and_scales() {
+    let root = isolated_unique("palette-border-and-close");
+    std::fs::write(root.join("note.md"), "# Note\n\nSearchable body text.").unwrap();
+    for (dark, custom, effects_on, scale) in [
+        (false, false, true, 1.0_f32),
+        (true, false, true, 1.5_f32),
+        (false, true, false, 2.0_f32),
+    ] {
+        let mut app = App::default();
+        if !effects_on {
+            app.config.global = config::LayerStatus::Loaded(config::ConfigLayer {
+                effects: Some(false),
+                ..Default::default()
+            });
+        }
+        assert!(app.open_workspace_now(root.clone(), false, false));
+        if custom {
+            app.themes[0].paper = rune::Color::srgb(0xf4f7fb);
+            app.themes[0].ink = rune::Color::srgb(0x1f2836);
+        }
+        let expected_theme = app.themes[dark as usize];
+        let mut rt = Runtime::new(app, view, (900., 600.), Env::new(dark, scale));
+        rt.frame(0.);
+        click_key(&mut rt, "tree-row-0");
+        let id = rt.state.active.unwrap();
+        let elements = rt.elements();
+        let close = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("tab-close-{}", id.0)))
+            .unwrap();
+        assert_eq!(close.rect[2], 26.);
+        assert_eq!(close.rect[3], 26.);
+
+        for (key, shift) in [('p', false), ('f', true)] {
+            shortcut(&mut rt, key, shift);
+            settle_chrome(&mut rt);
+            let nav = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("navigator"))
+                .unwrap();
+            assert_eq!(
+                nav.border_color,
+                Some(themes::Effects::surface_border(expected_theme))
+            );
+            assert!(nav.radius > 0.);
+            rt.update(|_, tx| assert_eq!(tx.focused(), Some("workspace-query")));
+            press(&mut rt, Key::Escape, false);
+            settle_chrome(&mut rt);
+            assert!(rt.state.nav.panel.is_none());
+            assert!(ed(&rt).is_focused());
+        }
+
+        // Local Find bar also carries the subtle perimeter border.
+        shortcut(&mut rt, 'f', false);
+        settle_chrome(&mut rt);
+        let find_bar = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("find-bar"))
+            .unwrap();
+        assert_eq!(
+            find_bar.border_color,
+            Some(themes::Effects::surface_border(expected_theme))
+        );
+        press(&mut rt, Key::Escape, false);
+        assert!(ed(&rt).is_focused());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn confirmation_dialog_is_modal_keeps_document_stationary_and_defaults_safely() {
+    let root = isolated_unique("modal-confirm");
+    std::fs::write(root.join("alpha.md"), "alpha").unwrap();
+    let mut app = App::default();
+    assert!(app.open_workspace_now(root.clone(), false, false));
+    let mut rt = Runtime::new(app, view, (900., 600.), Env::new(true, 1.));
+    rt.frame(0.);
+    click_key(&mut rt, "tree-row-0");
+    press(&mut rt, Key::Text("!".into()), false);
+    assert!(rt.state.active_dirty());
+
+    let page_before = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("page"))
+        .unwrap()
+        .rect;
+
+    // 1. Dirty CloseTab opens alertdialog over mounted stationary document and defaults to Save.
+    shortcut(&mut rt, 'w', false);
+    settle_chrome(&mut rt);
+    let elements = rt.elements();
+    let page_during = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("page"))
+        .unwrap()
+        .rect;
+    assert_eq!(page_before, page_during);
+    let dialog = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("confirm-dialog"))
+        .unwrap();
+    assert_eq!(dialog.role, "alertdialog");
+    assert!(dialog.border_color.is_some());
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("save-close")));
+
+    // Clicking outside the dialog card on the backdrop must NOT discard or dismiss.
+    rt.pointer_down(10., 10.);
+    rt.pointer_up(10., 10.);
+    rt.frame(1. / 60.);
+    assert!(rt.state.pending.is_some());
+    assert_eq!(ed(&rt).source(), "!alpha");
+
+    // Background shortcuts must not execute behind the modal.
+    shortcut(&mut rt, 't', false);
+    assert_eq!(rt.state.docs.len(), 1);
+    assert!(rt.state.pending.is_some());
+
+    // Tab traversal stays trapped inside the modal dialog buttons.
+    for _ in 0..5 {
+        press(&mut rt, Key::Tab, false);
+        rt.update(|_, tx| {
+            assert!(
+                matches!(tx.focused(), Some("save-close" | "discard" | "cancel")),
+                "focus escaped modal: {:?}",
+                tx.focused()
+            );
+        });
+    }
+
+    // Escape cancels and restores editor focus without losing edits.
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    assert!(rt.state.pending.is_none());
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).source(), "!alpha");
+
+    // 2. Quit dialog defaults to Cancel (never destructive); pressing Enter cancels safely.
+    shortcut(&mut rt, 'q', false);
+    settle_chrome(&mut rt);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("cancel")));
+    press(&mut rt, Key::Enter, false);
+    settle_chrome(&mut rt);
+    assert!(rt.state.pending.is_none());
+    assert!(ed(&rt).is_focused());
+    assert_eq!(ed(&rt).source(), "!alpha");
+
+    // 3. Delete dialog opened from explorer-tree restores focus to explorer-tree on Escape.
+    press(&mut rt, Key::Function(6), false);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("explorer-tree")));
+    press(&mut rt, Key::Delete, false);
+    settle_chrome(&mut rt);
+    assert!(matches!(rt.state.pending, Some(Action::DeleteEntry(_))));
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("cancel")));
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    assert!(rt.state.pending.is_none());
+    assert!(root.join("alpha.md").exists());
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("explorer-tree")));
+
+    // 4. Reduced motion lands dialog immediately at opacity 1.
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, Key::Delete, false);
+    let dialog = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("confirm-dialog"))
+        .unwrap();
+    assert_eq!(dialog.opacity, 1.);
+    press(&mut rt, Key::Escape, false);
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn explorer_drag_and_drop_moves_files_confirms_non_empty_folders_and_guards_races() {
+    let root = isolated_unique("explorer-dnd");
+    std::fs::create_dir_all(root.join("alpha/nested")).unwrap();
+    std::fs::create_dir_all(root.join("empty_dir")).unwrap();
+    std::fs::create_dir_all(root.join("hidden_only")).unwrap();
+    std::fs::write(root.join("hidden_only/.secret"), "hidden").unwrap();
+    std::fs::create_dir_all(root.join("non_md_only")).unwrap();
+    std::fs::write(root.join("non_md_only/data.txt"), "plain").unwrap();
+    std::fs::create_dir_all(root.join("target")).unwrap();
+    std::fs::write(root.join("alpha/note.md"), "alpha note").unwrap();
+    std::fs::write(root.join("loose.md"), "loose body").unwrap();
+
+    let canonical = std::fs::canonicalize(&root).unwrap();
+    let mut app = App::default();
+    assert!(app.open_workspace_now(root.clone(), false, false));
+    let mut rt = Runtime::new(app, view, (900., 600.), Env::new(false, 1.));
+    rt.frame(0.);
+
+    // Open loose.md and make it dirty to verify buffer, undo history, and path remapping survive drag.
+    let loose_row = |rt: &Runtime<App>, name: &str| {
+        let rows = rt.state.workspace.as_ref().unwrap().visible_rows();
+        let idx = rows.iter().position(|r| r.rel == Path::new(name)).unwrap();
+        format!("tree-row-{idx}")
+    };
+    let drag_row_to_key = |rt: &mut Runtime<App>, from_key: &str, to_key: &str| {
+        let (fx, fy) = rt.find(from_key).unwrap();
+        let (tx, ty) = rt.find(to_key).unwrap();
+        rt.pointer_down(fx, fy);
+        rt.frame(1. / 60.);
+        // Cross the 6pt drag threshold before moving to destination.
+        rt.pointer_move(fx + 10., fy);
+        rt.frame(1. / 60.);
+        rt.pointer_move(tx, ty);
+        rt.frame(1. / 60.);
+        rt.pointer_up(tx, ty);
+        rt.frame(1. / 60.);
+    };
+
+    let loose_key = loose_row(&rt, "loose.md");
+    click_key(&mut rt, &loose_key);
+    press(&mut rt, Key::Text("DIRTY ".into()), false);
+    assert_eq!(ed(&rt).source(), "DIRTY loose body");
+    assert!(rt.state.active_dirty());
+
+    // 1. Drag dirty file loose.md onto folder "target" -> immediate move preserving dirty buffer & undo.
+    let from = loose_row(&rt, "loose.md");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    assert!(rt.state.pending.is_none());
+    assert!(canonical.join("target/loose.md").is_file());
+    assert!(!canonical.join("loose.md").exists());
+    assert_eq!(
+        active_doc(&rt).path.as_deref(),
+        Some(canonical.join("target/loose.md").as_path())
+    );
+    assert_eq!(ed(&rt).source(), "DIRTY loose body");
+    assert!(rt.state.active_dirty());
+    assert!(ed(&rt).can_undo());
+
+    // 2. Drag target/loose.md back to workspace root via ws-files-header -> moves to root immediately.
+    let from = loose_row(&rt, "target/loose.md");
+    drag_row_to_key(&mut rt, &from, "ws-files-header");
+    assert!(canonical.join("loose.md").is_file());
+    assert!(!canonical.join("target/loose.md").exists());
+    assert_eq!(
+        active_doc(&rt).path.as_deref(),
+        Some(canonical.join("loose.md").as_path())
+    );
+
+    // 3. Drag empty folder "empty_dir" into "target" -> immediate move (no confirmation).
+    let from = loose_row(&rt, "empty_dir");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    assert!(rt.state.pending.is_none());
+    assert!(canonical.join("target/empty_dir").is_dir());
+
+    // 4. Dragging a folder containing ONLY hidden files ("hidden_only") MUST prompt confirmation!
+    let from = loose_row(&rt, "hidden_only");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("hidden_only"),
+            dest_dir: PathBuf::from("target"),
+        })
+    );
+    // Cancel leaves filesystem untouched.
+    press(&mut rt, Key::Escape, false);
+    settle_chrome(&mut rt);
+    assert!(canonical.join("hidden_only/.secret").is_file());
+    assert!(!canonical.join("target/hidden_only").exists());
+
+    // 5. Dragging a folder containing ONLY non-Markdown files ("non_md_only") MUST prompt confirmation,
+    //    and confirming moves it!
+    let from = loose_row(&rt, "non_md_only");
+    let to = loose_row(&rt, "target");
+    drag_row_to_key(&mut rt, &from, &to);
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("non_md_only"),
+            dest_dir: PathBuf::from("target"),
+        })
+    );
+    click_key(&mut rt, "confirm-move");
+    assert!(canonical.join("target/non_md_only/data.txt").is_file());
+    assert!(!canonical.join("non_md_only").exists());
+
+    // 6. Invalid drop: dragging folder "alpha" into its descendant "alpha/nested" is rejected (no-op).
+    rt.update(|s, _| s.workspace.as_mut().unwrap().expand(Path::new("alpha")));
+    rt.frame(1. / 60.);
+    let from = loose_row(&rt, "alpha");
+    let to = loose_row(&rt, "alpha/nested");
+    drag_row_to_key(&mut rt, &from, &to);
+    assert!(rt.state.pending.is_none());
+    assert!(canonical.join("alpha/nested").is_dir());
+    assert!(canonical.join("alpha/note.md").is_file());
+
+    // 7. Escape mid-drag cancels without mutating filesystem.
+    let (fx, fy) = rt.find(&loose_row(&rt, "loose.md")).unwrap();
+    let (tx, ty) = rt.find(&loose_row(&rt, "target")).unwrap();
+    rt.pointer_down(fx, fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(fx + 10., fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(tx, ty);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.dragging.is_some());
+    press(&mut rt, Key::Escape, false);
+    rt.pointer_up(tx, ty);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.dragging.is_none());
+    assert!(canonical.join("loose.md").is_file());
+
+    // 8. Hovering over collapsed folder "alpha" during drag auto-expands it after delay.
+    rt.update(|s, _| s.workspace.as_mut().unwrap().collapse(Path::new("alpha")));
+    rt.frame(1. / 60.);
+    assert!(
+        !rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("alpha"))
+    );
+    let (fx, fy) = rt.find(&loose_row(&rt, "loose.md")).unwrap();
+    let (tx, ty) = rt.find(&loose_row(&rt, "alpha")).unwrap();
+    rt.pointer_down(fx, fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(fx + 10., fy);
+    rt.frame(1. / 60.);
+    rt.pointer_move(tx, ty);
+    rt.frame(1. / 60.);
+    assert!(rt.state.explorer.drag_expand.is_some());
+    // Advance poll clock past the 0.55s hover-expand deadline.
+    rt.update(|s, tx| {
+        let now = tx.clock() + 1.0;
+        assert!(s.poll_drag_expand(now, tx));
+    });
+    rt.frame(1. / 60.);
+    assert!(
+        rt.state
+            .workspace
+            .as_ref()
+            .unwrap()
+            .is_expanded(Path::new("alpha"))
+    );
+    press(&mut rt, Key::Escape, false);
+    rt.pointer_up(tx, ty);
+    rt.frame(1. / 60.);
+
+    // 9. Filesystem race: empty folder populated before commit triggers confirmation instead of silent move;
+    //    and destination collision created while confirmation is open fails cleanly without overwrite.
+    std::fs::create_dir_all(canonical.join("racy_empty")).unwrap();
+    rt.update(|s, tx| s.refresh_files(tx));
+    rt.frame(0.);
+    std::fs::write(canonical.join("racy_empty/late.txt"), "appeared").unwrap();
+    rt.update(|s, tx| {
+        s.execute_move_entry(
+            PathBuf::from("racy_empty"),
+            PathBuf::from("target"),
+            false,
+            tx,
+        )
+    });
+    settle_chrome(&mut rt);
+    assert_eq!(
+        rt.state.pending,
+        Some(Action::MoveEntry {
+            source: PathBuf::from("racy_empty"),
+            dest_dir: PathBuf::from("target"),
+        })
+    );
+    // Create a destination collision while the modal is open, then confirm -> must fail without overwriting!
+    std::fs::create_dir_all(canonical.join("target/racy_empty")).unwrap();
+    std::fs::write(canonical.join("target/racy_empty/existing.md"), "keep me").unwrap();
+    click_key(&mut rt, "confirm-move");
+    assert!(rt.state.error.is_some());
+    assert!(canonical.join("racy_empty/late.txt").is_file());
+    assert_eq!(
+        std::fs::read_to_string(canonical.join("target/racy_empty/existing.md")).unwrap(),
+        "keep me"
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn product_name_is_runic_and_preserves_v033_config_paths_and_settings_lifecycle() {
+    // 1. Empty state displays "Runic", not "Runic.md".
+    let mut rt = runtime("");
+    shortcut(&mut rt, 'w', false);
+    assert!(rt.state.active.is_none());
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Runic"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Runic.md")), "{texts:?}");
+
+    // 2. Existing v0.3.3 config/state/recovery paths under `runic/` load backward-compatibly,
+    //    and Settings transitions cleanly across workspace switch and close.
+    let root = isolated_unique("branding-compat");
+    let ws1 = root.join("ws1");
+    let ws2 = root.join("ws2");
+    std::fs::create_dir_all(ws1.join(".runic")).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+    let global_cfg = root.join("config/runic/config.toml");
+    let state_json = root.join("state/runic/state.json");
+    std::fs::create_dir_all(global_cfg.parent().unwrap()).unwrap();
+    std::fs::write(
+        &global_cfg,
+        "version = 1\n[appearance]\ntheme = \"dark\"\n[editor]\nwriting_size = 18\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws1.join(".runic/config.toml"),
+        "version = 1\n[editor]\nwriting_size = 20\n",
+    )
+    .unwrap();
+
+    let mut app = App::default();
+    let (store, warn) = ConfigStore::with_paths(global_cfg, state_json);
+    assert!(warn.is_none());
+    app.config = store;
+    app.apply_effective_config(false);
+    assert_eq!(app.dark, Some(true));
+    assert_eq!(app.themes[1].body.size, 18.);
+
+    assert!(app.open_workspace_now(ws1.clone(), false, false));
+    assert_eq!(app.themes[1].body.size, 20.);
+
+    // Settings view switches smoothly when switching or closing workspace.
+    let mut prefs = Runtime::new(app, settings::view, (760., 560.), Env::new(true, 1.));
+    prefs.frame(0.);
+    click_key(&mut prefs, "scope-workspace");
+    click_key(&mut prefs, "Editor");
+    assert!(prefs.find("scope-workspace").is_some());
+    prefs.update(|s, _| assert!(s.open_workspace_now(ws2.clone(), false, false)));
+    prefs.frame(0.);
+    assert_eq!(prefs.state.themes[1].body.size, 18.);
+    prefs.update(|s, _| s.close_workspace_now(false, None));
+    prefs.frame(0.);
+    assert!(prefs.find("scope-workspace").is_none());
+    assert!(prefs.find("scope-global").is_some());
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "release timings for unquoted lists with hanging offsets"]
+fn profile_list_wrap() {
+    use std::time::Instant;
+    for size in [10240, 102400, 1048576] {
+        let source = workload::workload(size).replace("> - ", "  - ");
+        let mut rt = runtime(&source);
+        let mid = source.floor_char_boundary(source.len() / 2);
+        rt.update(|s, _| s.active_editor_mut().set_caret(mid));
+        rt.frame(0.);
+        let start = Instant::now();
+        press(&mut rt, Key::Text("!".into()), false);
+        let edit = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..3 {
+            press(&mut rt, Key::Left, false);
+        }
+        eprintln!(
+            "list {} edit {edit:?} nav {:?}",
+            source.len(),
+            start.elapsed() / 3
+        );
+        assert_eq!(ed(&rt).source().len(), source.len() + 1);
+    }
 }

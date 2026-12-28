@@ -1,4 +1,4 @@
-# Writing in Runic.md
+# Writing in Runic
 
 The page is a single editable Markdown string. Click **Live Preview** for contextual concealment or **Markdown** for permanently accented raw syntax. Switching preserves the editor model, focus on pointer presses, selection direction and undo history, and keeps a distant caret in view.
 
@@ -24,6 +24,8 @@ In **Live Preview** mode (`Mode::Hybrid`), inactive Markdown delimiters are genu
   - Visual arrow motion steps cleanly across inactive concealed boundaries into the construct, which immediately reveals its delimiters; once revealed, every source byte is reachable and editable.
   - Selection, clipboard copy/cut/paste, undo/redo, Find and file saves always operate on the authoritative UTF-8 Markdown source.
 
+- **Transient Setext list-dash suppression**: CommonMark parses a lone `-` (or `- `) immediately beneath a paragraph as a level-two Setext heading. In Live Preview, actively typing a single `-` (and optional trailing space) after a paragraph suppresses premature H2 styling until the list item is completed, while preserving CommonMark parsing and rendering intentional Setext headings (existing documents, multiline headings, `--`, Enter, caret move, focus loss, and Markdown mode) normally without rewriting source bytes.
+
 In **Markdown** mode (`Mode::Source`), zero ranges are concealed and all recognized markers use the warm orange accent.
 
 ## Formatting commands
@@ -48,7 +50,7 @@ Formatting commands operate on the underlying Markdown source in both **Markdown
 
 The Rex and Tern brief calls for restraint. [Bear’s editor-only workflow](https://blog.bear.app/2021/04/celebrate-shakespeare-day-with-bear-10-tips-to-read-and-write-more-efficiently/) informed the collapsible sidebar. [Zed’s project panel](https://zed.dev/docs/project-panel) informed the link between active tab, tree highlight and keyboard navigation.
 
-The 46-point header combines the document tabs and writing controls. The selected tab rises 32 points above the paper. Its 10-point upper corners turn inward and its lower curves sweep outward into the page. The first tab starts 16 points inside the strip, leaving six points between the curve and the sidebar. The filename, six-point dot, 26-point close target and writing controls share a centerline above a four-point base. Tabs reserve 176 points, or 118 with the sidebar at compact desktop widths. The 16-point close icon has rounded caps. Long names fade and expose the title on hover.
+The 46-point header combines the document tabs and writing controls. The selected tab rises 32 points above the paper. Its 10-point upper corners turn inward and its lower curves sweep outward into the page. The first tab starts 16 points inside the strip, leaving six points between the curve and the sidebar. The filename, six-point dot, 26-point close target and writing controls share a centerline above a four-point base. Tabs reserve 176 points, or 118 with the sidebar at compact desktop widths. The optically centered 9-point close glyph uses rounded caps inside its 26-point hit target. Long names fade and expose the title on hover.
 
 [Chromium’s tab geometry](https://chromium.googlesource.com/chromium/src/%2B/bfe4d0f3141035d46858b92f00807452ca7bf1e9/chrome/browser/ui/views/tabs/tab_style_views.cc) informed the outward curves. [Apple’s design guidance](https://developer.apple.com/videos/play/wwdc2025/356/?time=726) informed the relationship between the mode switch’s inner and outer radii. The dimensions are specific to Runic.
 
@@ -58,13 +60,13 @@ The mode switch shows Live Preview and Markdown as labels at 700 points, or 860 
 
 When the sidebar is visible, its divider continues through the header. The tab strip aligns with the page edge, even without an open folder. Switching tabs brings the selected tab and its close button into view. The document, tab and file highlight change together on the first frame. Writing mode and theme changes also apply immediately. Navigation and file rows share a 28-point height and the same icon and label columns.
 
-The [workspace](images/workspace-light.png) puts Find file and Search text above the tree. Create files and folders beside **Files**. Click the workspace name to [switch, close or refresh](images/workspace-actions.png). A selected path appears above its Rename, Move and Delete actions. Right-click another entry to act on it without opening it. Arrow keys navigate menus, Enter invokes the focused item and Escape dismisses the menu. F6 focuses the tree and Esc returns to writing. Confirmation banners keep the document visible.
+The [workspace](images/workspace-light.png) puts Find file and Search text above the tree. Create files and folders beside **Files**. Explorer navigation and file rows use flat, full-width highlighting with distinct subtle fills for hover, selection and the active document. Inline rename edits the filename in place with matching icon, baseline and typography, cancelling uncommitted edits on focus loss or outside clicks while executing the clicked target immediately. Dragging entries beyond a 6-point threshold moves files and empty folders into folders or the workspace root, with edge auto-scroll, collapsed-folder hover expansion and modal confirmation for non-empty folders. Click the workspace name to [switch, close or refresh](images/workspace-actions.png). A selected path appears above its Rename, Move and Delete actions. Right-click another entry to act on it without opening it. Arrow keys navigate menus, Enter invokes the focused item and Escape dismisses the menu. F6 focuses the tree and Esc returns to writing. Modal confirmation dialogs keep the document mounted and stationary beneath a translucent scrim, default to a safe action (`Save` or `Cancel`), trap focus, and restore prior focus on Escape.
 
 Compare [previous light](images/before-light.png) and [previous dark](images/before-dark.png) with [light](images/runic-light.png) and [dark](images/after-dark.png). See also [Find](images/runic-dark.png) and [compact Find](images/compact-find.png). Inspect [light tabs](images/tabs-light.png), [dark tabs](images/tabs-dark.png), [the empty state](images/empty.png) and [dirty close](images/dialog.png).
 
 ## Workspace picker
 
-[Find file](images/finder-light.png) and [Search workspace](images/search-dark.png) share a modal palette over the mounted writing area. A single focused input owns typing and undo. The counter shows the current position, limits and skipped entries. Only the rows around the selection mount. A warm tint marks the active row, with stronger tinted spans for fuzzy characters or the literal occurrence. Relative paths identify duplicates. Content rows add one-based line numbers and a short excerpt.
+[Find file](images/finder-light.png) and [Search workspace](images/search-dark.png) share a modal palette over the mounted writing area, framed by a subtle 1-point theme-aware perimeter border and header divider so floating surfaces stay distinct in light, dark, custom and effects-disabled configurations. A single focused input owns typing and undo. The counter shows the current position, limits and skipped entries. Only the rows around the selection mount. A warm tint marks the active row, with stronger tinted spans for fuzzy characters or the literal occurrence. Relative paths identify duplicates. Content rows add one-based line numbers and a short excerpt.
 
 The read-only pane shows raw source so Markdown punctuation stays visible. Palettes narrower than 700 points and at least 480 points tall [stack the preview below the list](images/search-compact.png). Shorter windows keep both panes side by side. Arrows move the selection, Enter or a row click opens it, and Esc returns to the original field or explorer. Ctrl+F keeps the document's own query and history separate.
 
@@ -121,3 +123,25 @@ and [Tern](https://stencil.so/tern). An opaque sidebar separates category
 selection from scope. Rows reserve a common value column and space for Reset.
 The preview uses the selected scope. Orange identifies the chosen category
 and scope. The [Editor capture](images/settings-editor.png) shows a workspace override.
+
+## Stabilization in 0.3.4
+
+The writing surface stays a single editable field. Live Preview adds a
+hanging offset to soft wraps of ordinary unordered, ordered and task list
+lines. Explicit line breaks keep their authored spacing. Quote rails retain
+their own alignment. The offset estimates marker widths from type size and
+caps at 96 points. Unusual fonts, tabs and extra separator spaces can differ
+from the estimate. Checkbox outlines remain font glyphs.
+
+| Theme | v0.3.3 | Candidate |
+| --- | --- | --- |
+| Light | [Before](images/list-before-light.png) | [After](images/list-light.png) |
+| Dark | [Before](images/list-before-dark.png) | [After](images/list-dark.png) |
+| Custom | [Before](images/list-before-custom.png) | [After](images/list-custom.png) |
+
+The file tree caps visual indentation at seven levels, keeps the rename
+field aligned and shows the relative path for truncated titles. Keyboard
+focus uses the full accent. Accessible descriptions distinguish an open
+file from the tree selection and report dirty or externally changed tabs.
+The main toolbar reserves pressed states for actual toggles. Result rows
+expose selection while keyboard focus remains on the query.

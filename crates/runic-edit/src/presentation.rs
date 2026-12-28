@@ -82,6 +82,7 @@ impl ParseCache {
 }
 
 pub(crate) struct Presentation {
+    pub layouts: Vec<rune::LineLayout>,
     pub families: Vec<(Range<usize>, rune::Family)>,
     pub spans: Vec<Span>,
     pub fills: Vec<LineFill>,
@@ -95,6 +96,7 @@ pub(crate) fn build_cached(
     t: Theme,
     cached: &CachedDoc,
     search_hits: &[Range<usize>],
+    transient_list_dash: Option<usize>,
 ) -> Presentation {
     build_inner(
         edit,
@@ -103,6 +105,7 @@ pub(crate) fn build_cached(
         &cached.doc,
         Some(&cached.owner_markers),
         search_hits,
+        transient_list_dash,
     )
 }
 
@@ -114,7 +117,7 @@ pub(crate) fn build(
     doc: &Document<'_>,
     search_hits: &[Range<usize>],
 ) -> Presentation {
-    build_inner(edit, mode, t, doc, None, search_hits)
+    build_inner(edit, mode, t, doc, None, search_hits, None)
 }
 
 fn build_inner(
@@ -124,6 +127,7 @@ fn build_inner(
     doc: &Document<'_>,
     cached_markers: Option<&[(u32, u32)]>,
     search_hits: &[Range<usize>],
+    transient_list_dash: Option<usize>,
 ) -> Presentation {
     let source = doc.source();
     let hybrid = mode == Mode::Hybrid;
@@ -132,6 +136,7 @@ fn build_inner(
     } else {
         doc.elements().len() + doc.syntax().len()
     });
+    let mut layouts = Vec::new();
     let mut families = Vec::new();
     let mut fills = Vec::new();
     let mut replacements = Vec::new();
@@ -140,8 +145,25 @@ fn build_inner(
     let (lo, hi) = edit.range();
     let elements = doc.elements();
     let syntax = doc.syntax();
+    let suppressed_setext = transient_list_dash.and_then(|dash| {
+        if !hybrid || !edit.focused || lo != hi || source.as_bytes().get(dash) != Some(&b'-') {
+            return None;
+        }
+        syntax
+            .iter()
+            .find(|m| {
+                m.range == (dash..dash + 1)
+                    && elements[m.owner].kind == Kind::Heading(2)
+                    && !source[elements[m.owner].range.clone()].starts_with('#')
+            })
+            .map(|m| m.owner)
+    });
     let mut active_owners = vec![false; elements.len()];
+    let mut quote_end = 0;
     for (idx, e) in elements.iter().enumerate() {
+        if matches!(e.kind, Kind::Paragraph | Kind::List { .. }) || Some(idx) == suppressed_setext {
+            continue;
+        }
         let start = e.range.start;
         let end = start + source[e.range.clone()].trim_end_matches(['\r', '\n']).len();
         active_owners[idx] = hybrid
@@ -175,6 +197,9 @@ fn build_inner(
                 .size(Theme::HEADING[level as usize - 1] * (t.body.size / Theme::BODY.size))
                 .weight(700.),
             Kind::Strong => span.bold(),
+            // Elements are in document order. Italic inherits through
+            // nested strong/link spans, including revealed delimiters.
+            Kind::Emphasis if end <= quote_end => continue,
             Kind::Emphasis => span.italic(),
             Kind::Link if hybrid => span.color(t.accent).underline(t.accent),
             Kind::Link => span.color(t.accent),
@@ -192,6 +217,7 @@ fn build_inner(
                 code(span).color(t.code)
             }
             Kind::BlockQuote => {
+                quote_end = quote_end.max(end);
                 if hybrid {
                     fills.push(
                         LineFill::new(start, end)
@@ -212,6 +238,7 @@ fn build_inner(
                 .map(|m| Span::new(m.range.start, m.range.end).color(t.accent)),
         );
         return Presentation {
+            layouts,
             families,
             spans,
             fills,
@@ -262,12 +289,70 @@ fn build_inner(
             }
         }
     }
+    let mut line = 0;
+    let mut line_start = 0;
+    let mut scanned = 0;
     for marker in syntax {
+        if Some(marker.owner) == suppressed_setext {
+            continue;
+        }
         let owner_idx = item_owner(elements, marker.owner);
         let active = active_owners[owner_idx];
+        let item = elements[marker.owner].kind == Kind::Item;
+        let quoted = item
+            && elements[owner_idx]
+                .parent
+                .and_then(|list| elements[list].parent)
+                .is_some_and(|parent| elements[parent].kind == Kind::BlockQuote);
+        // Quote prefixes change width on reveal. Avoid a second competing
+        // indent on lines that already have a container rail.
+        if item && !quoted {
+            let start = marker.range.start;
+            for (offset, _) in source[scanned..start].match_indices('\n') {
+                line += 1;
+                line_start = scanned + offset + 1;
+            }
+            scanned = start;
+            let prefix = &source[line_start..start];
+            if prefix.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+                let ordered = marker.range.len() > 1;
+                let task = task_for(owner_idx).is_some();
+                let mono = matches!(t.body.family, rune::Family::Mono | rune::Family::SystemMono);
+                // Rune accepts logical points, not glyph-relative offsets.
+                // Estimate the prefix in em, including one separator.
+                let em = if mono {
+                    let marker_cells = if ordered || !task || active {
+                        marker.range.len() + 1
+                    } else {
+                        0
+                    };
+                    let task_cells = if !task {
+                        0
+                    } else if active {
+                        4
+                    } else {
+                        2
+                    };
+                    (prefix.len() + marker_cells + task_cells) as f32 * 0.6
+                } else {
+                    let mut width = prefix.len() as f32 * 0.3;
+                    if ordered {
+                        width += marker.range.len() as f32 * 0.55;
+                    } else if !task || active {
+                        width += 0.8;
+                    }
+                    if task {
+                        width += if active { 1.4 } else { 1.1 };
+                    }
+                    width
+                };
+                layouts.resize(line + 1, rune::LineLayout::default());
+                layouts[line].wrap_x = (em * t.body.size).min(96.);
+            }
+        }
         if active {
             spans.push(Span::new(marker.range.start, marker.range.end).color(t.accent));
-        } else if elements[marker.owner].kind == Kind::Item && marker.range.len() == 1 {
+        } else if item && marker.range.len() == 1 {
             if let Some(task) = task_for(owner_idx) {
                 if source[marker.range.end..task.range.start]
                     .bytes()
@@ -277,7 +362,11 @@ fn build_inner(
                 }
             } else {
                 replacements.push((marker.range.clone(), "•"));
-                spans.push(Span::new(marker.range.start, marker.range.end).color(t.secondary));
+                // A quoted list already inherits secondary ink. An identical
+                // overlay splits the quote into extra runs in Rune's span sweep.
+                if !quoted {
+                    spans.push(Span::new(marker.range.start, marker.range.end).color(t.secondary));
+                }
             }
         } else if let Kind::TaskMarker { checked } = elements[marker.owner].kind {
             replacements.push((marker.range.clone(), if checked { "☑" } else { "☐" }));
@@ -300,6 +389,7 @@ fn build_inner(
     // when we supply model ranges in source order.
     concealed.sort_unstable_by_key(|r| r.start);
     Presentation {
+        layouts,
         families,
         spans,
         fills,
@@ -446,13 +536,16 @@ impl Presentation {
         if self.replacements.is_empty() {
             return DisplayMap::from_concealed(source, &self.concealed);
         }
-        let mut ranges: Vec<_> = self
-            .concealed
-            .into_iter()
-            .map(|r| (r, 0))
-            .chain(self.replacements.into_iter().map(|(r, s)| (r, s.len())))
-            .collect();
-        ranges.sort_unstable_by_key(|(r, _)| r.start);
+        // Both inputs are already in source order.
+        let mut ranges = Vec::with_capacity(self.concealed.len() + self.replacements.len());
+        let mut hidden = self.concealed.into_iter().peekable();
+        for (range, glyph) in self.replacements {
+            while hidden.peek().is_some_and(|r| r.start < range.start) {
+                ranges.push((hidden.next().unwrap(), 0));
+            }
+            ranges.push((range, glyph.len()));
+        }
+        ranges.extend(hidden.map(|r| (r, 0)));
         DisplayMap::from_replacements(source.len(), &ranges)
     }
 }

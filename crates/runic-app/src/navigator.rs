@@ -56,11 +56,20 @@ impl App {
             self.error = Some("Open a workspace first · Ctrl+Shift+O".into());
             return;
         }
-        let previous = self
-            .nav
-            .panel
-            .take()
-            .map_or_else(|| tx.focused().map(String::from), |p| p.previous);
+        self.clear_inline();
+        let previous = self.nav.panel.take().map_or_else(
+            || {
+                let focused = tx.focused().map(String::from);
+                if focused.as_deref() == Some("explorer-input") {
+                    self.active_doc()
+                        .map(|d| d.editor.config().editor_key.clone())
+                        .or_else(|| Some("explorer-tree".into()))
+                } else {
+                    focused
+                }
+            },
+            |p| p.previous,
+        );
         self.nav.panel = Some(Panel {
             input: Default::default(),
             kind,

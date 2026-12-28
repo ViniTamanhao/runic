@@ -17,8 +17,15 @@ pub(super) struct Settings {
 
 impl App {
     pub(super) fn refresh_settings_preview(&mut self) {
+        if self.workspace.is_none() {
+            self.settings.local = false;
+        }
         self.settings.global_preview = (self.settings.open && self.workspace.is_some())
             .then(|| self.config.scoped_themes(false).0);
+    }
+
+    pub(super) fn clear_settings_error(&mut self) {
+        self.settings.error = None;
     }
 
     pub(super) fn open_settings(&mut self, tx: &mut Tx) {
@@ -30,7 +37,7 @@ impl App {
         self.refresh_settings_preview();
         self.settings.error = None;
         tx.open_shared_window(
-            SharedWindowSpec::new("settings", "Runic.md Settings", (760., 560.), view)
+            SharedWindowSpec::new("settings", "Runic Settings", (760., 560.), view)
                 .min_size((660., 390.))
                 .on_key(|_, event, tx| {
                     if matches!(event.key, Key::Escape | Key::Command('w')) {
@@ -40,7 +47,11 @@ impl App {
                         false
                     }
                 })
-                .on_close(|s, _| s.settings.open = false),
+                .on_close(|s, _| {
+                    s.settings.open = false;
+                    s.settings.global_preview = None;
+                    s.settings.error = None;
+                }),
         );
     }
 
@@ -75,6 +86,7 @@ fn button(
         .focusable(true)
         .label(label.to_owned())
         .h(32.)
+        .min_w(0.)
         .px(10.)
         .center_y()
         .radius(t.radius)
@@ -86,6 +98,9 @@ fn button(
         .hover_fill(t.hover())
         .child(
             text(title.to_owned())
+                .min_w(0.)
+                .truncate_fade()
+                .help_when_truncated(title.to_owned())
                 .font(t.label)
                 .color(if selected { t.accent } else { t.ink })
                 .single_line(),
@@ -132,6 +147,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
             button(t, name, name, name, category == i, move |s| {
                 s.settings.category = i
             })
+            .checked(category == i)
             .w_full(),
         );
     }
@@ -145,14 +161,17 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .color(t.ink)
                 .grow(1.),
         )
-        .child(button(
-            t,
-            "scope-global",
-            "Global",
-            "Global preferences",
-            !local,
-            |s| s.settings.local = false,
-        ));
+        .child(
+            button(
+                t,
+                "scope-global",
+                "Global",
+                "Global preferences",
+                !local,
+                |s| s.settings.local = false,
+            )
+            .checked(!local),
+        );
     if let Some(ws) = &s.workspace {
         top = top.child(
             button(
@@ -163,6 +182,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 local,
                 |s| s.settings.local = true,
             )
+            .checked(local)
             .help(ws.name().to_owned()),
         );
     }
@@ -223,9 +243,19 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 col()
                     .grow(1.)
                     .min_w(0.)
-                    .child(text(name).font(t.interface(Theme::SECTION)).color(t.ink))
+                    .child(
+                        text(name)
+                            .font(t.interface(Theme::SECTION))
+                            .color(t.ink)
+                            .single_line()
+                            .truncate_fade()
+                            .help_when_truncated(name),
+                    )
                     .child(
                         text(origin)
+                            .single_line()
+                            .truncate_fade()
+                            .help_when_truncated(origin)
                             .font(t.interface(Theme::CAPTION))
                             .color(t.secondary),
                     ),
@@ -270,12 +300,31 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
     macro_rules! toggle {
         ($name:literal,$field:ident,$current:expr) => {{
             let on = $current;
-            preference!($name, $field, if on { "On" } else { "Off" }, !on);
+            add(
+                $name,
+                layer.$field.is_some(),
+                global.is_some_and(|g| g.$field.is_some()),
+                workspace.is_some_and(|w| w.$field.is_some()),
+                button(
+                    t,
+                    stringify!($field),
+                    if on { "On" } else { "Off" },
+                    $name,
+                    false,
+                    move |s| s.change_setting(local, |l| l.$field = Some(!on)),
+                )
+                .role("switch")
+                .checked(on)
+                .w(122.)
+                .fill(t.wash),
+                |l| l.$field = None,
+            );
         }};
     }
     macro_rules! step {
-        ($name:literal,$field:ident,$fallback:expr,$lo:literal,$hi:literal,$step:literal) => {{
-            let value = effective.$field.unwrap_or($fallback as u16);
+        ($name:literal,$field:ident,$fallback:expr,$lo:expr,$hi:literal,$step:literal) => {{
+            let min = $lo;
+            let value = effective.$field.unwrap_or($fallback as u16).max(min);
             let adjust = |more: bool| {
                 button(
                     t,
@@ -292,11 +341,12 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                             l.$field = Some(if more {
                                 (value + $step).min($hi)
                             } else {
-                                value.saturating_sub($step).max($lo)
+                                value.saturating_sub($step).max(min)
                             })
                         })
                     },
                 )
+                .disabled(if more { value >= $hi } else { value <= min })
             };
             add(
                 $name,
@@ -388,7 +438,11 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 "Line height",
                 writing_height,
                 preview.body.line_height,
-                16,
+                preview
+                    .body
+                    .size
+                    .max(preview.mono_size.unwrap_or_default())
+                    .max(16.) as u16,
                 64,
                 1
             );
@@ -407,6 +461,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(error) = &s.settings.error {
         content = content.child(
             text(error.clone())
+                .key("settings-error")
                 .font(t.label)
                 .color(t.code)
                 .wrap_anywhere(),
