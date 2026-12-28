@@ -3228,3 +3228,27 @@ fn accessible_actions_and_selection_are_distinct() {
             .any(|(_, n)| n.author_id() == Some("restore") && n.toggled().is_some())
     );
 }
+
+#[test]
+fn settings_step_from_rendered_line_height() {
+    let root = isolated_unique("line-height");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("config.toml");
+    std::fs::write(
+        &path,
+        "version=1\n[editor]\nwriting_height=16\nmono_size=30\n",
+    )
+    .unwrap();
+    let mut app = app_with_source("**unchanged**");
+    app.config = ConfigStore::with_paths(path, root.join("state")).0;
+    app.apply_effective_config(false);
+    let revision = app.active_doc().unwrap().editor.revision();
+    let mut rt = Runtime::new(app, settings::view, (660., 450.), Env::new(false, 2.));
+    rt.frame(0.);
+    click_key(&mut rt, "Editor");
+    assert_eq!(rt.state.themes[0].body.line_height, 30.);
+    click_key(&mut rt, "writing_height-true");
+    assert_eq!(rt.state.config.effective().writing_height, Some(31));
+    assert_eq!(ed(&rt).revision(), revision);
+    std::fs::remove_dir_all(root).unwrap();
+}

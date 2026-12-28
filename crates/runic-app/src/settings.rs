@@ -75,6 +75,7 @@ fn button(
         .focusable(true)
         .label(label.to_owned())
         .h(32.)
+        .min_w(0.)
         .px(10.)
         .center_y()
         .radius(t.radius)
@@ -86,6 +87,9 @@ fn button(
         .hover_fill(t.hover())
         .child(
             text(title.to_owned())
+                .min_w(0.)
+                .truncate_fade()
+                .help_when_truncated(title.to_owned())
                 .font(t.label)
                 .color(if selected { t.accent } else { t.ink })
                 .single_line(),
@@ -228,9 +232,19 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 col()
                     .grow(1.)
                     .min_w(0.)
-                    .child(text(name).font(t.interface(Theme::SECTION)).color(t.ink))
+                    .child(
+                        text(name)
+                            .font(t.interface(Theme::SECTION))
+                            .color(t.ink)
+                            .single_line()
+                            .truncate_fade()
+                            .help_when_truncated(name),
+                    )
                     .child(
                         text(origin)
+                            .single_line()
+                            .truncate_fade()
+                            .help_when_truncated(origin)
                             .font(t.interface(Theme::CAPTION))
                             .color(t.secondary),
                     ),
@@ -297,8 +311,9 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
         }};
     }
     macro_rules! step {
-        ($name:literal,$field:ident,$fallback:expr,$lo:literal,$hi:literal,$step:literal) => {{
-            let value = effective.$field.unwrap_or($fallback as u16);
+        ($name:literal,$field:ident,$fallback:expr,$lo:expr,$hi:literal,$step:literal) => {{
+            let min = $lo;
+            let value = effective.$field.unwrap_or($fallback as u16).max(min);
             let adjust = |more: bool| {
                 button(
                     t,
@@ -315,11 +330,12 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                             l.$field = Some(if more {
                                 (value + $step).min($hi)
                             } else {
-                                value.saturating_sub($step).max($lo)
+                                value.saturating_sub($step).max(min)
                             })
                         })
                     },
                 )
+                .disabled(if more { value >= $hi } else { value <= min })
             };
             add(
                 $name,
@@ -411,7 +427,11 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 "Line height",
                 writing_height,
                 preview.body.line_height,
-                16,
+                preview
+                    .body
+                    .size
+                    .max(preview.mono_size.unwrap_or_default())
+                    .max(16.) as u16,
                 64,
                 1
             );
@@ -430,6 +450,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(error) = &s.settings.error {
         content = content.child(
             text(error.clone())
+                .key("settings-error")
                 .font(t.label)
                 .color(t.code)
                 .wrap_anywhere(),

@@ -1052,6 +1052,8 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
     ws.visit_visible_rows(|entry, depth, expanded| {
         let is_active = !entry.is_dir && active_rel.as_deref() == Some(entry.rel.as_path());
         let is_selected = selected_rel == Some(entry.rel.as_path());
+        // Keep a usable label and rename field even for very deep folders.
+        let indent = 8. + depth.min(7) as f32 * 14.;
         let row_key = StackKey::new("tree-row-", row_els.len() as u64);
         if matches!(&state.explorer.inline,Some(InlineOp::Rename{target,..}) if *target==entry.rel)
         {
@@ -1059,7 +1061,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 row()
                     .w_full()
                     .h(SIDEBAR_ROW)
-                    .pl(8. + depth as f32 * 14.)
+                    .pl(indent)
                     .center_y()
                     .gap(t.space(1.5))
                     .child(
@@ -1136,7 +1138,6 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 let rel = entry.rel.clone();
                 let target = rel.clone();
                 let label_target = rel.clone();
-                let indent = 8. + (depth as f32) * 14.;
                 let mut item = row()
                     .role("treeitem")
                     .label(display.clone())
@@ -1172,6 +1173,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                             })
                             .child(
                                 text(display)
+                                    .help_when_truncated(entry.rel.display().to_string())
                                     .font(t.label)
                                     .color(fg)
                                     .single_line()
