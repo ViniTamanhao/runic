@@ -225,3 +225,17 @@ portal failure, restart and explicit reload. Physical input, assistive
 technology and macOS window behavior still need review. The independent
 Git consumer at `ce9fbd4` built outside the checkout and passed both tests
 with one pinned Rune and no native dialogs or app dependency.
+
+In GitHub Actions run `52187539519` on PR #19, `Desktop (ubuntu-24.04)` passed,
+while `Windows engine (runic-markdown + runic-edit)` failed at
+`scripts/external.py:29` with `UnicodeDecodeError` because Python on Windows
+defaulted to CP1252 when reading Rune's UTF-8 JSON tree containing `☐`
+(`0xe2 0x98 0x90`). Separately, `Desktop (macos-15)` was cancelled after 15
+minutes with zero executed steps because GitHub hosted arm64 capacity never
+assigned a runner (unrelated to the Windows encoding failure). All Python
+scripts in `scripts/` now specify strict `encoding="utf-8"` for UTF-8 text,
+TOML, JSON and captured UTF-8 subprocess I/O, and `just integration` runs
+`scripts/test_encoding.py` to enforce explicit strict UTF-8 across `scripts/`
+and exercise Unicode bullets, checkboxes and multilingual content under
+non-UTF-8 locales with `-X warn_default_encoding -W error::EncodingWarning`.
+Re-running hosted `windows-2025` and `macos-15` CI remains pending push.

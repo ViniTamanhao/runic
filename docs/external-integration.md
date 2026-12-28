@@ -5,8 +5,9 @@ The [fixture manifest](../examples/external/Cargo.toml) uses local 0.3.3 librari
 The [two-pane application](../examples/external/src/main.rs) has its own
 [workspace](../examples/external/Cargo.toml) and lockfile. From a Runic checkout,
 run `just external-build`, `just external` or `just integration`.
-The last command runs library tests, checks the independent graph and exercises
-both panes headlessly. `just docs` generates local API documentation.
+The last command runs library tests, checks the independent graph, exercises
+both panes headlessly and verifies strict UTF-8 script I/O under non-UTF-8
+locales. `just docs` generates local API documentation.
 
 ![Separate light and dark documents](images/external.png)
 ![Independent Find queries and active matches](images/external-find.png)
