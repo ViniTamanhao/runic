@@ -153,17 +153,31 @@ pub fn matches(source: &str, query: &str, sensitive: bool) -> Vec<Range<usize>> 
         return literal(&source.to_ascii_lowercase(), &needle);
     }
     let mut folded = String::with_capacity(source.len());
-    let mut offsets = Vec::with_capacity(source.len() + 1);
+    // A one-scalar fold of equal UTF-8 width preserves all match
+    // boundaries. Allocate a byte map only once this stops being true.
+    let mut offsets = Vec::new();
     for (i, c) in source.char_indices() {
-        offsets.push(i);
+        let start = folded.len();
         if c.is_ascii() {
             folded.push(c.to_ascii_lowercase());
         } else {
-            folded.push_str(&UniCase::new(&source[i..i + c.len_utf8()]).to_folded_case());
+            let part = UniCase::new(&source[i..i + c.len_utf8()]).to_folded_case();
+            if offsets.is_empty() && (part.len() != c.len_utf8() || part.chars().nth(1).is_some()) {
+                offsets.reserve(source.len() + 1);
+                offsets.extend(0..i);
+                offsets.push(i);
+            }
+            folded.push_str(&part);
+        }
+        if !offsets.is_empty() {
+            debug_assert_eq!(offsets.len(), start + 1);
             offsets.resize(folded.len(), usize::MAX);
+            offsets.push(i + c.len_utf8());
         }
     }
-    offsets.push(source.len());
+    if offsets.is_empty() {
+        return literal(&folded, &needle);
+    }
     let mut start = 0;
     let mut result = vec![];
     while let Some(pos) = folded[start..].find(&needle) {
@@ -182,6 +196,19 @@ pub fn matches(source: &str, query: &str, sensitive: bool) -> Vec<Range<usize>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folded_offsets_cover_width_changes_and_equal_width_expansions() {
+        for (text, query, expected) in [
+            ("É台É", "é", vec![0..2, 5..7]),
+            ("éßss", "s", vec![4..5, 5..6]),
+            ("ßß", "ss", vec![0..2, 2..4]),
+            ("éKk", "k", vec![2..5, 5..6]),
+            ("İxx", "x", vec![2..3, 3..4]),
+        ] {
+            assert_eq!(matches(text, query, false), expected);
+        }
+    }
+
     #[test]
     fn literal_and_folded_offsets() {
         let text = "é **Straße**\r\nSTRASSE 👩🏽‍💻";
