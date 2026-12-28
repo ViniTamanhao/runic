@@ -132,6 +132,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
             button(t, name, name, name, category == i, move |s| {
                 s.settings.category = i
             })
+            .checked(category == i)
             .w_full(),
         );
     }
@@ -145,14 +146,17 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .color(t.ink)
                 .grow(1.),
         )
-        .child(button(
-            t,
-            "scope-global",
-            "Global",
-            "Global preferences",
-            !local,
-            |s| s.settings.local = false,
-        ));
+        .child(
+            button(
+                t,
+                "scope-global",
+                "Global",
+                "Global preferences",
+                !local,
+                |s| s.settings.local = false,
+            )
+            .checked(!local),
+        );
     if let Some(ws) = &s.workspace {
         top = top.child(
             button(
@@ -163,6 +167,7 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 local,
                 |s| s.settings.local = true,
             )
+            .checked(local)
             .help(ws.name().to_owned()),
         );
     }
@@ -270,7 +275,25 @@ pub(super) fn view(s: &App, cx: &mut Cx<App>) -> El {
     macro_rules! toggle {
         ($name:literal,$field:ident,$current:expr) => {{
             let on = $current;
-            preference!($name, $field, if on { "On" } else { "Off" }, !on);
+            add(
+                $name,
+                layer.$field.is_some(),
+                global.is_some_and(|g| g.$field.is_some()),
+                workspace.is_some_and(|w| w.$field.is_some()),
+                button(
+                    t,
+                    stringify!($field),
+                    if on { "On" } else { "Off" },
+                    $name,
+                    false,
+                    move |s| s.change_setting(local, |l| l.$field = Some(!on)),
+                )
+                .role("switch")
+                .checked(on)
+                .w(122.)
+                .fill(t.wash),
+                |l| l.$field = None,
+            );
         }};
     }
     macro_rules! step {

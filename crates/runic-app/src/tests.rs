@@ -3196,3 +3196,35 @@ fn preferences_refuse_equivalent_external_rewrites_and_creation_races() {
     assert!(!store.effective().motion);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn accessible_actions_and_selection_are_distinct() {
+    let rt = runtime("draft");
+    let tree = rt.accessibility_tree();
+    let node = |key: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert!(node("settings").toggled().is_none());
+    assert!(node("find").toggled().is_some());
+    assert!(tree.nodes.iter().any(|(_, n)| n.is_selected() == Some(true)
+        && n.description() == Some("Unsaved edits")));
+
+    let mut prefs = Runtime::new(
+        App::default(),
+        settings::view,
+        (760., 560.),
+        Env::new(false, 1.5),
+    );
+    prefs.frame(0.);
+    let tree = prefs.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.author_id() == Some("restore") && n.toggled().is_some())
+    );
+}

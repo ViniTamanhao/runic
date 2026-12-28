@@ -125,7 +125,6 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .role("button")
                 .focusable(true)
                 .label(name)
-                .checked(active)
                 .preserve_focus_on_press(true)
                 .center_y()
                 .gap(t.space(1.5))
@@ -140,6 +139,9 @@ pub(super) fn view(state: &App, cx: &mut Cx<App>) -> El {
                 .hover_fill(t.hover())
                 .hover_motion(motion, motion)
                 .on_press(action);
+            if matches!(key, "source" | "hybrid" | "case" | "find" | "sidebar") {
+                control = control.checked(active);
+            }
             if active {
                 control = control.fill(t.selection);
             }
@@ -643,6 +645,13 @@ fn tab_bar_view(state: &App, t: Theme, effects: Effects, tab_width: u16) -> El {
                     .h(TAB_HEIGHT - TAB_BASE)
                     .on_press(move |s: &mut App, tx: &mut Tx| s.activate_doc(id, tx));
 
+                if is_dirty || open.external {
+                    select = select.description_static(match (is_dirty, open.external) {
+                        (true, true) => "Unsaved edits and external changes",
+                        (true, false) => "Unsaved edits",
+                        _ => "Changed on disk",
+                    });
+                }
                 if open.external {
                     select =
                         select.child(text("!").font(t.interface(Theme::CAPTION)).color(t.code));
@@ -1128,11 +1137,16 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
                 let target = rel.clone();
                 let label_target = rel.clone();
                 let indent = 8. + (depth as f32) * 14.;
-                row()
+                let mut item = row()
                     .role("treeitem")
-                    .label(entry.name.clone())
-                    .checked(is_active || is_selected)
-                    .preserve_focus_on_press(true)
+                    .label(display.clone())
+                    .a11y_selected(is_selected);
+                if entry.is_dir {
+                    item = item.expanded(expanded);
+                } else if is_active {
+                    item = item.description_static("Open in active tab");
+                }
+                item.preserve_focus_on_press(true)
                     .w_full()
                     .pl(indent)
                     .center_y()
@@ -1198,7 +1212,7 @@ fn sidebar_view(state: &App, t: Theme, effects: Effects) -> El {
         .role("tree")
         .label("Workspace files")
         .focusable(true)
-        .focus_ring(Theme::FOCUS_WIDTH, -Theme::FOCUS_WIDTH, t.muted_ring())
+        .focus_ring(Theme::FOCUS_WIDTH, -Theme::FOCUS_WIDTH, t.accent)
         .w_full()
         .grow(1.)
         .min_h(0.)
@@ -1221,11 +1235,15 @@ fn navigation_view(
         "Search workspace"
     };
     let toggle = |key: &str, label: &str, on: bool, action: fn(&mut App, &mut Tx)| {
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .focusable(true)
-            .label(label.to_owned())
+        let control = row().key(key.to_owned()).role("button").focusable(true);
+        let control = if key == "workspace-case" {
+            control.label(label.to_owned()).checked(on)
+        } else {
+            control
+                .label("Close workspace navigation")
+                .description_static("Escape")
+        };
+        control
             .px(9.)
             .py(7.)
             .radius(t.radius)
@@ -1323,7 +1341,12 @@ fn navigation_view(
         .selected
         .saturating_sub(n / 2)
         .min(hits.len().saturating_sub(n));
-    let mut list = col().key("workspace-results").min_w(0.).min_h(0.);
+    let mut list = col()
+        .key("workspace-results")
+        .role("listbox")
+        .label("Results")
+        .min_w(0.)
+        .min_h(0.);
     list = if compact {
         list.w_full().h(list_height)
     } else {
@@ -1356,6 +1379,13 @@ fn navigation_view(
         }
         let mut item = col()
             .key(format!("result-{i}"))
+            .role("option")
+            .checked(selected)
+            .label(if files {
+                hit.path.display().to_string()
+            } else {
+                format!("{} · line {}", hit.path.display(), hit.line)
+            })
             .w_full()
             .h(item_height)
             .gap(t.space(0.75))
