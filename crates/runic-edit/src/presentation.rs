@@ -297,15 +297,36 @@ fn build_inner(
             let prefix = &source[line_start..start];
             if prefix.bytes().all(|b| matches!(b, b' ' | b'\t')) {
                 let ordered = marker.range.len() > 1;
-                let mut em = prefix.len() as f32 * 0.3;
-                if ordered {
-                    em += marker.range.len() as f32 * 0.55;
-                }
-                if task_for(owner_idx).is_some() {
-                    em += if active { 1.8 } else { 1.1 };
-                } else if !ordered {
-                    em += 0.8;
-                }
+                let task = task_for(owner_idx).is_some();
+                let mono = matches!(t.body.family, rune::Family::Mono | rune::Family::SystemMono);
+                // Rune accepts logical points, not glyph-relative offsets.
+                // Estimate the prefix in em, including one separator.
+                let em = if mono {
+                    let marker_cells = if ordered || !task || active {
+                        marker.range.len() + 1
+                    } else {
+                        0
+                    };
+                    let task_cells = if !task {
+                        0
+                    } else if active {
+                        4
+                    } else {
+                        2
+                    };
+                    (prefix.len() + marker_cells + task_cells) as f32 * 0.6
+                } else {
+                    let mut width = prefix.len() as f32 * 0.3;
+                    if ordered {
+                        width += marker.range.len() as f32 * 0.55;
+                    } else if !task || active {
+                        width += 0.8;
+                    }
+                    if task {
+                        width += if active { 1.4 } else { 1.1 };
+                    }
+                    width
+                };
                 layouts.resize(line + 1, rune::LineLayout::default());
                 layouts[line].wrap_x = (em * t.body.size).min(96.);
             }

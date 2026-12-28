@@ -1006,6 +1006,13 @@ mod tests {
         assert!(lines[3].wrap_x > lines[2].wrap_x);
         assert!(lines[5].wrap_x > lines[2].wrap_x);
         assert!(build(Mode::Source).layouts.is_empty());
+        let mut theme = ed.theme(false);
+        theme.body.family = rune::Family::Mono;
+        let mono = ed.cache.with_cached(source, |c| {
+            presentation::build_cached(&ed.edit, Mode::Hybrid, theme, c, &[])
+        });
+        assert_eq!(mono.layouts[3].wrap_x, mono.layouts[5].wrap_x);
+        assert_eq!(mono.layouts[3].wrap_x, 2. * mono.layouts[2].wrap_x);
         assert_eq!(ed.revision(), 0);
         assert_eq!(ed.source(), source);
     }
