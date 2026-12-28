@@ -1108,6 +1108,7 @@ impl App {
         self.workspace = Some(ws);
         self.clear_inline();
         self.clear_drag();
+        self.clear_settings_error();
         self.explorer.selected = None;
         self.error = None;
         self.apply_effective_config(true);
@@ -1165,6 +1166,7 @@ impl App {
         self.workspace = None;
         self.clear_inline();
         self.clear_drag();
+        self.clear_settings_error();
         self.explorer.selected = None;
         self.explorer.visible = false;
         self.config.clear_workspace();
@@ -2025,7 +2027,7 @@ fn initial() -> App {
 }
 
 fn main() {
-    let mut spec = AppSpec::new("Runic.md", (860., 720.), initial, view::view);
+    let mut spec = AppSpec::new("Runic", (860., 720.), initial, view::view);
     spec.poll = Some(App::poll);
     spec.min_size = Some((580., 320.));
     rune::App::new(spec)

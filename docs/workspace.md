@@ -1,6 +1,6 @@
 # Workspaces, tabs and search
 
-Runic.md supports local-directory workspaces, a keyboard-accessible file explorer sidebar, and typed, versioned TOML configuration while keeping single-file standalone editing and the embeddable `runic-edit` engine independent.
+Runic supports local-directory workspaces, a keyboard-accessible file explorer sidebar, and typed, versioned TOML configuration while keeping single-file standalone editing and the embeddable `runic-edit` engine independent.
 
 Paths below use Linux XDG defaults. See [platforms](platforms.md) for macOS Application Support directories and filesystem guarantees.
 

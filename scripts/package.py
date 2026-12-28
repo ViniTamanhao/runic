@@ -123,7 +123,7 @@ if is_macos:
 
         plist_data = {
             "CFBundleDevelopmentRegion": "en",
-            "CFBundleDisplayName": "Runic.md",
+            "CFBundleDisplayName": "Runic",
             "CFBundleExecutable": "runic",
             "CFBundleIdentifier": "md.runic.Runic",
             "CFBundleInfoDictionaryVersion": "6.0",

@@ -1,8 +1,8 @@
-# Runic.md
+# Runic
 
 Runic follows system accessibility preferences. See [theme configuration](docs/themes.md), the [complete light theme](examples/light.toml) and [motion settings](docs/themes.md#motion-and-effects).
 
-Runic.md is an experimental native Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
+Runic is an experimental native Markdown workspace and editor. Open an ordinary local folder of Markdown notes or edit standalone single files in plain UTF-8 text with no account, database, or proprietary workspace format. **Live Preview** mode genuinely conceals inactive Markdown delimiters from visual layout and reveals them contextually as you edit. **Markdown** mode accents every recognized marker. Switch freely without changing undo history or the file.
 
 **v0.3.4 candidate · early alpha.** Linux x86_64 on Wayland is the reference desktop. Apple Silicon macOS 13+ awaits physical testing. Windows coverage is limited to the editor engine. See [platform support](docs/platforms.md). Licensed under [MIT](LICENSE).
 

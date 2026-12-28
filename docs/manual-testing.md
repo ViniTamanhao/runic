@@ -60,7 +60,7 @@ tar -xzf runic-0.3.4-macos-aarch64.tar.gz
 ```
 
 - [ ] **Bundle launch & Retina HiDPI**: Check Gatekeeper on first launch and verify Metal rendering on a Retina display. Verify crisp typography, window resize/minimize/zoom, system light/dark appearance switching, and standard macOS Application/Edit/Window menu bar (`macos-standard-menus`).
-- [ ] **Finder & Dock integration**: Right-click a `.md` file in Finder → Open With → Runic.md, and drag a folder onto the Dock icon. Verify `.on_open_files` opens the file or workspace cleanly.
+- [ ] **Finder & Dock integration**: Right-click a `.md` file in Finder → Open With → Runic, and drag a folder onto the Dock icon. Verify `.on_open_files` opens the file or workspace cleanly.
 - [ ] **macOS keyboard conventions**: Verify `⌘N`/`⌘T`, `⌘O`, `⌘⇧O`, `⌘S`, `⌘⇧S`, `⌘W`, `⌘⇧W`, `⌘Q`, `⌘F`, `⌘P`, `⌘⇧F`, `⌘B`, `⌘I`, `⌘K`, ``⌘` ``, `⌘1`–`⌘6`, `⌘⇧X`, `⌘Z`/`⌘⇧Z`, `⌘C`/`⌘V`/`⌘X` execute once (no double execution with standard menus). Confirm `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles tabs while `⌘+Tab` stays with macOS app switching. Verify empty-state hint shows `⌘T` and `⌘O`.
 - [ ] **Native dialogs (`NSOpenPanel` / `NSSavePanel`)**: Test Open File, Open Folder, Save As, and cancel paths.
 - [ ] **macOS filesystem safety (`APFS`)**: Test saving over an externally modified file (conflict warning, preserve external bytes and inspect any reported displaced file), saving a read-only file, symlink refusal, hard-link refusal, and extended attribute (`xattr -w com.example.test 1 note.md`) / extended ACL (`chmod +a ...`) refusal.

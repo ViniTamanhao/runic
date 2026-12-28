@@ -1,4 +1,4 @@
-# Engineering rules for Runic.md
+# Engineering rules for Runic
 
 - Activate the [Nix development shell](README.md#develop) with direnv or `nix develop`. Use `just --list` for recipes. Keep `flake.lock` and `rust-toolchain.toml` changes explicit and reviewed.
 - Read [architecture](docs/architecture.md) and [contributing](docs/contributing.md). After the v0.0.1 bootstrap use descriptive topic branches, atomic Conventional Commits and focused PRs with test evidence and acceptance criteria. Never push without authorization.

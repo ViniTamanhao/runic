@@ -39,6 +39,7 @@ with tempfile.TemporaryDirectory() as folder:
         plist = bundle / "Contents/Info.plist"
         subprocess.run(["plutil", "-lint", str(plist)], check=True)
         info = plistlib.loads(plist.read_bytes())
+        assert info["CFBundleDisplayName"] == "Runic"
         assert info["CFBundleShortVersionString"] == version
         assert info["CFBundleExecutable"] == binary.name
         assert info["CFBundlePackageType"] == "APPL"

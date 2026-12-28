@@ -16,7 +16,7 @@ def populate(root: Path) -> tuple[Path, Path]:
         (ws_a / "projects").mkdir(parents=True)
         (ws_a / "README.md").write_text(
             "# Field Notes\n\n"
-            "Welcome to **Runic.md** in an isolated sandbox workspace.\n\n"
+            "Welcome to **Runic** in an isolated sandbox workspace.\n\n"
             "> Edit freely — your real `~/.config/runic` and `~/.local/state/runic` are untouched.\n",
             encoding="utf-8",
         )

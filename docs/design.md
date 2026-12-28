@@ -1,4 +1,4 @@
-# Writing in Runic.md
+# Writing in Runic
 
 The page is a single editable Markdown string. Click **Live Preview** for contextual concealment or **Markdown** for permanently accented raw syntax. Switching preserves the editor model, focus on pointer presses, selection direction and undo history, and keeps a distant caret in view.
 

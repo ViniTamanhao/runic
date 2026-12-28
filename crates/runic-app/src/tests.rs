@@ -3812,6 +3812,65 @@ fn explorer_drag_and_drop_moves_files_confirms_non_empty_folders_and_guards_race
 }
 
 #[test]
+fn product_name_is_runic_and_preserves_v033_config_paths_and_settings_lifecycle() {
+    // 1. Empty state displays "Runic", not "Runic.md".
+    let mut rt = runtime("");
+    shortcut(&mut rt, 'w', false);
+    assert!(rt.state.active.is_none());
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Runic"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Runic.md")), "{texts:?}");
+
+    // 2. Existing v0.3.3 config/state/recovery paths under `runic/` load backward-compatibly,
+    //    and Settings transitions cleanly across workspace switch and close.
+    let root = isolated_unique("branding-compat");
+    let ws1 = root.join("ws1");
+    let ws2 = root.join("ws2");
+    std::fs::create_dir_all(ws1.join(".runic")).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+    let global_cfg = root.join("config/runic/config.toml");
+    let state_json = root.join("state/runic/state.json");
+    std::fs::create_dir_all(global_cfg.parent().unwrap()).unwrap();
+    std::fs::write(
+        &global_cfg,
+        "version = 1\n[appearance]\ntheme = \"dark\"\n[editor]\nwriting_size = 18\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws1.join(".runic/config.toml"),
+        "version = 1\n[editor]\nwriting_size = 20\n",
+    )
+    .unwrap();
+
+    let mut app = App::default();
+    let (store, warn) = ConfigStore::with_paths(global_cfg, state_json);
+    assert!(warn.is_none());
+    app.config = store;
+    app.apply_effective_config(false);
+    assert_eq!(app.dark, Some(true));
+    assert_eq!(app.themes[1].body.size, 18.);
+
+    assert!(app.open_workspace_now(ws1.clone(), false, false));
+    assert_eq!(app.themes[1].body.size, 20.);
+
+    // Settings view switches smoothly when switching or closing workspace.
+    let mut prefs = Runtime::new(app, settings::view, (760., 560.), Env::new(true, 1.));
+    prefs.frame(0.);
+    click_key(&mut prefs, "scope-workspace");
+    click_key(&mut prefs, "Editor");
+    assert!(prefs.find("scope-workspace").is_some());
+    prefs.update(|s, _| assert!(s.open_workspace_now(ws2.clone(), false, false)));
+    prefs.frame(0.);
+    assert_eq!(prefs.state.themes[1].body.size, 18.);
+    prefs.update(|s, _| s.close_workspace_now(false, None));
+    prefs.frame(0.);
+    assert!(prefs.find("scope-workspace").is_none());
+    assert!(prefs.find("scope-global").is_some());
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "release timings for unquoted lists with hanging offsets"]
 fn profile_list_wrap() {
     use std::time::Instant;

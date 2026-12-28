@@ -1054,11 +1054,7 @@ fn empty_state_view(state: &App, t: Theme, motion: Anim) -> El {
         .h_full()
         .center()
         .gap(t.space(4.0))
-        .child(
-            text("Runic.md")
-                .font(t.interface(Theme::TITLE))
-                .color(t.ink),
-        )
+        .child(text("Runic").font(t.interface(Theme::TITLE)).color(t.ink))
         .child(actions)
 }
 

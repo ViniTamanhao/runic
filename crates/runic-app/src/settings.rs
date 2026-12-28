@@ -17,8 +17,15 @@ pub(super) struct Settings {
 
 impl App {
     pub(super) fn refresh_settings_preview(&mut self) {
+        if self.workspace.is_none() {
+            self.settings.local = false;
+        }
         self.settings.global_preview = (self.settings.open && self.workspace.is_some())
             .then(|| self.config.scoped_themes(false).0);
+    }
+
+    pub(super) fn clear_settings_error(&mut self) {
+        self.settings.error = None;
     }
 
     pub(super) fn open_settings(&mut self, tx: &mut Tx) {
@@ -30,7 +37,7 @@ impl App {
         self.refresh_settings_preview();
         self.settings.error = None;
         tx.open_shared_window(
-            SharedWindowSpec::new("settings", "Runic.md Settings", (760., 560.), view)
+            SharedWindowSpec::new("settings", "Runic Settings", (760., 560.), view)
                 .min_size((660., 390.))
                 .on_key(|_, event, tx| {
                     if matches!(event.key, Key::Escape | Key::Command('w')) {
@@ -40,7 +47,11 @@ impl App {
                         false
                     }
                 })
-                .on_close(|s, _| s.settings.open = false),
+                .on_close(|s, _| {
+                    s.settings.open = false;
+                    s.settings.global_preview = None;
+                    s.settings.error = None;
+                }),
         );
     }
 
