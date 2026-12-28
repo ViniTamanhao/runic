@@ -7,8 +7,34 @@ use presentation::ParseCache;
 use rune::{Color, DisplayMap, El, Key, KeyEvent, TextEdit, TextHighlight, Tx, col, text_input};
 pub use runic_markdown::{Document, Element, FormatCommand as Command, Kind, Syntax};
 pub use search::SearchState;
-use std::ops::Range;
+use std::{cell::Cell, ops::Range};
 pub use theme::Theme;
+
+/// True when `dash_pos` points to a lone `-` at the start of a line (after
+/// optional spaces/tabs or blockquote `>` prefixes) and `focus` sits at the
+/// end of that line after only optional spaces/tabs.
+fn is_transient_dash_valid(source: &str, dash_pos: usize, focus: usize) -> bool {
+    let bytes = source.as_bytes();
+    if bytes.get(dash_pos) != Some(&b'-') || focus <= dash_pos || focus > bytes.len() {
+        return false;
+    }
+    if !matches!(bytes.get(focus), None | Some(b'\n' | b'\r')) {
+        return false;
+    }
+    if !bytes[dash_pos + 1..focus]
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t'))
+    {
+        return false;
+    }
+    let line_start = bytes[..dash_pos]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    bytes[line_start..dash_pos]
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'>'))
+}
 
 /// Presentation mode for the Markdown surface.
 ///
@@ -118,6 +144,9 @@ pub struct Editor {
     cache: ParseCache,
     search: SearchState,
     revision: u64,
+    transient_list_dash: Cell<Option<usize>>,
+    suppress_next_transient: Cell<bool>,
+    last_len: usize,
 }
 
 impl Default for Editor {
@@ -136,6 +165,7 @@ impl Editor {
     pub fn with_config(source: impl Into<String>, config: EditorConfig) -> Self {
         let mut edit = TextEdit::new(source);
         edit.set_caret(0);
+        let last_len = edit.text.len();
         let memo_key = format!("__runic_editor_memo_{}", config.editor_key);
         Self {
             edit,
@@ -146,6 +176,9 @@ impl Editor {
             cache: ParseCache::default(),
             search: SearchState::default(),
             revision: 0,
+            transient_list_dash: Cell::new(None),
+            suppress_next_transient: Cell::new(false),
+            last_len,
         }
     }
 
@@ -172,6 +205,7 @@ impl Editor {
     pub fn replace_document(&mut self, source: impl Into<String>, history: HistoryMode) {
         let source = source.into();
         let changed = self.source() != source;
+        self.transient_list_dash.set(None);
         match history {
             HistoryMode::Reset => {
                 self.edit.replace_text(source);
@@ -181,6 +215,7 @@ impl Editor {
             HistoryMode::Record if changed => self.edit.replace_text_recorded(source),
             HistoryMode::Record => return,
         }
+        self.last_len = self.edit.text.len();
         if changed {
             self.committed();
         }
@@ -206,6 +241,11 @@ impl Editor {
             .text
             .floor_char_boundary(offset.min(self.edit.text.len()));
         self.edit.set_caret(pos);
+        if let Some(dash) = self.transient_list_dash.get()
+            && !is_transient_dash_valid(&self.edit.text, dash, pos)
+        {
+            self.transient_list_dash.set(None);
+        }
     }
 
     /// Set primary selection `(anchor, focus)` in committed UTF-8 source bytes.
@@ -219,6 +259,11 @@ impl Editor {
             .text
             .floor_char_boundary(focus.min(self.edit.text.len()));
         self.edit.set_selection(a, f);
+        if let Some(dash) = self.transient_list_dash.get()
+            && (a != f || !is_transient_dash_valid(&self.edit.text, dash, f))
+        {
+            self.transient_list_dash.set(None);
+        }
     }
 
     /// Insert `text` at the current selection as an undoable edit.
@@ -226,8 +271,26 @@ impl Editor {
         if text.is_empty() && self.selection().is_collapsed() {
             return;
         }
+        let was_collapsed = self.selection().is_collapsed();
         let changed = self.selected_text() != text;
         self.edit.insert(text);
+        self.last_len = self.edit.text.len();
+        if was_collapsed && self.edit.anchor == self.edit.focus {
+            if text == "-"
+                && self.edit.focus >= 1
+                && is_transient_dash_valid(&self.edit.text, self.edit.focus - 1, self.edit.focus)
+            {
+                self.transient_list_dash.set(Some(self.edit.focus - 1));
+            } else if let Some(dash) = self.transient_list_dash.get()
+                && is_transient_dash_valid(&self.edit.text, dash, self.edit.focus)
+            {
+                // Preserve transient state while typing spaces after `-`.
+            } else {
+                self.transient_list_dash.set(None);
+            }
+        } else {
+            self.transient_list_dash.set(None);
+        }
         if changed {
             self.committed();
         }
@@ -236,6 +299,43 @@ impl Editor {
     fn committed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.search.refresh(&self.edit.text);
+    }
+
+    fn note_interactive_change(&mut self) {
+        let prev_len = self.last_len;
+        let cur_len = self.edit.text.len();
+        self.last_len = cur_len;
+        let suppressed = self.suppress_next_transient.replace(false);
+        if suppressed || self.edit.anchor != self.edit.focus {
+            self.transient_list_dash.set(None);
+            return;
+        }
+        let focus = self.edit.focus;
+        if cur_len == prev_len + 1
+            && focus >= 1
+            && is_transient_dash_valid(&self.edit.text, focus - 1, focus)
+        {
+            self.transient_list_dash.set(Some(focus - 1));
+        } else if let Some(dash) = self.transient_list_dash.get()
+            && is_transient_dash_valid(&self.edit.text, dash, focus)
+        {
+            // Keep transient suppression while typing spaces after the lone `-`
+            // or backspacing trailing spaces back to the lone `-`.
+        } else {
+            self.transient_list_dash.set(None);
+        }
+    }
+
+    fn active_transient_list_dash(&self) -> Option<usize> {
+        let dash = self.transient_list_dash.get()?;
+        if !self.edit.focused
+            || self.edit.anchor != self.edit.focus
+            || !is_transient_dash_valid(&self.edit.text, dash, self.edit.focus)
+        {
+            self.transient_list_dash.set(None);
+            return None;
+        }
+        (self.mode == Mode::Hybrid).then_some(dash)
     }
 
     /// Whether the document field has Rune focus.
@@ -251,7 +351,9 @@ impl Editor {
     /// Undo the latest logical edit. Returns `true` if the source changed.
     pub fn undo(&mut self) -> bool {
         let before = self.edit.text.clone();
+        self.transient_list_dash.set(None);
         self.edit.undo();
+        self.last_len = self.edit.text.len();
         if self.edit.text != before {
             self.committed();
             true
@@ -263,7 +365,9 @@ impl Editor {
     /// Redo the latest undone edit. Returns `true` if the source changed.
     pub fn redo(&mut self) -> bool {
         let before = self.edit.text.clone();
+        self.transient_list_dash.set(None);
         self.edit.redo();
+        self.last_len = self.edit.text.len();
         if self.edit.text != before {
             self.committed();
             true
@@ -349,6 +453,7 @@ impl Editor {
     /// call this before switching tabs so stale model focus flags cannot steal focus on remount.
     pub fn blur(&mut self) {
         self.edit.focused = false;
+        self.transient_list_dash.set(None);
         self.search.blur();
     }
 
@@ -386,11 +491,13 @@ impl Editor {
         let range = change.range;
         let replacement = change.replacement;
         let (anchor, focus) = change.selection;
+        self.transient_list_dash.set(None);
         self.edit.undo_group(|e| {
             e.set_selection(range.start, range.end);
             e.insert(&replacement);
             e.set_selection(anchor, focus);
         });
+        self.last_len = self.edit.text.len();
         self.committed();
         true
     }
@@ -512,14 +619,23 @@ impl Editor {
     /// Currently concealed source byte ranges under the active mode, selection, focus and search state.
     pub fn concealed_ranges(&self) -> Vec<Range<usize>> {
         let theme = self.theme(false);
+        let transient = self.active_transient_list_dash();
         self.cache.with_cached(&self.edit.text, |cached| {
-            presentation::build_cached(&self.edit, self.mode, theme, cached, self.search.matches())
-                .concealed
+            presentation::build_cached(
+                &self.edit,
+                self.mode,
+                theme,
+                cached,
+                self.search.matches(),
+                transient,
+            )
+            .concealed
         })
     }
 
     /// Source-to-visual [`DisplayMap`] for the current presentation state.
     pub fn display_map(&self) -> DisplayMap {
+        let transient = self.active_transient_list_dash();
         self.cache.with_cached(&self.edit.text, |cached| {
             presentation::build_cached(
                 &self.edit,
@@ -527,6 +643,7 @@ impl Editor {
                 self.theme(false),
                 cached,
                 self.search.matches(),
+                transient,
             )
             .display_map(&self.edit.text)
         })
@@ -691,7 +808,9 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 c.hash(&mut h);
             }
         }
+        let transient = self.editor.active_transient_list_dash();
         (self.editor.mode == Mode::Hybrid).hash(&mut h);
+        transient.hash(&mut h);
         t.hash_bits(&mut h);
         self.editor.search.is_open().hash(&mut h);
         self.editor.search.matches_version().hash(&mut h);
@@ -720,6 +839,7 @@ impl<'a, S: 'static> EditorView<'a, S> {
                         t,
                         cached,
                         search_hits,
+                        transient,
                     )
                 });
 
@@ -742,6 +862,7 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 .placeholder(self.editor.config.placeholder.clone(), t.secondary)
                 .on_edit(move |s: &mut S| &mut access(s).edit)
                 .on_input_paste(move |state: &mut S, content, _| {
+                    access(state).suppress_next_transient.set(true);
                     // Rune's default paste sanitizes CRLF to LF. Raw insertion keeps
                     // clipboard bytes intact while still recording a Rune undo step
                     // and triggering on_input_change.
@@ -754,6 +875,10 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 .on_input_key(move |state: &mut S, event, tx| {
                     let ed = access(state);
                     if ed.is_composing() {
+                        return false;
+                    }
+                    if matches!(event.key, Key::Command('z') | Key::Command('y')) {
+                        ed.suppress_next_transient.set(true);
                         return false;
                     }
                     let Some(cmd) = Editor::shortcut_command(event) else {
@@ -770,6 +895,7 @@ impl<'a, S: 'static> EditorView<'a, S> {
                 })
                 .on_input_change(move |state: &mut S, tx| {
                     let ed = access(state);
+                    ed.note_interactive_change();
                     ed.committed();
                     if ed.search.is_query_focused() {
                         ed.reveal_search_match(tx);
@@ -978,7 +1104,7 @@ mod tests {
         let source = "> - **אב**\r\n> - *é*\r\n";
         let ed = Editor::new(source);
         let pres = ed.cache.with_cached(source, |c| {
-            presentation::build_cached(&ed.edit, ed.mode, ed.theme(false), c, &[])
+            presentation::build_cached(&ed.edit, ed.mode, ed.theme(false), c, &[], None)
         });
         assert_eq!(pres.spans.len(), 2);
         assert_eq!(pres.replacements.len(), 2);
@@ -996,7 +1122,7 @@ mod tests {
         let ed = Editor::new(source);
         let build = |mode| {
             ed.cache.with_cached(source, |c| {
-                presentation::build_cached(&ed.edit, mode, ed.theme(false), c, &[])
+                presentation::build_cached(&ed.edit, mode, ed.theme(false), c, &[], None)
             })
         };
         let lines = build(Mode::Hybrid).layouts;
@@ -1009,7 +1135,7 @@ mod tests {
         let mut theme = ed.theme(false);
         theme.body.family = rune::Family::Mono;
         let mono = ed.cache.with_cached(source, |c| {
-            presentation::build_cached(&ed.edit, Mode::Hybrid, theme, c, &[])
+            presentation::build_cached(&ed.edit, Mode::Hybrid, theme, c, &[], None)
         });
         assert_eq!(mono.layouts[3].wrap_x, mono.layouts[5].wrap_x);
         assert_eq!(mono.layouts[3].wrap_x, 2. * mono.layouts[2].wrap_x);
@@ -1022,7 +1148,7 @@ mod tests {
         let source = "- café\n  + [X] **日**\n  * [ ] b\n";
         let mut ed = Editor::new(source);
         let pres = ed.cache.with_cached(source, |c| {
-            presentation::build_cached(&ed.edit, ed.mode, ed.theme(false), c, &[])
+            presentation::build_cached(&ed.edit, ed.mode, ed.theme(false), c, &[], None)
         });
         assert_eq!(
             pres.replacements
@@ -1168,6 +1294,236 @@ mod tests {
         rt.frame(1. / 60.);
         assert_eq!(rt.state.editor.source(), "hello");
         assert_eq!(rt.state.changes, 2);
+    }
+
+    #[test]
+    fn transient_list_dash_suppresses_premature_setext_heading_without_changing_commonmark() {
+        let has_h2_span = |ed: &Editor| {
+            let t = Theme::new(false);
+            let transient = ed.active_transient_list_dash();
+            ed.cache.with_cached(ed.source(), |cached| {
+                presentation::build_cached(
+                    &ed.edit,
+                    ed.mode,
+                    t,
+                    cached,
+                    ed.search.matches(),
+                    transient,
+                )
+                .spans
+                .iter()
+                .any(|s| s.size == Some(Theme::HEADING[1]))
+            })
+        };
+        let parsed_has_h2 = |ed: &Editor| {
+            ed.with_document(|d| d.elements().iter().any(|e| e.kind == Kind::Heading(2)))
+        };
+
+        // 1. Existing documents with single-dash, multiline, or multi-dash Setext headings
+        //    ALWAYS render as H2, even when focused with caret at the end of the underline.
+        for existing in [
+            "Existing heading\n-",
+            "Line one\nLine two\n-",
+            "Existing heading\n---",
+        ] {
+            let mut ed = Editor::new(existing);
+            ed.set_focused_for_test(true);
+            ed.set_caret(existing.len());
+            assert!(parsed_has_h2(&ed), "{existing:?}");
+            assert!(
+                has_h2_span(&ed),
+                "existing Setext heading must render as H2: {existing:?}"
+            );
+        }
+
+        // 2. Interactive typing sequence in Rune Runtime:
+        //    "Testing phrase\n-" and "Testing phrase\n- " suppress H2 in Live Preview,
+        //    while CommonMark parsing stays Heading(2), and completing "item" yields a list.
+        struct Host {
+            editor: Editor,
+        }
+        let mut rt = Runtime::new(
+            Host {
+                editor: Editor::new("Testing phrase\n"),
+            },
+            |h, cx| {
+                let t = Theme::new(cx.system_dark());
+                h.editor.view(|s: &mut Host| &mut s.editor, t).build()
+            },
+            (500., 300.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.update(|s, tx| {
+            s.editor.focus(tx);
+            s.editor.set_caret("Testing phrase\n".len());
+        });
+        rt.frame(1. / 60.);
+
+        // Type '-' -> CommonMark sees H2, Live Preview suppresses premature H2 styling.
+        rt.key(KeyEvent {
+            key: Key::Text("-".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "Testing phrase\n-");
+        assert!(parsed_has_h2(&rt.state.editor));
+        assert!(!has_h2_span(&rt.state.editor));
+        assert!(rt.state.editor.concealed_ranges().is_empty());
+
+        // Type ' ' -> still Setext H2 in CommonMark §4.3, still suppressed while completing list.
+        rt.key(KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "Testing phrase\n- ");
+        assert!(parsed_has_h2(&rt.state.editor));
+        assert!(!has_h2_span(&rt.state.editor));
+
+        // Raw Markdown mode shows full CommonMark H2 immediately without mutating bytes.
+        rt.state.editor.set_mode(Mode::Source);
+        assert!(has_h2_span(&rt.state.editor));
+        rt.state.editor.set_mode(Mode::Hybrid);
+        assert!(!has_h2_span(&rt.state.editor));
+
+        // Completing "- item" turns cleanly into a normal list without source rewrites.
+        for ch in ["i", "t", "e", "m"] {
+            rt.key(KeyEvent {
+                key: Key::Text(ch.into()),
+                mods: Mods::NONE,
+            });
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.state.editor.source(), "Testing phrase\n- item");
+        assert!(!parsed_has_h2(&rt.state.editor));
+        assert!(
+            rt.state
+                .editor
+                .with_document(|d| d.elements().iter().any(|e| e.kind == Kind::Item))
+        );
+
+        // 3. Typing a second '-' ("--") immediately renders as an intentional Setext H2.
+        rt.state
+            .editor
+            .replace_document("Testing phrase\n", HistoryMode::Reset);
+        rt.state.editor.set_caret("Testing phrase\n".len());
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("-".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert!(!has_h2_span(&rt.state.editor));
+        rt.key(KeyEvent {
+            key: Key::Text("-".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "Testing phrase\n--");
+        assert!(has_h2_span(&rt.state.editor));
+
+        // 4. Pressing Enter after single '-' makes it an intentional single-dash Setext H2.
+        rt.state
+            .editor
+            .replace_document("Testing phrase\n", HistoryMode::Reset);
+        rt.state.editor.set_caret("Testing phrase\n".len());
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("-".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert!(!has_h2_span(&rt.state.editor));
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "Testing phrase\n-\n");
+        assert!(has_h2_span(&rt.state.editor));
+
+        // 5. Moving caret away or losing focus restores Setext H2 and keeps it on return.
+        rt.state
+            .editor
+            .replace_document("Testing phrase\n", HistoryMode::Reset);
+        rt.state.editor.set_caret("Testing phrase\n".len());
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("-".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert!(!has_h2_span(&rt.state.editor));
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert!(has_h2_span(&rt.state.editor));
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert!(has_h2_span(&rt.state.editor));
+
+        // 6. Focus loss clears transient suppression.
+        rt.state
+            .editor
+            .replace_document("Testing phrase\n", HistoryMode::Reset);
+        rt.state.editor.set_caret("Testing phrase\n".len());
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("-".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert!(!has_h2_span(&rt.state.editor));
+        rt.update(|s, tx| {
+            s.editor.blur();
+            tx.blur();
+        });
+        rt.frame(1. / 60.);
+        assert!(has_h2_span(&rt.state.editor));
+
+        // 7. Undo reverts cleanly to paragraph; redo preserves CommonMark H2.
+        rt.update(|s, tx| {
+            s.editor.focus(tx);
+            s.editor
+                .replace_document("Testing phrase\n", HistoryMode::Reset);
+            s.editor.set_caret("Testing phrase\n".len());
+        });
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("-".into()),
+            mods: Mods::NONE,
+        });
+        rt.frame(1. / 60.);
+        assert!(!has_h2_span(&rt.state.editor));
+        let primary = if cfg!(target_os = "macos") {
+            Mods::CMD
+        } else {
+            Mods::CMD | Mods::CTRL
+        };
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: primary,
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "Testing phrase\n");
+        assert!(!parsed_has_h2(&rt.state.editor));
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: Mods {
+                shift: true,
+                ..primary
+            },
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.editor.source(), "Testing phrase\n-");
+        assert!(parsed_has_h2(&rt.state.editor));
+        assert!(has_h2_span(&rt.state.editor));
     }
 
     #[test]

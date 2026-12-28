@@ -96,6 +96,7 @@ pub(crate) fn build_cached(
     t: Theme,
     cached: &CachedDoc,
     search_hits: &[Range<usize>],
+    transient_list_dash: Option<usize>,
 ) -> Presentation {
     build_inner(
         edit,
@@ -104,6 +105,7 @@ pub(crate) fn build_cached(
         &cached.doc,
         Some(&cached.owner_markers),
         search_hits,
+        transient_list_dash,
     )
 }
 
@@ -115,7 +117,7 @@ pub(crate) fn build(
     doc: &Document<'_>,
     search_hits: &[Range<usize>],
 ) -> Presentation {
-    build_inner(edit, mode, t, doc, None, search_hits)
+    build_inner(edit, mode, t, doc, None, search_hits, None)
 }
 
 fn build_inner(
@@ -125,6 +127,7 @@ fn build_inner(
     doc: &Document<'_>,
     cached_markers: Option<&[(u32, u32)]>,
     search_hits: &[Range<usize>],
+    transient_list_dash: Option<usize>,
 ) -> Presentation {
     let source = doc.source();
     let hybrid = mode == Mode::Hybrid;
@@ -142,10 +145,23 @@ fn build_inner(
     let (lo, hi) = edit.range();
     let elements = doc.elements();
     let syntax = doc.syntax();
+    let suppressed_setext = transient_list_dash.and_then(|dash| {
+        if !hybrid || !edit.focused || lo != hi || source.as_bytes().get(dash) != Some(&b'-') {
+            return None;
+        }
+        syntax
+            .iter()
+            .find(|m| {
+                m.range == (dash..dash + 1)
+                    && elements[m.owner].kind == Kind::Heading(2)
+                    && !source[elements[m.owner].range.clone()].starts_with('#')
+            })
+            .map(|m| m.owner)
+    });
     let mut active_owners = vec![false; elements.len()];
     let mut quote_end = 0;
     for (idx, e) in elements.iter().enumerate() {
-        if matches!(e.kind, Kind::Paragraph | Kind::List { .. }) {
+        if matches!(e.kind, Kind::Paragraph | Kind::List { .. }) || Some(idx) == suppressed_setext {
             continue;
         }
         let start = e.range.start;
@@ -277,6 +293,9 @@ fn build_inner(
     let mut line_start = 0;
     let mut scanned = 0;
     for marker in syntax {
+        if Some(marker.owner) == suppressed_setext {
+            continue;
+        }
         let owner_idx = item_owner(elements, marker.owner);
         let active = active_owners[owner_idx];
         let item = elements[marker.owner].kind == Kind::Item;
